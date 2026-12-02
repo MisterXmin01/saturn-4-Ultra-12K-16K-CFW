@@ -53,6 +53,7 @@ board-report/        Read-only board/firmware survey script for comparing hardwa
 * `mod/VERSION` — Mod version string displayed in the dashboard header.
 
 ### 3. Build, Pack & RE Tooling (`tools/`)
+* `targets.py` — Multi-target registry (`s4u16k_revA`, `s4u12k_revA`, `s4u12k_revB`, ready for `s4u16k_revB`) and strict 5-field auto-detector (`chitu` SHA-256, `manifest.json` MD5/size, `script.txt` `cbd_board_name` + `#upgrade_bin_version`). Emits shell config and `/customer/mod/TARGET`.
 * `unpack.py` — Splits `ChituUpgrade.bin`, checks chunk CRCs, writes `manifest.json`, `script.txt`, `raw/*.bin`, and extracts UBIFS volumes under `fakeroot` (`--extract-fs`).
 * `build_sgtap.sh`, `build_sgcam.sh` — Cross-compile ARM binaries against `$WORK/fs/rootfs/lib` (glibc 2.28) and reject any symbol newer than `GLIBC_2.28` or unversioned undefined symbols.
 * `patch_cpu.py` — Binary-patches V1.5.9 `chitu` busy loops (UI sleep, camera scan, UDP poll) and low-resin resume bug. Strictly verifies stock V1.5.9 SHA-256 (`e91bd45a...`).
@@ -88,28 +89,24 @@ Create the git-ignored root/dashboard password file once (never commit it):
 tools/mkshadow.sh work/s4u12k_v153B   # or work/s4u12k_v153 / work/s4u16k_v159 (writes mods/customer/mod/shadow)
 ```
 
-`tools/build_mod.sh` uses system `python3` and exports `WORK` (default `work`) to `tools/build_sgtap.sh` and `tools/build_sgcam.sh`.
+`tools/build_mod.sh` uses system `python3`, auto-detects the target from `$WORK` via `tools/targets.py`, writes `/customer/mod/TARGET`, and exports `WORK` (default `work`) to `tools/build_sgtap.sh` and `tools/build_sgcam.sh`.
 
-### Current Build Commands (before target auto-detection is implemented)
+### Build Commands (Target Auto-Detected from `$WORK`)
 
-* **Saturn 4 Ultra 16K Rev A (`V1.5.9`, `work/s4u16k_v159`):**
-  ```bash
-  WORK=work/s4u16k_v159 VARIANT=normal tools/build_mod.sh <n>_<name>_16k_revA_normal
-  ```
-  `CPU_PATCH=1` (default) is supported (`patch_cpu.py` matches stock V1.5.9 `chitu`). All `libsgtap.so` V1.5.9 signatures match.
+```bash
+WORK=work/s4u16k_v159  VARIANT=normal tools/build_mod.sh <n>_<name>_16k_revA_normal
+WORK=work/s4u12k_v153B VARIANT=normal tools/build_mod.sh <n>_<name>_12k_revB_normal
+WORK=work/s4u12k_v153  VARIANT=normal tools/build_mod.sh <n>_<name>_12k_revA_normal
+```
 
-* **Saturn 4 Ultra 12K Rev B (`V1.5.3B`, `work/s4u12k_v153B`) & Rev A (`V1.5.3`, `work/s4u12k_v153`) — `CPU_PATCH=0` is currently mandatory:**
-  ```bash
-  WORK=work/s4u12k_v153B VARIANT=normal CPU_PATCH=0 tools/build_mod.sh <n>_<name>_12k_revB_normal
-  WORK=work/s4u12k_v153  VARIANT=normal CPU_PATCH=0 tools/build_mod.sh <n>_<name>_12k_revA_normal
-  ```
-  * **Why `CPU_PATCH=0` currently:** `tools/patch_cpu.py` currently hard-checks the exact SHA-256 of 16K V1.5.9 `chitu` (`e91bd45a...`) and patches V1.5.9-specific addresses; running with `CPU_PATCH=1` aborts on 12K V1.5.3 / V1.5.3B until per-target patch tables are added.
-  * **12K porting items & multi-target design constraints:**
-    * Memory-patching modules in `libsgtap.so` (`sgheat`, `sgwait`, `sgexpo`, `sgtilt`, `sgzmon`, `sgmach`, `sgmx`, `sgdisp`) check V1.5.9 `*_sig[]` code words and stay safely disabled on V1.5.3 / V1.5.3B until per-target address & signature tables are added.
+* **16K Rev A (`s4u16k_revA`, `V1.5.9`):** auto-enables `CPU_PATCH=1` and `MULTIEXPO=1` (`AA=1`), `HAS_HEATER=1`, stock restore for `V1.5.9` (`2fa5c763...`).
+* **12K Rev A (`s4u12k_revA`, `V1.5.3`) & 12K Rev B (`s4u12k_revB`, `V1.5.3B`):**
+  * Auto-sets `CPU_PATCH=0`, `MULTIEXPO=0` (`AA=0` → `sgnoaa.c` stubs, no SPI/FPGA hooks), `HAS_HEATER=0`, and target-specific `STOCK_VERSION`/`STOCK_MD5`/`STOCK_SIZE` in `/customer/mod/TARGET` (read by `stock_restore.sh` and `sgwebd.tcl`). Refuses `VARIANT=aa`, `CPU_PATCH=1`, or `MULTIEXPO=1` until ported.
+  * **Remaining 12K porting items:**
+    * Memory-patching modules in `libsgtap.so` (`sgheat`, `sgwait`, `sgexpo`, `sgtilt`, `sgzmon`, `sgmach`) still check V1.5.9 `*_sig[]` code words and stay safely disabled on V1.5.3 / V1.5.3B until per-target address & signature tables (`sgaddr.h`) are integrated.
     * **No built-in vat heater** on 12K (`sgheat.c` heating controls do not apply; dashboard should hide heating controls when target has no heater).
-    * **Display geometry:** `sgmxmask.h` currently hardcodes 16K (`12460` half-rows × `7560` px = `15120×6230`); 12K (`11520×5120`) needs matching geometry before Multi Exposure can be enabled on 12K.
-    * **Stock restore:** `mods/customer/mod/stock_restore.sh` currently checks the 16K V1.5.9 MD5/size (`2fa5c763...` / `80371736`) and must be parameterized per detected target.
-    * **Volume space:** Stock 12K `customer` volume (`0x2245000`, ~35.9 MB) is ~5.8 MB larger than 16K (`0x1cb3000`, ~30.1 MB), leaving ~3.9 MB free within the `0x2600000` (38 MiB) UBI limit.
+    * **Display geometry:** `sgmxmask.h` currently hardcodes 16K (`12460` half-rows × `7560` px = `15120×6230`); 12K (`11520×5120`) needs matching geometry & SPI/FPGA verification before Multi Exposure can be enabled on 12K.
+    * **Volume space:** Stock 12K `customer` volume (`0x2245000`, ~35.9 MB) is ~5.8 MB larger than 16K (`0x1cb3000`, ~30.1 MB), leaving ~2.4–3.9 MB free within the `0x2600000` (38 MiB, 305 LEBs) UBI limit.
 
 ### Common Build Flags
 * `VARIANT=normal` (daily build; includes Multi Exposure unless `MULTIEXPO=0`) or `VARIANT=aa` (adds experimental LCD/UV/fan controls).

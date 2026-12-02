@@ -63,6 +63,20 @@ set page    /customer/mod/www/index.html
 set mfile   [env SGWEBD_MACHFILE /media/mmcblk0p1/machine_param_ref.bin]
 set mbakdir $csvdir/machine_backups
 set stockscript [file join [file dirname [info script]] stock_restore.sh]
+set targetfile [file join [file dirname [info script]] TARGET]
+set stock_ver "V1.5.9"
+if {[file exists $targetfile]} {
+    catch {
+        set tf [open $targetfile r]
+        foreach line [split [read $tf] "\n"] {
+            if {[string match "STOCK_VERSION=*" $line]} {
+                set v [string trim [string range $line 14 end]]
+                if {$v ne ""} { set stock_ver $v }
+            }
+        }
+        close $tf
+    }
+}
 set shadowfile [env SGWEBD_SHADOW [file join [file dirname [info script]] shadow]]
 set etcshadow [env SGWEBD_ETCSHADOW /etc/shadow]
 set auth_fails 0
@@ -392,12 +406,12 @@ proc handle {c method path query host body origin} {
                 log "stock restore check: $result"
                 return [err $c 400 [stock_msg $result]]
             }
-            reply $c 200 "{\"ok\":true,\"version\":\"V1.5.9\",\"md5\":\"$result\"}"
+            reply $c 200 "{\"ok\":true,\"version\":\"$stock_ver\",\"md5\":\"$result\"}"
         }
         "POST /api/stock/restore" {
             if {$origin ne "http://$host:3030"} { return [err $c 403 "open the printer dashboard to restore stock"] }
             set pa [take_auth $body]
-            if {[lindex $pa 0] ne "RESTORE STOCK V1.5.9"} { return [err $c 400 "confirmation text required"] }
+            if {[lindex $pa 0] ne "RESTORE STOCK $stock_ver"} { return [err $c 400 "confirmation text required"] }
             set m [auth_check [lindex $pa 1]]
             if {$m ne ""} { return [err $c 403 $m] }
             if {[catch {exec /bin/sh $stockscript arm} result]} {

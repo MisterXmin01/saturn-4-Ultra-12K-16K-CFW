@@ -25,25 +25,47 @@ B="build/mod/$NAME"
 OUT="out/$NAME/ChituUpgrade.bin"
 VARIANT="${VARIANT:-}"
 [ "$VARIANT" = normal ] || [ "$VARIANT" = aa ] || { echo "set VARIANT=normal or VARIANT=aa"; exit 2; }
-CPU_PATCH="${CPU_PATCH:-1}"
-[ "$CPU_PATCH" = 0 ] || [ "$CPU_PATCH" = 1 ] || { echo "CPU_PATCH must be 0 or 1"; exit 2; }
-CPU_UI_MS="${CPU_UI_MS:-50}"
 RELEASE="${RELEASE:-0}"
 [ "$RELEASE" = 0 ] || [ "$RELEASE" = 1 ] || { echo "RELEASE must be 0 or 1"; exit 2; }
 
-[ -d "$WORK/fs/customer" ] || { echo "run: $PY tools/unpack.py Saturn4Ultra_OTA/ChituUpgrade.bin work --extract-fs"; exit 1; }
-[ "$RELEASE" = 1 ] || [ -f mods/customer/mod/shadow ] || { echo "mods/customer/mod/shadow missing: run tools/mkshadow.sh"; exit 1; }
+[ -d "$WORK/fs/customer" ] || { echo "run: $PY tools/unpack.py <stock.bin> $WORK --extract-fs"; exit 1; }
+[ "$RELEASE" = 1 ] || [ -f mods/customer/mod/shadow ] || { echo "mods/customer/mod/shadow missing: run tools/mkshadow.sh $WORK"; exit 1; }
 [ "$RELEASE" = 0 ] || [ -f mods/release/shadow ] || { echo "mods/release/shadow missing (the generic root password file of the public release)"; exit 1; }
+
+# Auto-detect printer/revision target from unpacked stock firmware (fails on unknown/mismatched trees)
+eval "$($PY tools/targets.py detect "$WORK" --shell)"
+echo "== target: $TARGET_ID ($TARGET_LABEL, board=$TARGET_BOARD)"
+
+if [ "$VARIANT" = aa ] && [ "$TARGET_HAS_AA" != 1 ]; then
+    echo "error: VARIANT=aa is not supported on $TARGET_ID ($TARGET_LABEL); use VARIANT=normal" >&2
+    exit 2
+fi
+CPU_PATCH="${CPU_PATCH:-$TARGET_CPU_PATCH}"
+[ "$CPU_PATCH" = 0 ] || [ "$CPU_PATCH" = 1 ] || { echo "CPU_PATCH must be 0 or 1"; exit 2; }
+if [ "$CPU_PATCH" = 1 ] && [ "$TARGET_CPU_PATCH" != 1 ]; then
+    echo "error: CPU_PATCH=1 is not supported on $TARGET_ID ($TARGET_LABEL); use CPU_PATCH=0 (default)" >&2
+    exit 2
+fi
+CPU_UI_MS="${CPU_UI_MS:-50}"
+MULTIEXPO="${MULTIEXPO:-$TARGET_HAS_MULTIEXPO}"
+[ "$MULTIEXPO" = 0 ] || [ "$MULTIEXPO" = 1 ] || { echo "MULTIEXPO must be 0 or 1"; exit 2; }
+if [ "$MULTIEXPO" = 1 ] && [ "$TARGET_HAS_MULTIEXPO" != 1 ]; then
+    echo "error: MULTIEXPO=1 is not supported on $TARGET_ID ($TARGET_LABEL); use MULTIEXPO=0 (default)" >&2
+    exit 2
+fi
+echo "== config: VARIANT=$VARIANT CPU_PATCH=$CPU_PATCH MULTIEXPO=$MULTIEXPO HAS_HEATER=$TARGET_HAS_HEATER RELEASE=$RELEASE"
 
 rm -rf "$B"; mkdir -p "$B"
 # 8.3: cross-compile the serial tap, installed as mod/libsgtap.so
 EXTRA="$(realpath "$B")/extra"; mkdir -p "$EXTRA/mod"
 # build number + date, shown on the dashboard next to the printer's name
 printf '%s\n%s\n' "$NAME" "$(date -u '+%Y-%m-%d %H:%M UTC')" > "$EXTRA/mod/BUILD"
+# target metadata read by stock_restore.sh and sgwebd.tcl on the printer
+$PY tools/targets.py detect "$WORK" --target-file > "$EXTRA/mod/TARGET"
 [ "$RELEASE" = 0 ] || { cp mods/release/shadow "$EXTRA/mod/shadow"; echo "public release: generic root password" > "$EXTRA/mod/RELEASE"; }
 if [ -d mods/src/sgtap ]; then
-    # Multi Exposure (sgmx.c: it is not Anti-Aliasing) needs the board link code of sgspi.c / sgdisp.c: the normal line carries it too (MULTIEXPO=0 = without, stand-ins of sgnoaa.c)
-    if [ "$VARIANT" = aa ] || [ "${MULTIEXPO:-1}" = 1 ]; then AA=1 tools/build_sgtap.sh > "$B/build_sgtap.log"; else AA=0 tools/build_sgtap.sh > "$B/build_sgtap.log"; fi
+    # Multi Exposure (sgmx.c) needs the board link code of sgspi.c / sgdisp.c; targets without it (e.g. 12K) use AA=0 (sgnoaa.c stand-ins)
+    if [ "$VARIANT" = aa ] || [ "$MULTIEXPO" = 1 ]; then AA=1 tools/build_sgtap.sh > "$B/build_sgtap.log"; else AA=0 tools/build_sgtap.sh > "$B/build_sgtap.log"; fi
     cp build/sgtap/libsgtap.stripped.so "$EXTRA/mod/libsgtap.so"
 fi
 # camera relay (sgcam.c, the dashboard's Camera card): a plain executable, started by hook.sh

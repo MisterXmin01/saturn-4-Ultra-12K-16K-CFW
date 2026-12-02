@@ -1534,7 +1534,7 @@
       <span id="ffx" hidden><button class="btn" id="fxopen" aria-expanded="false" aria-controls="fxcard" title="Flex plate thickness compensation: the Z positions and the resin volume compensation of the machine settings">Flex Plate…</button></span>
     </div>
     <div class="msrow">
-      <div style="min-width: 0"><div style="font-weight: 500">Return to stock firmware</div><div class="sub" id="stockinfo">Checks the original V1.5.9 image stored inside this printer, then restarts to install it. No USB or internet needed. The printer must be idle, homed, with the resin heating off and no USB stick inserted.</div></div>
+      <div style="min-width: 0"><div style="font-weight: 500">Return to stock firmware</div><div class="sub" id="stockinfo">Checks the original stock image stored inside this printer, then restarts to install it. No USB or internet needed. The printer must be idle, homed, with any resin heating off and no USB stick inserted.</div></div>
       <button class="btn danger" id="stockrestore">Return to stock…</button>
     </div>
     </div>
@@ -2693,7 +2693,7 @@ $("stockrestore").addEventListener("click", async () => {
       check: () => $("dpw").value ? "" : "Enter the printer password",
       checks: ["The printer is idle", "I want to remove the modified firmware", "I will not switch the printer off during the update", "Manually restart printer after reboot"].concat(flexOn ? ["I will keep the flex plate mounted until its Z settings are reset"] : [])})) { pwTake("dpw"); return; }
     const pw = pwTake("dpw");
-    await helper("/api/stock/restore", withAuth("RESTORE STOCK V1.5.9", pw));
+    await helper("/api/stock/restore", withAuth("RESTORE STOCK " + j.version, pw));
     info.textContent = "Stock update armed. The printer is restarting…";
     toast("Stock update armed; printer restarting");
   } catch (e) { info.textContent = "Return to stock unavailable: " + e.message; toast(info.textContent, true); }

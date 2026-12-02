@@ -1,5 +1,6 @@
 #!/bin/sh
-# Restore the exact stock V1.5.9 image already cached on the printer's eMMC.
+# Restore the exact stock image already cached on the printer's eMMC (target
+# metadata comes from /customer/mod/TARGET written at build time; defaults match V1.5.9).
 # U-Boot's sdstar command reads /ChituUpgrade.bin from mmc 0 when
 # EMMCUpgradeEnable=1 (the app's own OTA path sets the same variable the same
 # way: /etc/fw_setenv EMMCUpgradeEnable 1). This script arms that existing update
@@ -11,13 +12,29 @@
 #   disarm  set EMMCUpgradeEnable=0 (used when the reboot after arm fails)
 set -eu
 
+script_dir=$(dirname "$0")
+target_file=${STOCK_TARGET_FILE:-$script_dir/TARGET}
+t_md5=2fa5c763a49e565b963ec0cf87704762
+t_size=80371736
+t_heater=1
+if [ -r "$target_file" ]; then
+    while IFS='=' read -r k v; do
+        case "$k" in
+            STOCK_MD5)  [ -n "$v" ] && t_md5=$v ;;
+            STOCK_SIZE) [ -n "$v" ] && t_size=$v ;;
+            HAS_HEATER) [ -n "$v" ] && t_heater=$v ;;
+        esac
+    done < "$target_file"
+fi
+
 image=${STOCK_IMAGE:-/media/mmcblk0p1/ChituUpgrade.bin}
 live=${STOCK_LIVE:-/tmp/sgweb/live.json}
 fw_printenv=${STOCK_FW_PRINTENV:-/etc/fw_printenv}
 fw_setenv=${STOCK_FW_SETENV:-/etc/fw_setenv}
 usb_root=${STOCK_USB_ROOT:-/media}
-expected_md5=${STOCK_MD5:-2fa5c763a49e565b963ec0cf87704762}
-expected_size=${STOCK_SIZE:-80371736}
+expected_md5=${STOCK_MD5:-$t_md5}
+expected_size=${STOCK_SIZE:-$t_size}
+has_heater=${STOCK_HAS_HEATER:-$t_heater}
 
 check() {
     [ -f "$image" ] || { echo 'stock image missing'; return 1; }
@@ -33,7 +50,16 @@ check() {
     # "xm" (sgtilt.c) = printer state idle, no logger session, tilt homed and not moving.
     grep -q '"xm":{"pos":[-0-9.]*,"idle":1,"busy":0,' "$live" || { echo 'printer is busy or the tilt is not homed'; return 1; }
     # Nothing may heat while the app is down for the flash: heater state 0 and pre-heat off.
-    grep -q '"heat":{[^}]*"state":0,"printing":0,"pre":0,' "$live" || { echo 'switch the resin heating off first'; return 1; }
+    # Printers without a built-in vat heater (HAS_HEATER=0, e.g. 12K) report "heat":null.
+    if [ "$has_heater" = 0 ]; then
+        grep -q '"heat":null' "$live" || grep -q '"heat":{[^}]*"state":0,"printing":0,"pre":0,' "$live" || {
+            echo 'switch the resin heating off first'; return 1
+        }
+    else
+        grep -q '"heat":{[^}]*"state":0,"printing":0,"pre":0,' "$live" || {
+            echo 'switch the resin heating off first'; return 1
+        }
+    fi
     # USB updates run before sdstar. Refuse while any USB image can take priority.
     if find "$usb_root" -mindepth 2 -maxdepth 2 -name ChituUpgrade.bin ! -path "$image" | grep -q .; then
         echo 'remove the USB firmware stick first'; return 1
