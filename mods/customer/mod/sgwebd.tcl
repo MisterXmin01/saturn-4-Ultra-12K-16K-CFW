@@ -275,7 +275,7 @@ proc valid_t {t max} {
 
 # dynamic wait: same ranges as libsgtap (sgwait.c)
 proc valid_wait {g w m} {
-    expr {$g >= 0.05 && $g <= 20 && $w >= 0.6 && $w <= 600 && $m >= 1}
+    expr {$g >= 0.05 && $g <= 20 && $w >= 0.6 && $w <= 600 && $m >= 0.6}
 }
 
 # tilt profile: same ranges as libsgtap (sgtilt.c tp_valid)
@@ -483,7 +483,7 @@ proc handle {c method path query host body origin} {
                 if {![valid_profile $pn]} { return [err $c 400 "bad profile name"] }
             } elseif {[regexp {^waitmin2 ([0-9]+\.?[0-9]*) ([0-9]{1,5})( ([0-9]+\.?[0-9]*))?( ([0-9]+\.?[0-9]*))?( ([0-9]{1,5}))?$} $cmd -> m2 m2n - g2 - w2 - ng2]} {
                 # MIN2 N [GRAD2 [WIN2 [NG]]]: the page sends all five since the two-set Dynamic wait; ranges as in libsgtap
-                if {$m2 < 1 || ($g2 ne "" && ($g2 < 0.05 || $g2 > 20)) || ($w2 ne "" && ($w2 < 0.6 || $w2 > 600))} { return [err $c 400 "bad command"] }
+                if {$m2 < 0.6 || ($g2 ne "" && ($g2 < 0.05 || $g2 > 20)) || ($w2 ne "" && ($w2 < 0.6 || $w2 > 600))} { return [err $c 400 "bad command"] }
             } elseif {[regexp {^wait ([01]) ([01]) ([0-9]+\.?[0-9]*) ([0-9]+\.?[0-9]*) ([0-9]+\.?[0-9]*)( [01])?( [01])?$} $cmd -> dw wh wg ww wm db wt]} {
                 if {![valid_wait $wg $ww $wm]} { return [err $c 400 "bad command"] }
             } elseif {![regexp {^(tare|untare|auto [01]|k (-?[0-9.]+)|heat [01] ([0-9]+) [01] ([0-9]+)( [01])?|settings (save|restore|defaults))$} $cmd -> - k tpre tprint - -] ||

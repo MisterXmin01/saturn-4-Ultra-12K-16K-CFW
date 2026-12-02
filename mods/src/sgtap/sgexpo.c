@@ -296,6 +296,13 @@ static void e_latch(uintptr_t P)
             estat.hb = hb;
             estat.hn = he;
             estat.total = nl;
+        } else {
+            uintptr_t H = HW(P + W_HDR);
+            if (H >= 0x100000u && !(H & 3)) {
+                uint32_t tl = HW(H + 0x1010);
+                if (tl >= 1 && tl <= 100000)
+                    estat.total = (int)tl;
+            }
         }
     }
     estat.layer = layer;
@@ -308,6 +315,10 @@ static void e_latch(uintptr_t P)
         estat.fn = orig;
     if (!estat.heap_ok && estat.hb >= 0 && estat.fb >= 0 && estat.hb - estat.fb < 1.5f && estat.fb - estat.hb < 1.5f)
         estat.heap_ok = 1;                                   /* the heap block agrees with what the app loaded for a bottom layer */
+    if (eset.bon && layer >= bot + trans) {                  /* past bottom & transition layers: never keep a stale bottom override */
+        eset.bon = 0;
+        eset.b = -1;
+    }
     bon = eset.bon;
     non = eset.non;
     b = eset.b;
@@ -511,6 +522,16 @@ static void sgexpo_cmd(const char *c, char *res, size_t len)
         }
     }
     pthread_mutex_lock(&elock);
+    if (estat.job && estat.layer >= 0 && estat.layer >= estat.bot + estat.trans && on[0]) {
+        /* already past bottom + transition layers: ignore bottom override so it can never fire mid-print */
+        on[0] = 0;
+        v[0] = -1;
+        if (!on[1]) {
+            pthread_mutex_unlock(&elock);
+            snprintf(res, len, "error: bottom layers are already printed; set a normal layer exposure time");
+            return;
+        }
+    }
     eset.bon = on[0];
     eset.non = on[1];
     eset.b = (float)v[0];

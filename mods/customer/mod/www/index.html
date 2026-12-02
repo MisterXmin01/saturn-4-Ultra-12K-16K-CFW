@@ -1173,7 +1173,7 @@
         <label class="label" for="dwm">Min Wait before</label>
         <div class="step">
           <button class="sb" data-w="dwm" data-d="-1" aria-label="Lower">−</button>
-          <span class="sv g"><input id="dwm" type="number" min="1" step="0.5" inputmode="decimal"><small>s</small></span>
+          <span class="sv g"><input id="dwm" type="number" min="0.6" step="0.1" inputmode="decimal"><small>s</small></span>
           <button class="sb" data-w="dwm" data-d="1" aria-label="Raise">+</button>
         </div>
       </div>
@@ -1189,7 +1189,7 @@
         <label class="label" for="dwm2">Min Wait after</label>
         <div class="step">
           <button class="sb" data-w="dwm2" data-d="-1" aria-label="Lower">−</button>
-          <span class="sv g"><input id="dwm2" type="number" min="1" step="0.5" inputmode="decimal"><small>s</small></span>
+          <span class="sv g"><input id="dwm2" type="number" min="0.6" step="0.1" inputmode="decimal"><small>s</small></span>
           <button class="sb" data-w="dwm2" data-d="1" aria-label="Raise">+</button>
         </div>
       </div>
@@ -1872,7 +1872,7 @@ function render() {
     r.src === "calibrate" ? `Zero: calibrate average of the last job · ${k} raw/g` :
     r.src === "job start" ? `Zero: job start, until its calibrate phase is over · ${k} raw/g` :
     r.src === "tare" ? `Zero: manual tare at ${clock(r.t)} · ${k} raw/g` :
-    r.src === "wait tare" ? `Zero: settled level of layer ${r.layer} (tare in the wait${L.wait ? `, < ${L.wait.grad.toFixed(2)} g over ${L.wait.win.toFixed(1)} s` : ""}) · ${k} raw/g` :
+    r.src === "wait tare" ? `Zero: settled level of layer ${r.layer} (tare in the wait${L.wait ? `, < ${effGrad(L.wait, r.layer).toFixed(2)} g over ${effWin(L.wait, r.layer).toFixed(1)} s` : ""}) · ${k} raw/g` :
     `Zero: auto-tare at ${clock(r.t)} · ${k} raw/g`;
   const Wt = wait();
   $("tare").disabled = !Wt;
@@ -2412,6 +2412,7 @@ const waitLine = (dw, wh, g, w, m, db, wt) => `wait ${dw ? 1 : 0} ${wh ? 1 : 0} 
 // the change value / window of a wait: layers 1..ng use the first set, layers after ng the second set (ng = 0: the second for the whole print); layer0 = 0-based layer
 const effGrad = (W, layer0) => W.ng !== undefined && (W.ng === 0 || (layer0 | 0) + 1 > W.ng) ? W.grad2 : W.grad;
 const effWin = (W, layer0) => W.ng !== undefined && (W.ng === 0 || (layer0 | 0) + 1 > W.ng) ? W.win2 : W.win;
+const effMin = (W, layer0) => W.min2 !== undefined && (W.min2n === 0 || (layer0 | 0) + 1 > W.min2n) ? W.min2 : W.min;
 const clampW = (id, v) => { const i = $(id); return Math.min(i.max === "" ? Infinity : +i.max, Math.max(+i.min, Math.round(v / +i.step) * +i.step)); };   // no max attribute = no upper limit
 // the card's boxes as one string: what Apply sent is remembered, so the button stays faded until the printer reports the new values
 const dwSig = () => JSON.stringify(["dwg", "dww", "dwm", "dwm2", "dwn", "dwg2", "dww2", "dwng"].map(i => $(i).value).concat($("dwdb").checked));
@@ -2501,8 +2502,13 @@ function waitRender() {
       `Layer ${W.layer}: settling… ${W.el.toFixed(1)} s`) : printing ? "On · between waits" : "On · waiting for a print";
     $("dwmax").textContent = W.active ? `max ${W.max.toFixed(0)} s` : "";
     $("dwbar").style.width = W.active && W.max > 0 ? Math.min(100, W.el / W.max * 100) + "%" : "0%";
+    const curL = printing && W.layer >= 0 ? W.layer : 0;
+    const set2Act = printing && W.ng > 0 && curL + 1 > W.ng;
+    const min2Act = printing && W.min2n > 0 && curL + 1 > W.min2n;
     $("dwgrad").innerHTML = W.active && !W.fixed ? `Force changed <b>${W.g >= 0 ? (W.g * effWin(W, W.layer)).toFixed(2) + " g" : "–"}</b> in the last ${effWin(W, W.layer).toFixed(1)} s · needs &lt; ${effGrad(W, W.layer).toFixed(2)} g · measured difference <b>${W.d >= 0 ? W.d.toFixed(2) + " g" : "–"}</b> (last ${effWin(W, W.layer).toFixed(1)} s vs the ${effWin(W, W.layer).toFixed(1)} s before)` :
-      `Settled: &lt; ${effGrad(W, 0).toFixed(2)} g over ${effWin(W, 0).toFixed(1)} s · min ${(W.min2 !== undefined && !W.min2n ? W.min2 : W.min).toFixed(1)} s` + (W.ng > 0 && (Math.abs(W.grad2 - W.grad) > 0.004 || Math.abs(W.win2 - W.win) > 0.049) ? ` (set 2 after layer ${W.ng}: &lt; ${W.grad2.toFixed(2)} g over ${W.win2.toFixed(1)} s)` : "") + (W.min2n > 0 && Math.abs(W.min2 - W.min) > 0.049 ? ` (Min Wait after layer ${W.min2n}: ${W.min2.toFixed(1)} s)` : "");
+      `Settled${set2Act ? ` (set 2, after layer ${W.ng})` : ""}: &lt; ${effGrad(W, curL).toFixed(2)} g over ${effWin(W, curL).toFixed(1)} s · min ${effMin(W, curL).toFixed(1)} s` +
+      (!set2Act && W.ng > 0 && (Math.abs(W.grad2 - W.grad) > 0.004 || Math.abs(W.win2 - W.win) > 0.049) ? ` (set 2 after layer ${W.ng}: &lt; ${W.grad2.toFixed(2)} g over ${W.win2.toFixed(1)} s)` : "") +
+      (!min2Act && W.min2n > 0 && Math.abs(W.min2 - W.min) > 0.049 ? ` (Min Wait after layer ${W.min2n}: ${W.min2.toFixed(1)} s)` : "");
     $("dwsaved").innerHTML = W.n ? `Saved this job <b class="ok-txt">${fmtS(W.saved)}</b>` : "";
   }
   if (!DW.open) return;
@@ -2551,10 +2557,17 @@ $("dwapply").addEventListener("click", async () => {
   DW.busy = true; waitRender();
   try {
     const db = $("dwdb").checked;
+    const m2 = clampW("dwm2", +$("dwm2").value), n2 = clampW("dwn", +$("dwn").value || 0);
+    const g2 = clampW("dwg2", +$("dwg2").value), w2 = clampW("dww2", +$("dww2").value), ng2 = clampW("dwng", +$("dwng").value || 0);
     await cmd(waitLine(on, W && W.wh, g, w, m, db, W && W.wt));       // the card stays open: only the x closes it
-    if (W && W.min2 !== undefined) await cmd(`waitmin2 ${clampW("dwm2", +$("dwm2").value).toFixed(1)} ${clampW("dwn", +$("dwn").value || 0)}` + (W.ng !== undefined ? ` ${clampW("dwg2", +$("dwg2").value).toFixed(2)} ${clampW("dww2", +$("dww2").value).toFixed(1)} ${clampW("dwng", +$("dwng").value || 0)}` : ""));
+    if (W && W.min2 !== undefined) await cmd(`waitmin2 ${m2.toFixed(1)} ${n2}` + (W.ng !== undefined ? ` ${g2.toFixed(2)} ${w2.toFixed(1)} ${ng2}` : ""));
     DW.sent = dwSig(); DW.hold = Date.now() + 6000;
-    toast(on ? `Dynamic wait on: < ${g.toFixed(2)} g over ${w.toFixed(1)} s, min ${m.toFixed(1)} s, bottom layers ${db ? "too" : "excluded"}` :
+    const printing = heat() ? heat().printing : (L && L.job && L.job.active);
+    const curL = printing && W && W.layer >= 0 ? W.layer : 0;
+    const eg = W && W.ng !== undefined && (ng2 === 0 || curL + 1 > ng2) ? g2 : g;
+    const ew = W && W.ng !== undefined && (ng2 === 0 || curL + 1 > ng2) ? w2 : w;
+    const em = W && W.min2 !== undefined && (n2 === 0 || curL + 1 > n2) ? m2 : m;
+    toast(on ? `Dynamic wait on: < ${eg.toFixed(2)} g over ${ew.toFixed(1)} s, min ${em.toFixed(1)} s, bottom layers ${db ? "too" : "excluded"}` :
       "Dynamic wait off (printer default)");
   } catch (e) { toast("Dynamic wait: " + e.message, true); }
   DW.busy = false; waitRender();
@@ -3478,13 +3491,14 @@ function exRender() {
   if (!EX.open) return;
   if (!E) { $("expill2").textContent = "N/A"; $("expill2").className = "dlpill"; $("exsub").textContent = "not available (an older library)"; return; }
   const job = !!E.job, edited = E.bon || E.non, cur = E.cs >= 0 ? E.cs : E.cf;
+  const botDone = job && E.layer >= 0 && E.layer >= E.bot + E.trans;
   $("expill2").textContent = job ? "PRINTING" : "READY"; $("expill2").className = "dlpill" + (job ? " on" : "");
   $("exnow").textContent = job && cur >= 0 ? exFmt(cur) : "–";
   const cl = job && E.layer >= 0 ? ["bottom", "transition", "normal"][exCls(E, E.layer)] : "";
   $("exsub").textContent = !job ? (edited ? "no print job is running: the times set below apply from the first layer of the next job" : "no print job is running: set the exposure times now and they apply from the first layer of the next job")
     : `layer ${E.layer + 1} of ${E.total || "?"} · ${cl} layer · ${E.cs >= 0 ? "edited (file " + exFmt(E.cf) + ")" : "from the file"}`;
   const ban = [];
-  if (E.bon) ban.push(`Bottom layers ${exFmt(E.b)}` + (E.fb >= 0 ? ` (file ${exFmt(E.fb)})` : ""));
+  if (E.bon && !botDone) ban.push(`Bottom layers ${exFmt(E.b)}` + (E.fb >= 0 ? ` (file ${exFmt(E.fb)})` : ""));
   if (E.non) ban.push(`Normal layers ${exFmt(E.n)}` + (E.fn >= 0 ? ` (file ${exFmt(E.fn)})` : ""));
   $("exban").hidden = !ban.length;
   if (ban.length) $("exban").innerHTML = `<b>EDITED</b>${ban.join(" · ")} ${job ? "from the next layer" : "for the next print job"}. Ends with ${job ? "the job" : "that job"}.`;
@@ -3498,30 +3512,32 @@ function exRender() {
     + tile("Normal", exFmt(E.non ? E.n : E.fn), `${nn == null ? "?" : nn} layers · ${E.non ? "edited" : "file"}`, E.non) : "";
   // fields: show the value in force (or the file's), keep what the user is typing
   const [mb, mn] = exMemMs();                               // no job: the file values are unknown, show the remembered times (not applied until Apply / the switch)
-  if (!EX.bd) EX.b = E.bon ? E.b / 1000 : E.fb >= 0 ? E.fb / 1000 : mb;
+  if (!EX.bd || botDone) { EX.b = E.bon ? E.b / 1000 : E.fb >= 0 ? E.fb / 1000 : mb; if (botDone) EX.bd = false; }
   if (!EX.nd) EX.n = E.non ? E.n / 1000 : E.fn >= 0 ? E.fn / 1000 : mn;
-  for (const [id, v, d, on] of [["exbv", EX.b, EX.bd, E.bon], ["exnv", EX.n, EX.nd, E.non]]) {
+  for (const [id, v, d, on, dis] of [["exbv", EX.b, EX.bd, E.bon && !botDone, !E.mode || botDone], ["exnv", EX.n, EX.nd, E.non, !E.mode]]) {
     const el = $(id); if (document.activeElement !== el) el.value = v == null ? "" : +v.toFixed(2);
-    el.classList.toggle("ed", d || !!on); el.disabled = !E.mode;
+    el.classList.toggle("ed", d || !!on); el.disabled = dis;
   }
-  $("exfb").textContent = E.fb >= 0 ? "file " + exFmt(E.fb) : "file value: from the first bottom layer";
+  $("exfb").textContent = botDone ? ("bottom layers already printed" + (E.fb >= 0 ? " (file " + exFmt(E.fb) + ")" : "")) : (E.fb >= 0 ? "file " + exFmt(E.fb) : "file value: from the first bottom layer");
   $("exfn").textContent = E.fn >= 0 ? "file " + exFmt(E.fn) : E.hok ? "file " + exFmt(E.hn) : "file value: from the first normal layer";
-  $("exfb").classList.toggle("ed", !!E.bon); $("exfn").classList.toggle("ed", !!E.non);
+  $("exfb").classList.toggle("ed", !!E.bon && !botDone); $("exfn").classList.toggle("ed", !!E.non);
   const can = E.mode && !EX.busy;
-  for (const id of ["exbm", "exbp", "exnm", "exnp"]) $(id).disabled = !can;
-  $("exapply").disabled = !can || !(EX.bd || EX.nd);
+  for (const id of ["exbm", "exbp"]) $(id).disabled = !can || botDone;
+  for (const id of ["exnm", "exnp"]) $(id).disabled = !can;
+  $("exapply").disabled = !can || !((EX.bd && !botDone) || EX.nd);
   $("exrevert").disabled = !can || !edited;
   $("exwarn").hidden = E.mode;
   $("exwarn").textContent = "The app is in a different exposure mode here: the times cannot be changed.";
 }
 async function exApply() {
   const E = L && L.expo; if (!E || EX.busy) return;
+  const botDone = E.job && E.layer >= 0 && E.layer >= E.bot + E.trans;
   const part = (v, d, on, file) => {
     if (v == null || isNaN(v)) return "-";
     const ms = Math.round(Math.max(0, Math.min(60, v)) * 1000);
     return (d || on) && !(file >= 0 && Math.abs(ms - file) <= 5) ? String(ms) : "-";
   };
-  const b = part(EX.b, EX.bd, E.bon, E.fb), n = part(EX.n, EX.nd, E.non, E.fn);
+  const b = botDone ? "-" : part(EX.b, EX.bd, E.bon, E.fb), n = part(EX.n, EX.nd, E.non, E.fn);
   EX.busy = true; exRender();
   try { await cmd(b === "-" && n === "-" ? "expo off" : `expo ${b} ${n}`); EX.last = b === "-" && n === "-" ? null : `expo ${b} ${n}`; if (EX.last) { exMem = EX.last; try { localStorage.setItem("sgexmem", exMem); } catch (e) {} } EX.bd = EX.nd = false; toast(E.job ? "Manual exposure set: from the next layer" : "Manual exposure set: it applies from the first layer of the next job"); }
   catch (e) { toast("Exposure: " + e.message, true); }
@@ -4037,9 +4053,12 @@ function featRows() {
     tilt.push({key: "tcs", name: "Tilt Custom Speed", on: !!T.cust, val: `N ${cv[0]} · ${cv[1]}/${cv[2]} · ${cv[3]}/${cv[4]} deg/s`, open: tcard,
       go: () => featSend("Tilt Custom Speed", ["tiltmode " + (T.cust ? 0 : 1)], "Tilt Custom Speed " + (T.cust ? "off: stock speeds" : "on"))});
   }
-  if (W) tilt.push({key: "dw", name: "Dynamic wait", on: !!W.dw,
-    val: `${(+W.grad).toFixed(2)} g over ${(+W.win).toFixed(1)} s · min ${(+W.min).toFixed(1)} s`, open: () => { waitOpen(true); $("dwcard").scrollIntoView({behavior: "smooth", block: "nearest"}); },
-    go: () => featSend("Dynamic wait", [wl(W.dw ? 0 : 1, W.wh)], "Dynamic wait " + (W.dw ? "off" : "on"))});
+  if (W) {
+    const dwL = (H ? H.printing : J && J.active) && W.layer >= 0 ? W.layer : 0;
+    tilt.push({key: "dw", name: "Dynamic wait", on: !!W.dw,
+      val: `${effGrad(W, dwL).toFixed(2)} g over ${effWin(W, dwL).toFixed(1)} s · min ${effMin(W, dwL).toFixed(1)} s`, open: () => { waitOpen(true); $("dwcard").scrollIntoView({behavior: "smooth", block: "nearest"}); },
+      go: () => featSend("Dynamic wait", [wl(W.dw ? 0 : 1, W.wh)], "Dynamic wait " + (W.dw ? "off" : "on"))});
+  }
   const DLv = L && L.dl;
   if (DLv) tilt.push({key: "dl", name: "Dynamic lift", on: !!DLv.on, val: `${DLv.lim} g · ${DLv.low} g · −${DLv.sl} % / +${DLv.fa} %` + (DLv.st > 1 ? ` · from layer ${DLv.st}` : ""), open: () => { dlOpen(true); $("dlcard").scrollIntoView({behavior: "smooth", block: "nearest"}); },
     dis: !DLv.on && !DLv.fix ? "Needs the two-stage fix" : "",
@@ -4055,10 +4074,18 @@ function featRows() {
     if (EX.wasJob && !E.job) EX.last = null;                     // an override ends with the job (times set before a job end with that job)
     EX.wasJob = !!E.job;
     const eon = !!(E.bon || E.non);
+    const botDone = !!(E.job && E.layer >= 0 && E.layer >= E.bot + E.trans);
+    const rawMem = EX.last || exMem;
+    const effMem = (() => {
+      if (!rawMem) return null;
+      if (!botDone) return rawMem;
+      const m = rawMem.match(/^expo \S+ (\S+)$/);
+      return m && m[1] !== "-" ? `expo - ${m[1]}` : null;
+    })();
     exrows.push({key: "mex", name: "Manual Exposure", on: eon, open: () => exOpen(true),
-      val: eon ? [E.bon ? `bottom ${exFmt(E.b)}` : "", E.non ? `normal ${exFmt(E.n)}` : ""].filter(Boolean).join(" · ") : E.job ? "times from the file" : "set before or during a print",
-      dis: M && M.on ? "Multi Exposure is on: switch it off first" : !E.mode ? "The app is in a different exposure mode here" : (!eon && !EX.last && !exMem && !(EX.bd || EX.nd) ? "Type the exposure times in the Manual Exposure card first" : ""),
-      go: () => eon ? featSend("Manual Exposure", ["expo off"], "Manual exposure off: back to the file") : (EX.bd || EX.nd) ? exApply() : featSend("Manual Exposure", [EX.last || exMem], "Manual exposure on" + (E.job ? "" : ": from the first layer of the next job"))});
+      val: eon ? [E.bon && !botDone ? `bottom ${exFmt(E.b)}` : "", E.non ? `normal ${exFmt(E.n)}` : ""].filter(Boolean).join(" · ") : E.job ? "times from the file" : "set before or during a print",
+      dis: M && M.on ? "Multi Exposure is on: switch it off first" : !E.mode ? "The app is in a different exposure mode here" : (!eon && !effMem && !((EX.bd && !botDone) || EX.nd) ? (botDone ? "Bottom layers already printed: set a normal exposure time in the Manual Exposure card first" : "Type the exposure times in the Manual Exposure card first") : ""),
+      go: () => eon ? featSend("Manual Exposure", ["expo off"], "Manual exposure off: back to the file") : ((EX.bd && !botDone) || EX.nd) ? exApply() : featSend("Manual Exposure", [effMem], "Manual exposure on" + (E.job ? "" : ": from the first layer of the next job"))});
   }
   if (E && E.rp) {
     const R = E.rp, pick = R.name || (RP.list.some(p => p.name === localStorage.getItem("sgresin")) ? localStorage.getItem("sgresin") : RP.list.length ? RP.list[0].name : "");
@@ -4662,6 +4689,7 @@ function MD5() {
 }
 
 const CHUNK = 1 << 20;
+const BIG_UPLOAD = 2000 * 1024 * 1024;             // stock chitu /uploadFile/upload uses 32-bit strtol() -> fails at 2048 MB; >2000 MB goes to sgcam's 64-bit /upload
 let upl = null;
 $("fup").addEventListener("change", async e => {
   const file = e.target.files[0]; e.target.value = "";
@@ -4669,9 +4697,12 @@ $("fup").addEventListener("change", async e => {
   if (upl) return toast("Another upload is running", true);
   if (!PRINT_EXT.test(file.name) || /[\/\\]/.test(file.name) || file.name.startsWith("."))
     return toast("Only .ctb and .goo files can be uploaded", true);
+  const useBig = file.size > BIG_UPLOAD;
+  if (useBig && !AUTH.tok) { loginAsk(); return toast("Log in first to upload files larger than 2 GB", true); }
   if (files.some(f => f.src === "local" && f.name === file.name) &&
       !await ask({title: "Replace file?", body: `<b>${esc(file.name)}</b> is already on the printer and will be overwritten.`, ok: "Replace", danger: true})) return;
   upl = {name: file.name, size: file.size, phase: "md5", done: 0};
+  let bigUid = null;
   try {
     const m = MD5();
     for (let o = 0; o < file.size; o += CHUNK) {
@@ -4680,24 +4711,46 @@ $("fup").addEventListener("change", async e => {
     }
     const md5 = m.hex(), uid = hex32();
     upl.phase = "send"; upl.done = 0; renderUpload();
-    for (let off = 0; off < file.size || file.size === 0;) {
-      const chunk = file.slice(off, off + CHUNK), fd = new FormData();
-      fd.append("S-File-MD5", md5); fd.append("Check", "1"); fd.append("Offset", String(off));
-      fd.append("Uuid", uid); fd.append("TotalSize", String(file.size)); fd.append("File", chunk, file.name);
-      const r = await fetch("/uploadFile/upload", {method: "POST", body: fd});
-      let j = {}; try { j = await r.json(); } catch (err) {}
-      if (!r.ok || !j.success) throw new Error(`the printer refused the chunk at ${off}: ${j.messages || j.code || r.status}`);
-      off += chunk.size; upl.done = off; renderUpload();
-      if (!file.size) break;
+    if (useBig) {
+      bigUid = uid;
+      for (let off = 0; off < file.size;) {
+        const chunk = file.slice(off, off + CHUNK);
+        const isLast = off + chunk.size >= file.size;
+        if (isLast) { upl.phase = "check"; renderUpload(); }
+        const url = `${camBase()}/upload?name=${encodeURIComponent(file.name)}&uuid=${uid}&offset=${off}&total=${file.size}&md5=${md5}`;
+        let r;
+        try { r = await fetch(url, {method: "POST", headers: {"X-SG-Token": AUTH.tok}, body: chunk}); }
+        catch (err) { throw new Error("64-bit upload service not reachable (port 8091)"); }
+        let j = {}; try { j = await r.json(); } catch (err) {}
+        if (r.status === 401) { tokPut(""); AUTH.in = false; AUTH.left = 0; authUi(); loginAsk(); throw new Error("log in first"); }
+        if (!r.ok || !j.ok) throw new Error(j.error || `upload failed at ${off} (HTTP ${r.status})`);
+        off += chunk.size; upl.done = off; if (!isLast) renderUpload();
+      }
+      bigUid = null;
+      toast(`Uploaded ${file.name} (${fmtSize(file.size)}), verified on the printer`);
+    } else {
+      for (let off = 0; off < file.size || file.size === 0;) {
+        const chunk = file.slice(off, off + CHUNK), fd = new FormData();
+        fd.append("S-File-MD5", md5); fd.append("Check", "1"); fd.append("Offset", String(off));
+        fd.append("Uuid", uid); fd.append("TotalSize", String(file.size)); fd.append("File", chunk, file.name);
+        const r = await fetch("/uploadFile/upload", {method: "POST", body: fd});
+        let j = {}; try { j = await r.json(); } catch (err) {}
+        if (!r.ok || !j.success) throw new Error(`the printer refused the chunk at ${off}: ${j.messages || j.code || r.status}`);
+        off += chunk.size; upl.done = off; renderUpload();
+        if (!file.size) break;
+      }
+      upl.phase = "check"; renderUpload();
+      for (let i = 0; ; i++) {                       // wait until the checked file shows up
+        if ((await listDir(LOCAL.dir)).some(f => f.name === file.name && f.size === file.size)) break;
+        if (i >= 30) throw new Error("the printer did not finish the file (md5 check failed?)");
+        await new Promise(r => setTimeout(r, 1000));
+      }
+      toast(`Uploaded ${file.name} (${fmtSize(file.size)}), checked by the printer`);
     }
-    upl.phase = "check"; renderUpload();
-    for (let i = 0; ; i++) {                       // wait until the checked file shows up
-      if ((await listDir(LOCAL.dir)).some(f => f.name === file.name && f.size === file.size)) break;
-      if (i >= 30) throw new Error("the printer did not finish the file (md5 check failed?)");
-      await new Promise(r => setTimeout(r, 1000));
-    }
-    toast(`Uploaded ${file.name} (${fmtSize(file.size)}), checked by the printer`);
-  } catch (err) { toast(`Upload of ${file.name} failed: ` + err.message, true); }
+  } catch (err) {
+    if (bigUid && AUTH.tok) { try { await fetch(`${camBase()}/upload?abort=1&uuid=${bigUid}`, {method: "POST", headers: {"X-SG-Token": AUTH.tok}}); } catch (e2) {} }
+    toast(`Upload of ${file.name} failed: ` + err.message, true);
+  }
   upl = null; renderUpload(); loadFiles();
 });
 

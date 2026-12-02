@@ -158,7 +158,7 @@ static uint64_t mono_raw_ms(void)      /* the app's clock (0xd2db0) */
 
 static int valid_wait(double grad, double win, double min)
 {
-    return grad >= 0.05 && grad <= 20.0 && win >= 0.6 && win <= 600.0 && min >= 1.0;      /* no upper limit on the minimum wait */
+    return grad >= 0.05 && grad <= 20.0 && win >= 0.6 && win <= 600.0 && min >= 0.6;      /* no upper limit on the minimum wait */
 }
 
 /* up to max numbers separated by spaces, then the end of the line: count, -1 = junk */
@@ -289,10 +289,37 @@ static void load_saved(void)
 static void sgwait_load(void)
 {
     char path[160], buf[64];
-    int dw, wh, db, wt;
+    int dw, wh, db, wt, have_w = 0, have_w2 = 0;
     double g, w, m;
+    double m2 = 1.0, g2 = 1.0, w2 = 1.0;
+    int n2 = 0, ng2 = 0;
     snprintf(path, sizeof path, "%s/WAIT", sg_csvdir);
-    if (read_small(path, buf, sizeof buf) > 0 && parse_wait(buf, &dw, &wh, &db, &wt, &g, &w, &m)) {
+    if (read_small(path, buf, sizeof buf) > 0 && parse_wait(buf, &dw, &wh, &db, &wt, &g, &w, &m))
+        have_w = 1;
+    wov.on = 1;                        /* the slicer wait is always ignored while the dynamic wait is active (no switch; file WAITOV unused) */
+    snprintf(path, sizeof path, "%s/%s", sg_csvdir, WMIN2_FILE);
+    if (read_small(path, buf, sizeof buf) > 0) {
+        double v[5] = {1, 0, have_w ? g : wset.grad, have_w ? w : wset.win, 0};
+        int c = parse_nums(buf, v, 5);
+        if (c >= 2 && c <= 5 && v[0] >= 0.6 && v[1] >= 0 && v[1] <= 99999 && v[2] >= 0.05 && v[2] <= 20.0 && v[3] >= 0.6 && v[3] <= 600.0 && v[4] >= 0 && v[4] <= 99999) {
+            m2 = v[0];
+            n2 = (int)v[1];
+            g2 = v[2];
+            w2 = v[3];
+            ng2 = c >= 5 ? (int)v[4] : n2;     /* an older 2 / 3 field file: the same N for everything */
+            have_w2 = 1;
+        }
+    } else if (access(path, F_OK) != 0) {
+        /* no WAIT2 file on disk: fall back to the single WAIT set for the whole print */
+        m2 = have_w ? m : wset.min;
+        g2 = have_w ? g : wset.grad;
+        w2 = have_w ? w : wset.win;
+        n2 = 0;
+        ng2 = 0;
+        have_w2 = 1;
+    }
+    pthread_mutex_lock(&wlock);
+    if (have_w) {
         wset.dw = dw;
         wset.wh = wh;
         wset.db = db;
@@ -301,24 +328,14 @@ static void sgwait_load(void)
         wset.win = w;
         wset.min = m;
     }
-    snprintf(path, sizeof path, "%s/%s", sg_csvdir, WOV_FILE);
-    wov.on = 1;                        /* the slicer wait is always ignored while the dynamic wait is active (no switch; file WAITOV unused) */
-    snprintf(path, sizeof path, "%s/%s", sg_csvdir, WMIN2_FILE);
-    wm2.min2 = wset.min;               /* no WAIT2 file: the one minimum of the file WAIT for the whole print */
-    wm2.grad2 = wset.grad;             /* ... and the one change value / window */
-    wm2.win2 = wset.win;
-    wm2.ng = wm2.n;
-    if (read_small(path, buf, sizeof buf) > 0) {
-        double v[5] = {1, 0, wset.grad, wset.win, 0};
-        int c = parse_nums(buf, v, 5);
-        if (c >= 2 && c <= 5 && v[0] >= 1 && v[1] >= 0 && v[1] <= 99999 && v[2] >= 0.05 && v[2] <= 20.0 && v[3] >= 0.6 && v[3] <= 600.0 && v[4] >= 0 && v[4] <= 99999) {
-            wm2.min2 = v[0];
-            wm2.n = (int)v[1];
-            wm2.grad2 = v[2];
-            wm2.win2 = v[3];
-            wm2.ng = c >= 5 ? (int)v[4] : wm2.n;     /* an older 2 / 3 field file: the same N for everything */
-        }
+    if (have_w2) {
+        wm2.min2 = m2;
+        wm2.n = n2;
+        wm2.grad2 = g2;
+        wm2.win2 = w2;
+        wm2.ng = ng2;
     }
+    pthread_mutex_unlock(&wlock);
     load_saved();
 }
 
@@ -326,24 +343,33 @@ static void sgwait_load(void)
 static void sgwait_min2_cmd(const char *c, char *res, size_t len)
 {
     char path[160], line[64];
-    double v[5] = {1, 0, wm2.grad2, wm2.win2, wm2.ng};
+    double v[5];
     int n, cnt;
     if (!w_ok) {
         snprintf(res, len, "error: dynamic wait not available (unknown app version or disabled)");
         return;
     }
+    pthread_mutex_lock(&wlock);
+    v[0] = 1;
+    v[1] = 0;
+    v[2] = wm2.grad2;
+    v[3] = wm2.win2;
+    v[4] = wm2.ng;
+    pthread_mutex_unlock(&wlock);
     cnt = parse_nums(c, v, 5);
-    if (cnt < 2 || cnt > 5 || v[0] < 1 || v[1] < 0 || v[1] > 99999 || v[1] != (double)(int)v[1] || v[2] < 0.05 || v[2] > 20.0 || v[3] < 0.6 || v[3] > 600.0 ||
+    if (cnt < 2 || cnt > 5 || v[0] < 0.6 || v[1] < 0 || v[1] > 99999 || v[1] != (double)(int)v[1] || v[2] < 0.05 || v[2] > 20.0 || v[3] < 0.6 || v[3] > 600.0 ||
         v[4] < 0 || v[4] > 99999 || v[4] != (double)(int)v[4]) {
         snprintf(res, len, "error: bad waitmin2 command");
         return;
     }
+    pthread_mutex_lock(&wlock);
     wm2.min2 = v[0];
     wm2.n = (int)v[1];
     wm2.grad2 = v[2];
     wm2.win2 = v[3];
     wm2.ng = (int)v[4];
     n = snprintf(line, sizeof line, "%.2f %d %.2f %.2f %d\n", wm2.min2, wm2.n, wm2.grad2, wm2.win2, wm2.ng);
+    pthread_mutex_unlock(&wlock);
     snprintf(path, sizeof path, "%s/%s", sg_csvdir, WMIN2_FILE);
     if (!write_small(path, line, n))
         snprintf(res, len, "error: set, but saving %s failed", path);
@@ -380,6 +406,7 @@ static int wait_apply(int dw, int wh, int db, int wt, double g, double w, double
         snprintf(res, len, "error: heating not available");
         return 0;
     }
+    pthread_mutex_lock(&wlock);
     wset.dw = dw;                      /* the wait thread reads these at each wait start */
     wset.wh = wh;
     wset.db = db;
@@ -387,12 +414,7 @@ static int wait_apply(int dw, int wh, int db, int wt, double g, double w, double
     wset.grad = g;
     wset.win = w;
     wset.min = m;
-    if (wm2.n == 0 && wm2.min2 != m) {      /* one minimum for the whole print: it stays the minimum */
-        char l2[64], p2[160];
-        wm2.min2 = m;
-        snprintf(p2, sizeof p2, "%s/%s", sg_csvdir, WMIN2_FILE);
-        write_small(p2, l2, snprintf(l2, sizeof l2, "%.2f %d %.2f %.2f %d\n", wm2.min2, wm2.n, wm2.grad2, wm2.win2, wm2.ng));
-    }
+    pthread_mutex_unlock(&wlock);
     n = snprintf(line, sizeof line, "%d %d %.2f %.2f %.2f %d %d\n", dw, wh, g, w, m, db, wt);
     snprintf(path, sizeof path, "%s/WAIT", sg_csvdir);
     if (!write_small(path, line, n)) {
@@ -893,7 +915,12 @@ static void step_wait(uintptr_t P, uint64_t now_ms)
         heat_govern(&w_gov_off);
     if (wc.heating && el >= wc.max_ms - W_GAP_MS - W_POLL_MS)  /* slicer wait about to end */
         heater_off(el);
-    double win_eff = wait_win_for(wc.layer);     /* the set (change + window) of this layer */
+    double win_eff, grad_eff, min_eff;
+    pthread_mutex_lock(&wlock);
+    win_eff = wait_win_for(wc.layer);
+    grad_eff = wait_grad_for(wc.layer);
+    min_eff = wait_min_for(wc.layer);
+    pthread_mutex_unlock(&wlock);
     if (watch && !wc.settled) {
         double dm = settle_diff(win_eff);
         pthread_mutex_lock(&wlock);
@@ -902,7 +929,7 @@ static void step_wait(uintptr_t P, uint64_t now_ms)
     }
     if (watch && !wc.settled && el >= win_eff * 1000) {
         g = settle_grad(win_eff, &mean);
-        if (g >= 0 && g * win_eff < wait_grad_for(wc.layer) && el >= wait_min_for(wc.layer) * 1000) {   /* force change over the window (g) = slope * window */
+        if (g >= 0 && g * win_eff < grad_eff && el >= min_eff * 1000) {   /* force change over the window (g) = slope * window */
             wc.settled = 1;
             wc.settle_ms = el;
             if (wset.wt) {             /* tare in the wait: new zero at the settled level */

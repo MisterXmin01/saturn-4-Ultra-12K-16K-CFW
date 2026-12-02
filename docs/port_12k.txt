@@ -29,10 +29,15 @@ three chitu binaries.
   * SG_HAS_HEATER = 0 disables sgheat / Wait & Heat / Flex Plate and reports "heat": null.
   * stock_restore.sh accepts "heat": null when HAS_HEATER=0 in /customer/mod/TARGET.
 
-- TILT MOVE (TMC5130 ramp):
-  * On 16K, tilt move (ops[3]) writes only VMAX / XTARGET and leaves ramp registers untouched.
-  * On 12K (Rev A & Rev B), tilt move writes A1, V1, AMAX, DMAX, D1, VSTOP on every move.
-  * sgtilt.c two-stage wrapper would fight the app's ramp until rewritten for 12K: SG_TILT_PORTED = 0.
+- TILT MOVE (fq6630 / TMC5130):
+  * Both 12K Rev A and 12K Rev B use the same fq6630 SPI stepper ops table layout as 16K
+    (T_OPS_ROM = 0x20656c Rev A / 0x206654 Rev B; T_OBJS = 0x2f2aa8 / 0x2f3aa8;
+    T_MUTEX = 0x395018 / 0x396018; T_WREG = 0x7df58 / 0x7e040; T_RREG = 0x7e06c / 0x7e154;
+    T_MOVE = 0x7e5f8 / 0x7e6e0).
+  * Stage 1 runs via T_MOVE (which also programs A1/V1/AMAX/DMAX/D1/VSTOP); stage 2 writes
+    XTARGET and switches VMAX on XACTUAL (or separation in Dynamic Lift), identical to 16K.
+  * SG_TILT_PORTED = 1 on both 12K Rev A and 12K Rev B; all 95 tilt/profile/ramp signature
+    words per target are verified by tools/analysis/check_addrs.py.
 
 - DISPLAY / FPGA:
   * 12K LCD is 11520x5120 (16K is 15120x6230). sgspi/sgdisp/sgmx stay disabled on 12K (AA=0, sgnoaa.c).

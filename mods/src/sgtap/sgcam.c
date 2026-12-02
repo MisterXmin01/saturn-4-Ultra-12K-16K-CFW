@@ -45,6 +45,7 @@ static const char *g_csvdir = "/media/mmcblk0p2/sglog";
  * kept under TL_LIMIT_BYTES (2 GiB, the user's value): before each picture the OLDEST files (names start with the job's date, so name order = time order) are
  * deleted until the total fits; the file of the running job is never deleted. If the partition is not there the log folder is used. */
 static const char *g_tldir = "/media/mmcblk0p3/.timelapse";
+static const char *g_updir = "/media/mmcblk0p3";
 #define TL_LIMIT_BYTES 2147483648LL
 static unsigned g_tl_deleted;                  /* files deleted by the limit since sgcam started */
 static char g_tl_lastdel[160];
@@ -1207,6 +1208,442 @@ static void tl_status(char *out, size_t n)
              tl_dir(), tl_total(0) / 1048576, TL_LIMIT_BYTES / 1048576, g_tl_deleted, g_tl_lastdel);
 }
 
+/* ---- 64-bit chunked file upload (POST /upload) for >2 GB .ctb/.goo files ----
+ * Stock chitu's /uploadFile/upload parses TotalSize/Offset with 32-bit strtol() (max 2048 MB - 1).
+ * This endpoint writes chunks with open64/lseek64/O_LARGEFILE directly to /media/mmcblk0p3/.up_<uuid>.tmp,
+ * verifies MD5 in C on completion, and atomically renames to /media/mmcblk0p3/<name>. Authenticated via
+ * sgwebd (127.0.0.1:8080 GET /api/session with X-SG-Token). */
+static char g_up_tok[48];
+static double g_up_tok_t;
+static char g_up_uuid[48];
+static double g_up_t;
+static uint8_t g_up_buf[65536];
+
+static int parse_u64(const char *s, uint64_t *out)
+{
+    uint64_t v = 0;
+    if (!s || *s < '0' || *s > '9')
+        return 0;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9')
+            return 0;
+        uint64_t d = (uint64_t)(*s - '0');
+        if (v > (UINT64_MAX - d) / 10u)
+            return 0;
+        v = v * 10u + d;
+    }
+    *out = v;
+    return 1;
+}
+
+static int hex_val(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int is_lower_hex(const char *s, size_t minl, size_t maxl)
+{
+    size_t n = strlen(s);
+    if (n < minl || n > maxl)
+        return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f')))
+            return 0;
+    return 1;
+}
+
+static int up_name_ok(const char *n)
+{
+    size_t l = strlen(n);
+    if (l < 5 || l > 180 || n[0] == '.')
+        return 0;
+    for (size_t i = 0; i < l; i++) {
+        unsigned char c = (unsigned char)n[i];
+        if (c < 0x20 || c == 0x7f || c == '/' || c == '\\')
+            return 0;
+    }
+    if (strstr(n, ".."))
+        return 0;
+    const char *ext = n + l - 4;
+    return strcasecmp(ext, ".ctb") == 0 || strcasecmp(ext, ".goo") == 0;
+}
+
+static int q_param(const char *q, const char *key, char *out, size_t cap)
+{
+    size_t kl = strlen(key);
+    const char *p = q;
+    while (p && *p) {
+        const char *amp = strchr(p, '&');
+        size_t len = amp ? (size_t)(amp - p) : strlen(p);
+        if (len > kl && strncmp(p, key, kl) == 0 && p[kl] == '=') {
+            const char *v = p + kl + 1;
+            size_t vl = len - kl - 1, o = 0;
+            for (size_t i = 0; i < vl && o + 1 < cap; i++) {
+                if (v[i] == '%' && i + 2 < vl) {
+                    int h1 = hex_val(v[i + 1]), h2 = hex_val(v[i + 2]);
+                    if (h1 >= 0 && h2 >= 0) {
+                        out[o++] = (char)((h1 << 4) | h2);
+                        i += 2;
+                        continue;
+                    }
+                } else if (v[i] == '+') {
+                    out[o++] = ' ';
+                    continue;
+                }
+                out[o++] = v[i];
+            }
+            out[o] = 0;
+            return 1;
+        }
+        p = amp ? amp + 1 : NULL;
+    }
+    return 0;
+}
+
+static int hdr_val(const char *req, size_t hdr_len, const char *name, char *out, size_t cap)
+{
+    size_t nl = strlen(name);
+    const char *p = req, *end = req + hdr_len;
+    while (p < end) {
+        const char *eol = strstr(p, "\r\n");
+        if (!eol || eol > end)
+            break;
+        if ((size_t)(eol - p) > nl && strncasecmp(p, name, nl) == 0 && p[nl] == ':') {
+            const char *v = p + nl + 1;
+            while (v < eol && (*v == ' ' || *v == '\t'))
+                v++;
+            size_t vl = (size_t)(eol - v);
+            if (vl >= cap)
+                vl = cap - 1;
+            memcpy(out, v, vl);
+            out[vl] = 0;
+            return 1;
+        }
+        p = eol + 2;
+    }
+    return 0;
+}
+
+/* Verify X-SG-Token against sgwebd (127.0.0.1:8080 GET /api/session); cache valid token for 30 s */
+static int up_auth_ok(const char *req, size_t hdr_len)
+{
+    char tok[48];
+    if (!hdr_val(req, hdr_len, "X-SG-Token", tok, sizeof tok) || !is_lower_hex(tok, 32, 32))
+        return 0;
+    double now = now_s();
+    if (g_up_tok[0] && strcmp(g_up_tok, tok) == 0 && now - g_up_tok_t < 30.0)
+        return 1;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0)
+        return 0;
+    struct timeval tv = {2, 0};
+    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    struct sockaddr_in sa = {0};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(8080);
+    sa.sin_addr.s_addr = htonl(0x7f000001u);
+    int ok = 0;
+    if (connect(s, (struct sockaddr *)&sa, sizeof sa) == 0) {
+        char q[192], resp[512];
+        int ql = snprintf(q, sizeof q, "GET /api/session HTTP/1.1\r\nHost: 127.0.0.1\r\nX-SG-Token: %s\r\nConnection: close\r\n\r\n", tok);
+        if (send_all(s, q, (size_t)ql) == 0) {
+            size_t got = 0;
+            while (got < sizeof resp - 1) {
+                ssize_t r = recv(s, resp + got, sizeof resp - 1 - got, 0);
+                if (r <= 0)
+                    break;
+                got += (size_t)r;
+            }
+            resp[got] = 0;
+            if (strstr(resp, "\"in\":true")) {
+                snprintf(g_up_tok, sizeof g_up_tok, "%s", tok);
+                g_up_tok_t = now;
+                ok = 1;
+            }
+        }
+    }
+    close(s);
+    return ok;
+}
+
+/* RFC 1321 MD5 (64-bit length safe) */
+typedef struct { uint32_t h[4]; uint64_t len; uint8_t blk[64]; size_t fill; } md5_ctx_t;
+static const uint32_t MD5_K[64] = {
+    0xd76aa478u,0xe8c7b756u,0x242070dbu,0xc1bdceeeu,0xf57c0fafu,0x4787c62au,0xa8304613u,0xfd469501u,
+    0x698098d8u,0x8b44f7afu,0xffff5bb1u,0x895cd7beu,0x6b901122u,0xfd987193u,0xa679438eu,0x49b40821u,
+    0xf61e2562u,0xc040b340u,0x265e5a51u,0xe9b6c7aau,0xd62f105du,0x02441453u,0xd8a1e681u,0xe7d3fbc8u,
+    0x21e1cde6u,0xc33707d6u,0xf4d50d87u,0x455a14edu,0xa9e3e905u,0xfcefa3f8u,0x676f02d9u,0x8d2a4c8au,
+    0xfffa3942u,0x8771f681u,0x6d9d6122u,0xfde5380cu,0xa4beea44u,0x4bdecfa9u,0xf6bb4b60u,0xbebfbc70u,
+    0x289b7ec6u,0xeaa127fau,0xd4ef3085u,0x04881d05u,0xd9d4d039u,0xe6db99e5u,0x1fa27cf8u,0xc4ac5665u,
+    0xf4292244u,0x432aff97u,0xab9423a7u,0xfc93a039u,0x655b59c3u,0x8f0ccc92u,0xffeff47du,0x85845dd1u,
+    0x6fa87e4fu,0xfe2ce6e0u,0xa3014314u,0x4e0811a1u,0xf7537e82u,0xbd3af235u,0x2ad7d2bbu,0xeb86d391u,
+};
+static const uint8_t MD5_R[64] = {
+    7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22, 5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+    4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23, 6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21,
+};
+
+static void md5_block(md5_ctx_t *m, const uint8_t b[64])
+{
+    uint32_t w[16], a = m->h[0], bb = m->h[1], c = m->h[2], d = m->h[3];
+    for (int i = 0; i < 16; i++)
+        w[i] = (uint32_t)b[i * 4] | ((uint32_t)b[i * 4 + 1] << 8) | ((uint32_t)b[i * 4 + 2] << 16) | ((uint32_t)b[i * 4 + 3] << 24);
+    for (int i = 0; i < 64; i++) {
+        uint32_t f, g;
+        if (i < 16) { f = (bb & c) | (~bb & d); g = (uint32_t)i; }
+        else if (i < 32) { f = (d & bb) | (~d & c); g = (uint32_t)(5 * i + 1) & 15u; }
+        else if (i < 48) { f = bb ^ c ^ d; g = (uint32_t)(3 * i + 5) & 15u; }
+        else { f = c ^ (bb | ~d); g = (uint32_t)(7 * i) & 15u; }
+        uint32_t t = d, x = a + f + MD5_K[i] + w[g], s = MD5_R[i];
+        d = c; c = bb; bb += (x << s) | (x >> (32 - s)); a = t;
+    }
+    m->h[0] += a; m->h[1] += bb; m->h[2] += c; m->h[3] += d;
+}
+
+static void md5_update(md5_ctx_t *m, const uint8_t *p, size_t n)
+{
+    size_t i = 0;
+    m->len += n;
+    if (m->fill) {
+        while (m->fill < 64 && i < n)
+            m->blk[m->fill++] = p[i++];
+        if (m->fill < 64)
+            return;
+        md5_block(m, m->blk);
+        m->fill = 0;
+    }
+    for (; i + 64 <= n; i += 64)
+        md5_block(m, p + i);
+    while (i < n)
+        m->blk[m->fill++] = p[i++];
+}
+
+static int md5_file(const char *path, char hex[33])
+{
+    md5_ctx_t m = {{0x67452301u, 0xefcdab89u, 0x98badcfeu, 0x10325476u}, 0, {0}, 0};
+    int fd = open64(path, O_RDONLY | O_LARGEFILE | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    for (;;) {
+        ssize_t r = read(fd, g_up_buf, sizeof g_up_buf);
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            close(fd);
+            return 0;
+        }
+        if (r == 0)
+            break;
+        md5_update(&m, g_up_buf, (size_t)r);
+    }
+    close(fd);
+    uint64_t bits = m.len * 8u;
+    uint8_t pad[128] = {0};
+    size_t plen = (m.fill < 56 ? 56 - m.fill : 120 - m.fill) + 8;
+    pad[0] = 0x80;
+    for (int i = 0; i < 8; i++)
+        pad[plen - 8 + (size_t)i] = (uint8_t)((bits >> (8 * i)) & 0xffu);
+    md5_update(&m, pad, plen);
+    for (int i = 0; i < 4; i++)
+        snprintf(hex + i * 8, 9, "%02x%02x%02x%02x", m.h[i] & 0xffu, (m.h[i] >> 8) & 0xffu, (m.h[i] >> 16) & 0xffu, (m.h[i] >> 24) & 0xffu);
+    return 1;
+}
+
+static int write_all_fd(int fd, const uint8_t *p, size_t n)
+{
+    while (n > 0) {
+        ssize_t w = write(fd, p, n);
+        if (w < 0) {
+            if (errno == EINTR)
+                continue;
+            return -1;
+        }
+        p += (size_t)w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+static void up_cleanup_stale(const char *keep_uuid)
+{
+    DIR *d = opendir(g_updir);
+    struct dirent *e;
+    if (!d)
+        return;
+    while ((e = readdir(d))) {
+        if (strncmp(e->d_name, ".up_", 4) != 0)
+            continue;
+        size_t l = strlen(e->d_name);
+        if (l <= 8 || strcmp(e->d_name + l - 4, ".tmp") != 0)
+            continue;
+        if (keep_uuid && strncmp(e->d_name + 4, keep_uuid, l - 8) == 0 && strlen(keep_uuid) == l - 8)
+            continue;
+        char fp[320];
+        snprintf(fp, sizeof fp, "%s/%s", g_updir, e->d_name);
+        unlink(fp);
+    }
+    closedir(d);
+}
+
+static void http_reply(int fd, int code, const char *type, const char *body);
+
+static void handle_upload(int cli, const char *req, size_t hdr_len, size_t got)
+{
+    if (!up_auth_ok(req, hdr_len)) {
+        http_reply(cli, 401, "application/json", "{\"error\":\"login required\"}");
+        return;
+    }
+    const char *q = strchr(req, '?'), *sp = strchr(req + 5, ' ');
+    if (!q || !sp || q > sp) {
+        http_reply(cli, 400, "application/json", "{\"error\":\"missing query parameters\"}");
+        return;
+    }
+    char qbuf[512];
+    size_t ql = (size_t)(sp - (q + 1));
+    if (ql >= sizeof qbuf) {
+        http_reply(cli, 400, "application/json", "{\"error\":\"query too long\"}");
+        return;
+    }
+    memcpy(qbuf, q + 1, ql);
+    qbuf[ql] = 0;
+
+    char uuid[48] = "", ab[8] = "";
+    if (!q_param(qbuf, "uuid", uuid, sizeof uuid) || !is_lower_hex(uuid, 8, 40)) {
+        http_reply(cli, 400, "application/json", "{\"error\":\"bad uuid\"}");
+        return;
+    }
+    char tmp[320];
+    snprintf(tmp, sizeof tmp, "%s/.up_%s.tmp", g_updir, uuid);
+    if (q_param(qbuf, "abort", ab, sizeof ab) && ab[0] == '1') {
+        unlink(tmp);
+        if (strcmp(g_up_uuid, uuid) == 0)
+            g_up_uuid[0] = 0;
+        http_reply(cli, 200, "application/json", "{\"ok\":true}");
+        return;
+    }
+
+    char name[200] = "", md5[40] = "", s_off[32] = "", s_tot[32] = "", s_cl[32] = "";
+    uint64_t off = 0, total = 0, clen = 0;
+    if (!q_param(qbuf, "name", name, sizeof name) || !up_name_ok(name) ||
+        !q_param(qbuf, "md5", md5, sizeof md5) || !is_lower_hex(md5, 32, 32) ||
+        !q_param(qbuf, "offset", s_off, sizeof s_off) || !parse_u64(s_off, &off) ||
+        !q_param(qbuf, "total", s_tot, sizeof s_tot) || !parse_u64(s_tot, &total) ||
+        !hdr_val(req, hdr_len, "Content-Length", s_cl, sizeof s_cl) || !parse_u64(s_cl, &clen)) {
+        http_reply(cli, 400, "application/json", "{\"error\":\"bad upload parameters\"}");
+        return;
+    }
+    if (clen > (4ULL << 20) || off > total || clen > total - off) {
+        http_reply(cli, 400, "application/json", "{\"error\":\"chunk out of range\"}");
+        return;
+    }
+
+    char dst[320];
+    snprintf(dst, sizeof dst, "%s/%s", g_updir, name);
+    struct timeval rtv = {20, 0}, stv = {15, 0};
+    setsockopt(cli, SOL_SOCKET, SO_RCVTIMEO, &rtv, sizeof rtv);
+    setsockopt(cli, SOL_SOCKET, SO_SNDTIMEO, &stv, sizeof stv);
+
+    int fd;
+    if (off == 0) {
+        if (!g_up_uuid[0] || now_s() - g_up_t > 600.0 || strcmp(g_up_uuid, uuid) != 0)
+            up_cleanup_stale(uuid);
+        struct statvfs sv;
+        if (statvfs(g_updir, &sv) == 0) {
+            uint64_t avail = (uint64_t)sv.f_bavail * (uint64_t)sv.f_frsize;
+            int ofd = open64(dst, O_RDONLY | O_LARGEFILE | O_CLOEXEC);
+            if (ofd >= 0) {
+                off64_t osz = lseek64(ofd, 0, SEEK_END);
+                if (osz > 0)
+                    avail += (uint64_t)osz;
+                close(ofd);
+            }
+            if (avail < total + (4ULL << 20)) {
+                http_reply(cli, 507, "application/json", "{\"error\":\"not enough free space on printer\"}");
+                return;
+            }
+        }
+        fd = open64(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_LARGEFILE | O_CLOEXEC, 0644);
+    } else {
+        fd = open64(tmp, O_WRONLY | O_LARGEFILE | O_CLOEXEC, 0644);
+        if (fd >= 0) {
+            off64_t cur = lseek64(fd, 0, SEEK_END);
+            if (cur != (off64_t)off) {
+                close(fd);
+                http_reply(cli, 409, "application/json", "{\"error\":\"offset mismatch\"}");
+                return;
+            }
+        }
+    }
+    if (fd < 0) {
+        http_reply(cli, 500, "application/json", "{\"error\":\"could not open upload file\"}");
+        return;
+    }
+
+    snprintf(g_up_uuid, sizeof g_up_uuid, "%s", uuid);
+    g_up_t = now_s();
+
+    uint64_t rem = clen;
+    size_t pre = got > hdr_len ? got - hdr_len : 0;
+    if (pre > rem)
+        pre = (size_t)rem;
+    if (pre > 0) {
+        if (write_all_fd(fd, (const uint8_t *)(req + hdr_len), pre) != 0) {
+            close(fd);
+            http_reply(cli, 500, "application/json", "{\"error\":\"write failed\"}");
+            return;
+        }
+        rem -= pre;
+    }
+    while (rem > 0) {
+        size_t want = rem < sizeof g_up_buf ? (size_t)rem : sizeof g_up_buf;
+        ssize_t r = recv(cli, g_up_buf, want, 0);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0) {
+            close(fd);
+            http_reply(cli, 408, "application/json", "{\"error\":\"incomplete chunk\"}");
+            return;
+        }
+        if (write_all_fd(fd, g_up_buf, (size_t)r) != 0) {
+            close(fd);
+            http_reply(cli, 500, "application/json", "{\"error\":\"write failed (disk full?)\"}");
+            return;
+        }
+        rem -= (uint64_t)r;
+    }
+
+    if (off + clen == total) {
+        fsync(fd);
+        close(fd);
+        char got_md5[33];
+        if (!md5_file(tmp, got_md5) || strcmp(got_md5, md5) != 0) {
+            unlink(tmp);
+            g_up_uuid[0] = 0;
+            http_reply(cli, 400, "application/json", "{\"error\":\"md5 mismatch\"}");
+            return;
+        }
+        if (rename(tmp, dst) != 0) {
+            unlink(tmp);
+            g_up_uuid[0] = 0;
+            http_reply(cli, 500, "application/json", "{\"error\":\"could not save final file\"}");
+            return;
+        }
+        g_up_uuid[0] = 0;
+        char resp[96];
+        snprintf(resp, sizeof resp, "{\"ok\":true,\"done\":true,\"size\":%llu}", (unsigned long long)total);
+        http_reply(cli, 200, "application/json", resp);
+        return;
+    }
+    close(fd);
+    char resp[96];
+    snprintf(resp, sizeof resp, "{\"ok\":true,\"done\":false,\"written\":%llu}", (unsigned long long)(off + clen));
+    http_reply(cli, 200, "application/json", resp);
+}
+
 /* ---- HTTP front ---- */
 static const char PAGE[] =
     "<!doctype html><meta charset=utf-8><title>sgcam</title><body style=\"background:#000;color:#ccc;font:14px sans-serif\">"
@@ -1223,14 +1660,17 @@ static const char PAGE[] =
 
 static void http_reply(int fd, int code, const char *type, const char *body)
 {
-    char h[300];
-    int hl = snprintf(h, sizeof h, "HTTP/1.1 %d X\r\nContent-Type: %s\r\nContent-Length: %zu\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n", code, type,
-                      strlen(body));
+    char h[420];
+    int hl = snprintf(h, sizeof h,
+                      "HTTP/1.1 %d X\r\nContent-Type: %s\r\nContent-Length: %zu\r\n"
+                      "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+                      "Access-Control-Allow-Headers: Content-Type, X-SG-Token\r\nConnection: close\r\n\r\n",
+                      code, type, strlen(body));
     send_all(fd, h, (size_t)hl);
     send_all(fd, body, strlen(body));
 }
 
-static int read_request(int fd, char *req, size_t n, double maxs)
+static int read_request_ex(int fd, char *req, size_t n, double maxs, size_t *hdr_len, size_t *got_out)
 {
     size_t got = 0;
     double t0 = now_s();
@@ -1243,10 +1683,21 @@ static int read_request(int fd, char *req, size_t n, double maxs)
             return 0;
         got += (size_t)r;
         req[got] = 0;
-        if (strstr(req, "\r\n\r\n"))
+        char *eoh = strstr(req, "\r\n\r\n");
+        if (eoh) {
+            if (hdr_len)
+                *hdr_len = (size_t)((eoh + 4) - req);
+            if (got_out)
+                *got_out = got;
             return 1;
+        }
     }
     return 0;
+}
+
+static int read_request(int fd, char *req, size_t n, double maxs)
+{
+    return read_request_ex(fd, req, n, maxs, NULL, NULL);
 }
 
 int main(int argc, char **argv)
@@ -1313,10 +1764,13 @@ int main(int argc, char **argv)
             continue;
         struct timeval tv = {3, 0};
         setsockopt(cli, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-        char req[1024];
-        if (read_request(cli, req, sizeof req, 2.0)) {
+        char req[2048];
+        size_t hdr_len = 0, got = 0;
+        if (read_request_ex(cli, req, sizeof req, 2.0, &hdr_len, &got)) {
             if (strncmp(req, "OPTIONS ", 8) == 0) {
                 http_reply(cli, 204, "text/plain", "");
+            } else if (strncmp(req, "POST /upload?", 13) == 0) {
+                handle_upload(cli, req, hdr_len, got);
             } else if (strncmp(req, "GET /cam ", 9) == 0 || strncmp(req, "GET /cam?", 9) == 0) {
                 int pr = printing();
                 g_allow_print = strncmp(req, "GET /cam?print=1 ", 17) == 0;

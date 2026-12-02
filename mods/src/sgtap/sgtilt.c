@@ -44,13 +44,13 @@
  * values are never saved. A stage angle without the fix installed is written as 0 (one stage).
  */
 
-#define T_OBJS     0x2fed30u   /* stepper objects [3]; [1] = tilt */
-#define T_OPS_ROM  0x210108u   /* fq6630 ops table, 15 words */
+#define T_OBJS     SG_T_OBJS    /* stepper objects [3]; [1] = tilt */
+#define T_OPS_ROM  SG_T_OPS_ROM /* fq6630 ops table, 15 words */
 #define T_OPS_N    15
-#define T_MUTEX    0x3a15a8u   /* the app's fq6630 SPI mutex */
-#define T_WREG     0x84ad0u    /* int wreg(int idx, int reg, int32_t val) */
-#define T_RREG     0x84be4u    /* int rreg(int idx, int reg, int32_t *val) */
-#define T_MOVE     0x85178u    /* ops+0x0c: move(idx, step, speed, wait) */
+#define T_MUTEX    SG_T_MUTEX   /* the app's fq6630 SPI mutex */
+#define T_WREG     SG_T_WREG    /* int wreg(int idx, int reg, int32_t val) */
+#define T_RREG     SG_T_RREG    /* int rreg(int idx, int reg, int32_t *val) */
+#define T_MOVE     SG_T_MOVE    /* ops+0x0c: move(idx, step, speed, wait) */
 #define R_XACTUAL  0x21
 #define R_VMAX     0x27
 #define R_TZEROW   0x2c
@@ -72,6 +72,7 @@ typedef int (*t_wreg_fn)(int, int, int32_t);
 typedef int (*t_rreg_fn)(int, int, int32_t *);
 typedef int (*t_move_fn)(int, int32_t, uint32_t, int);
 
+#ifndef SGTAP_12K
 static const struct { uint32_t a, w; } t_sig[] = {
     {0x85178, 0xe92d40f0}, {0x8517c, 0xe24dd00c}, {0x85180, 0xe1a04000}, {0x85184, 0xe1a07002},
     {0x85188, 0xe30105a8}, {0x8518c, 0xe340003a}, {0x85190, 0xe1a06001}, {0x85194, 0xe1a05003},
@@ -110,6 +111,10 @@ static const struct { uint32_t a, w; } tp_sig[] = {
     {0x80a40, 0xe30f3a30}, {0x80a44, 0xe3403039}, {0x80a48, 0xe593c0ec}, {0x80a64, 0xe5dee012},
     {0x80a98, 0xe5930000}, {0x80aa8, 0xeb019f0f},    /* the app's beep 0x80a40: queue message to the beeper thread */
 };
+#else
+#define t_sig  t_sig_target
+#define tp_sig tp_sig_target
+#endif
 static int tp_ok;                      /* profile code verified (+ sgheat for state + saver) */
 static const double tp_stock[13] = {50, 36, 36, 36, 36, 0, 0, 72, 72, 72, 72, 0, 0};
 static struct {
@@ -122,8 +127,8 @@ static struct {
  * that reads messages {on_ms, off_ms, count, volume, frequency} from a queue; the app's beep (0x80a40) fills it
  * only when the beep switch of the touch screen is on. We send the same message ourselves (volume and frequency
  * from the machine settings), so the stock beeps can stay off. Nothing is written but the queue message. */
-#define B_QUEUE    0x2fdc28u   /* *(u32*) = queue handle (byte +4 is 0 while idle: a beep in progress) */
-#define B_QSEND    0xe86ecu    /* int queue_send(queue, msg, 1) */
+#define B_QUEUE    SG_B_QUEUE  /* *(u32*) = queue handle (byte +4 is 0 while idle: a beep in progress) */
+#define B_QSEND    SG_B_QSEND  /* int queue_send(queue, msg, 1) */
 #define B_FREQ     (SG_MACH + 0xd8)    /* beep_frequency (Hz) */
 #define B_VOL      (SG_MACH + 0xec)    /* beep_volume (%) */
 #define B_FILE     "SLOWBEEP"
@@ -164,11 +169,15 @@ static struct {
 
 static int t_ok;                       /* code verified */
 /* tiltreg: the app's current ramp variables verified (0x817d8) */
+#ifndef SGTAP_12K
 static const struct { uint32_t a, w; } tr_sig[] = {
     {0x817dc, 0xe30d4d00}, {0x817e0, 0xe340402f}, {0x817e4, 0xe30f5a30}, {0x817e8, 0xe3405039}, {0x817ec, 0xe5d42000},
     {0x817f0, 0xe5d41001}, {0x817fc, 0xe5d52102}, {0x81808, 0xe5d43000}, {0x8180c, 0xe5d52101},
     {0x81814, 0x03013680}, {0x81818, 0x0340302e},
 };
+#else
+#define tr_sig tr_sig_target
+#endif
 static int tr_ok;
 static volatile int t_on;              /* TILT2 present: fix active */
 static volatile int t_tracing;         /* TILTTRACE present */
@@ -1861,8 +1870,8 @@ static void sgtilt_dump_cmd(char *res, size_t len)
  * 0 it writes no more, so our values stay. Registers other than GCONF / CHOPCONF cannot be read back: watch CS_ACTUAL (status).
  * Every write waits for standstill (DRV_STATUS stst and XACTUAL = XTARGET, checked under the SPI mutex = no move can start in between; the datasheet wants
  * en_pwm_mode switched at standstill): while a move runs the reply is 'moving: retry in the rest phase'. */
-#define TR_CUR     0x2fdd00u   /* the app's current ramp: byte 0 = IHOLD now, byte 1 = IRUN now */
-#define TR_FLAG    0x2e1681u   /* ramp active flag */
+#define TR_CUR     SG_TR_CUR   /* the app's current ramp: byte 0 = IHOLD now, byte 1 = IRUN now */
+#define TR_FLAG    SG_TR_FLAG  /* ramp active flag */
 #define TR_TGT     SG_MACH     /* machine: +0x101 IHOLD target, +0x102 IRUN target (run current setting) */
 #define R_GCONF    0x00
 #define R_IHOLDRUN 0x10
