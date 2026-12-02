@@ -7,12 +7,22 @@
 # __isoc23_* (glibc >= 2.38): use -std=gnu11. -z defs makes missing symbols fatal.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-SRC=mods/src/sgtap; OUT=build/sgtap; LIB="${WORK:-work}/fs/rootfs/lib"
+SRC=mods/src/sgtap; OUT=build/sgtap; WORK_DIR="${WORK:-work}"; LIB="$WORK_DIR/fs/rootfs/lib"
 CC=arm-linux-gnueabihf-gcc
 CFLAGS="-std=gnu11 -U_TIME_BITS -U_FILE_OFFSET_BITS -O2 -Wall -Wextra -march=armv7-a -mfpu=neon-vfpv4 -mfloat-abi=hard -fno-stack-protector"
-# AA=1: the "AA" variant with the board link tracer + LCD / fan / UV control (sgspi.c, sgdisp.c); default 0 = "normal" (stand-ins in sgnoaa.c).
+# Target profile: auto-detected from $WORK via tools/targets.py unless TARGET_CFLAG is already passed by build_mod.sh
+if [ -z "${TARGET_CFLAG:-}" ] && [ -f "$WORK_DIR/manifest.json" ]; then
+    eval "$(python3 tools/targets.py detect "$WORK_DIR" --shell)"
+fi
+TARGET_CFLAG="${TARGET_CFLAG:--DSGTAP_TARGET_S4U16K_REVA}"
+CFLAGS="$CFLAGS $TARGET_CFLAG"
+[ "${READONLY:-0}" != 1 ] || CFLAGS="$CFLAGS -DSGTAP_READONLY=1"
+# AA=1: the "AA" variant with the board link tracer + LCD / fan / UV control (sgspi.c, sgdisp.c); default 0 = stand-ins in sgnoaa.c.
 # The test programs sgspitest / sgdisptest need AA=1.
-[ "${AA:-0}" != 1 ] || CFLAGS="$CFLAGS -DSGTAP_AA"
+if [ "${AA:-0}" = 1 ]; then
+    [ "${TARGET_HAS_AA:-1}" = 1 ] || { echo "AA=1 is not supported for $TARGET_CFLAG"; exit 1; }
+    CFLAGS="$CFLAGS -DSGTAP_AA"
+fi
 mkdir -p "$OUT"
 $CC $CFLAGS -Wno-format-truncation -fPIC -shared -nostdlib -Wl,-z,defs -o "$OUT/libsgtap.so" "$SRC/sgtap.c" \
     "$LIB/libc.so.6" "$LIB/libdl.so.2" "$LIB/libpthread.so.0" -lgcc

@@ -1,0 +1,58 @@
+PORT NOTES: Saturn 4 Ultra 12K (Rev A V1.5.3 & Rev B V1.5.3B) vs 16K (Rev A V1.5.9)
+====================================================================================
+Verified via static RE (arm-linux-gnueabihf-objdump) against:
+  - 16K Rev A: work/s4u16k_v159  (V1.5.9,  zhinengpai-3dbs009, chitu SHA-256 e91bd45a...)
+  - 12K Rev A: work/s4u12k_v153  (V1.5.3,  zhinengpai-3ds006,  chitu SHA-256 3739edbc...)
+  - 12K Rev B: work/s4u12k_v153B (V1.5.3B, zhinengpai-3ds006s, chitu SHA-256 0d2e3425...)
+
+Run `python3 tools/analysis/check_addrs.py` to re-verify 100% of all signature words across all
+three chitu binaries.
+
+1. HARDWARE DIFFERENCES (12K vs 16K)
+------------------------------------
+- STRAIN GAUGE (critical difference):
+  * 16K uses an external MCU board over UART /dev/ttyS1 (~5 Hz, 9-byte frames with CRC-16/KERMIT).
+  * 12K (both Rev A and Rev B) has NO /dev/ttyS1 gauge board. Instead, kernel module
+    /config/modules/4.9.84/cs1237.ko bit-bangs the CS1237 24-bit ADC directly over two SigmaStar
+    GPIOs and exposes /dev/cs1237_device.
+  * chitu opens /dev/cs1237_device (O_RDWR), configures it with ioctl(fd, 0x40048800, 0x1c0005)
+    (delay = 5 us, CS1237 config byte 0x1c = 40 Hz, PGA = 128, channel A), drains initial FIFO
+    with read(fd, tmp, 256) until 4..7 bytes remain, then polls and calls read(fd, buf, 4).
+  * Each 4-byte LE word contains a signed 24-bit sample (bit 23 sign-extended to int32_t).
+  * chitu applies a single-sample spike filter: drops samples where |raw24 - prev| > 200000
+    (0x30d40), then divides by 100 (raw24 / 100) — identical ~100 counts/g scale to 16K.
+  * libsgtap taps /dev/cs1237_device passively via LD_PRELOAD open/open64 + read (n == 4 && r == 4)
+    with the same 200000 spike filter.
+
+- VAT RESIN HEATER:
+  * 12K has NO built-in vat heater (no tank_* machine fields, no heater device object).
+  * SG_HAS_HEATER = 0 disables sgheat / Wait & Heat / Flex Plate and reports "heat": null.
+  * stock_restore.sh accepts "heat": null when HAS_HEATER=0 in /customer/mod/TARGET.
+
+- TILT MOVE (TMC5130 ramp):
+  * On 16K, tilt move (ops[3]) writes only VMAX / XTARGET and leaves ramp registers untouched.
+  * On 12K (Rev A & Rev B), tilt move writes A1, V1, AMAX, DMAX, D1, VSTOP on every move.
+  * sgtilt.c two-stage wrapper would fight the app's ramp until rewritten for 12K: SG_TILT_PORTED = 0.
+
+- DISPLAY / FPGA:
+  * 12K LCD is 11520x5120 (16K is 15120x6230). sgspi/sgdisp/sgmx stay disabled on 12K (AA=0, sgnoaa.c).
+
+2. HARDWARE DIFFERENCE BETWEEN 12K REV A (V1.5.3) AND 12K REV B (V1.5.3B)
+-------------------------------------------------------------------------
+- UV LAMP PWM ROUTING:
+  * pwm_set(hw_id, duty) routes hw_id <= 3 to SoC Linux sysfs PWM (/sys/class/pwm/pwmchip0/pwm<id>),
+    and hw_id >= 4 to FPGA PWM (channel = hw_id - 4).
+  * Channel table entry for logical channel 3 (UV lamp):
+      - 12K Rev A (0x2d63fc): ch 3 -> hw_id = 0 (SoC PWM0)
+      - 12K Rev B (0x2d73fc): ch 3 -> hw_id = 4 (FPGA PWM 0)
+  * Cross-flashing Rev A firmware onto a Rev B board causes the UV lamp to stay off.
+  * Rev B also adds power_off_detect_routine ("ELEGOO SATURN 4 Ultra V2", cbd_board_name=zhinengpai-3ds006s).
+
+3. ADDRESS MAP (12K Rev A -> 12K Rev B)
+---------------------------------------
+- Code before power_off_detect_routine (Z_MOVE 0x4f104, Z_STOP 0x4f0a0): delta = +0x0.
+- Code after power_off_detect_routine (SAVE_MACH, SAVE_UI, wait/expo clusters, RAMP, CS1237,
+  UV, PWM, PSTATE_GET): exact uniform delta = +0xe8.
+- Global RAM (.data/.bss: SG_PPTR, SG_PSTATE, SG_MACH, SG_UI, SG_Z_PTR, SG_Z_ARMED, SG_T_PROF,
+  SG_T_PROFPTR): exact uniform delta = +0x1000.
+- Print struct P offsets are identical between 12K Rev A and 12K Rev B (different from 16K V1.5.9).

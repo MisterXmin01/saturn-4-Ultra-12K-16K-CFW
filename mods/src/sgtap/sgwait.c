@@ -38,16 +38,16 @@
  * Only with the V1.5.9 code below (and sgheat's check for the heater part).
  */
 
-#define W_PPTR     0x2eb6d8u   /* -> print struct P */
-#define W_HDR      0x108       /* P+0x108 -> file header: +0x1004 res x, +0x1008 res y,
+#define W_PPTR     SG_PPTR     /* -> print struct P */
+#define W_HDR      SG_PO_HDR   /* P+W_HDR -> file header: +0x1004 res x, +0x1008 res y,
                                   +0x1010 layers, +0x1028 total height (float) */
 #define W_BOTDEF   3           /* bottom layers when the print file does not tell */
-#define W_STATE    0x30b
-#define W_EXPO     0x30c       /* 1 = exposing */
-#define W_START    0x318
-#define W_EXTRA    0x250
-#define W_WAIT     0x25c
-#define W_LAYER    0x2ac
+#define W_STATE    SG_PO_STATE
+#define W_EXPO     SG_PO_FLAG  /* 1 = exposing */
+#define W_START    SG_PO_START
+#define W_EXTRA    SG_PO_EXTRA
+#define W_WAIT     SG_PO_WAIT
+#define W_LAYER    SG_PO_LAYER
 #define W_HEATMIN  3.0         /* s: heat in the wait only after a wait this long */
 #define W_GAP_MS   1000.0      /* heater off at least this long before the UV */
 #define W_POLL_MS  200.0       /* margin for our 20 Hz check when the end is the slicer wait */
@@ -55,6 +55,7 @@
                                   app's heater thread acts on it within 0.1 s) */
 #define W_LAST     30          /* layers kept for the page's bar chart */
 
+#ifndef SGTAP_12K
 static const struct { uint32_t a, w; } w_sig[] = {
     {0x7c368, 0xeb015a90}, {0x7c36c, 0xe3a03002}, {0x7c370, 0xe5c4330b}, {0x7c374, 0xe5840318},
     {0x7c378, 0xe584131c}, {0x7d020, 0xe5d4330b}, {0x7d024, 0xe3530002}, {0x7d028, 0x0a0000ef},
@@ -67,6 +68,9 @@ static const struct { uint32_t a, w; } w_sig[] = {
     {0x79e4c, 0xe5942108}, {0x79e50, 0xe59432ac}, {0x79e54, 0xe2822a01}, {0x79e58, 0xe2833001},
     {0x79e5c, 0xe5922010}, {0x79e60, 0xe1530002},
 };
+#else
+#define w_sig w_sig_target
+#endif
 
 /* Override of the slicer's wait after retract: with the dynamic wait active on a layer, the slicer's wait is ignored,
  * even when it is shorter than what the dynamic wait decides: the wait lasts until the resin has settled (its parameters). A too short
@@ -372,7 +376,7 @@ static int wait_apply(int dw, int wh, int db, int wt, double g, double w, double
 {
     char path[160], line[64];
     int n;
-    if (wh && !h_ok) {
+    if (wh && !h_heat) {
         snprintf(res, len, "error: heating not available");
         return 0;
     }
@@ -468,8 +472,8 @@ static void sgset_cmd(const char *c, char *res, size_t len)
     if (strncmp(c, "save", 4) == 0) {
         n = snprintf(line, sizeof line, "%d %d %.2f %.2f %.2f %d %d %d %d %d %d %ld\n", wset.dw,
                      wset.wh, wset.grad, wset.win, wset.min, wset.db, wset.wt, w_auto,
-                     h_ok ? HB(H_UI + 0x14) : 9, h_ok ? (int)HI(H_MACH + 0x1a0) : 0,
-                     h_ok ? (int)HI(H_MACH + 0x198) : 0, (long)time(NULL));
+                     h_heat ? HB(H_UI + 0x14) : 9, h_heat ? (int)HI(H_MACH + 0x1a0) : 0,
+                     h_heat ? (int)HI(H_MACH + 0x198) : 0, (long)time(NULL));
         if (sgtilt_tc_get(tv, &tcon) && tp_valid(tv)) {   /* the custom tilt profile (Tilt speed card), if in the card's ranges */
             n--;                                /* over the newline */
             for (int i = 0; i < 13 && n < (int)sizeof line - 8; i++)
@@ -544,12 +548,12 @@ static void sgset_cmd(const char *c, char *res, size_t len)
         snprintf(res, len, "error: bad settings command");
         return;
     }
-    if (wh && !h_ok)
+    if (wh && !h_heat)
         wh = 0;
     if (!wait_apply(dw, wh, db, wt, g, w, m, res, len))
         return;
     set_auto(au);
-    if (h_ok && (hp == 0 || hp == 1)) {      /* pre-heat now: left as it is */
+    if (h_heat && (hp == 0 || hp == 1)) {      /* pre-heat now: left as it is */
         if (ext2)                      /* the 5th number = the plate move option; the pre-heat state is unchanged: no plate move */
             snprintf(h, sizeof h, "%d %d %d %d %d", HB(H_UI + 0x15), tpre, hp, tprint, zo);
         else
@@ -676,7 +680,7 @@ static int find_bottom(uintptr_t P, int *count)
 
 static int heater_on(void)
 {
-    if (h_ok && HW(H_DEV + 0x114) == 0) {
+    if (h_heat && HW(H_DEV + 0x114) == 0) {
         HW(H_DEV + 0x114) = 2;         /* = set_heater_state(2), the app's print pulse */
         return 1;
     }
@@ -700,8 +704,8 @@ static int gov_mode = 2;
 static void heat_govern(uint64_t *off_t)
 {
     double c;
-    int tgt = HI(H_MACH + (gov_mode == 3 ? 0x1a0 : 0x198));
-    if (!h_ok || tgt < 20 || tgt > 60 || !sgheat_temp(&c))
+    int tgt = h_heat ? HI(H_MACH + (gov_mode == 3 ? 0x1a0 : 0x198)) : 0;
+    if (!h_heat || tgt < 20 || tgt > 60 || !sgheat_temp(&c))
         return;
     if (!*off_t && c >= (double)tgt - W_GOV_OFF_BELOW && (int)HW(H_DEV + 0x114) == gov_mode) {
         HW(H_DEV + 0x114) = 0;
@@ -715,7 +719,7 @@ static void heat_govern(uint64_t *off_t)
 /* the end of a governed wait: the pre-heat the thermostat switched off goes back on (the app's own pre-heat control continues); the print pulse just ends */
 static void heat_release(void)
 {
-    if (gov_mode == 3 && h_ok && HW(H_DEV + 0x114) == 0 && HB(H_UI + 0x15))
+    if (gov_mode == 3 && h_heat && HW(H_DEV + 0x114) == 0 && HB(H_UI + 0x15))
         HW(H_DEV + 0x114) = 3;
     gov_mode = 2;
 }
@@ -728,14 +732,17 @@ static uint64_t w_gov_off;             /* us: the dynamic wait's heater was swit
 static int heat_start(uint64_t *off_t)
 {
     double c;
-    int tgt = HI(H_MACH + 0x198);
+    int tgt;
     *off_t = 0;
     gov_mode = 2;
-    if (h_ok && HW(H_DEV + 0x114) == 3 && HB(H_UI + 0x15)) {      /* the app's pre-heat is on: the thermostat takes it over for this wait */
+    if (!h_heat)
+        return 0;
+    tgt = HI(H_MACH + 0x198);
+    if (HW(H_DEV + 0x114) == 3 && HB(H_UI + 0x15)) {      /* the app's pre-heat is on: the thermostat takes it over for this wait */
         gov_mode = 3;
         return 1;
     }
-    if (h_ok && HW(H_DEV + 0x114) == 0 && tgt >= 20 && tgt <= 60 && sgheat_temp(&c) && c > (double)tgt - W_GOV_ON_BELOW) {
+    if (HW(H_DEV + 0x114) == 0 && tgt >= 20 && tgt <= 60 && sgheat_temp(&c) && c > (double)tgt - W_GOV_ON_BELOW) {
         *off_t = now_us() - W_GOV_HOLD_US - 1;
         return 1;
     }
@@ -748,7 +755,7 @@ static void heater_off(double el)
     heat_release();
     if (!wc.heating)
         return;
-    if (HW(H_DEV + 0x114) == 2)
+    if (h_heat && HW(H_DEV + 0x114) == 2)
         HW(H_DEV + 0x114) = 0;
     wc.heating = 0;
     wc.off_ms = el;
@@ -842,7 +849,7 @@ static void begin_wait(uintptr_t P, uint64_t t0, uint64_t now_ms)
     if (!off && wov.on && wset.dw && (!wc.bottom || wset.db)) {
         double ceil_ms = wov_ceil_ms();
         float v = (float)(ceil_ms - wc.extra);
-        HF(P + W_WAIT) = v;            /* the slicer wait is ignored: the wait runs until it has settled (or the ceiling) */
+        if (!SG_READONLY) HF(P + W_WAIT) = v; /* the slicer wait is ignored: the wait runs until it has settled (or the ceiling) */
         wc.written = v;                /* finish_wait puts the slicer value back */
         wc.max_ms = ceil_ms;
         wc.ovd = 1;
@@ -850,7 +857,7 @@ static void begin_wait(uintptr_t P, uint64_t t0, uint64_t now_ms)
     wc.handsoff = off;
     wc.dyn = !off && wset.dw && (!wc.bottom || wset.db) && wc.max_ms > wait_min_for(wc.layer) * 1000;
     wc.fixed = !wc.dyn;                /* the app's own wait runs to its end */
-    if (!off && wset.wh && h_ok && HB(H_UI + 0x14) && HW(H_DEV) && HB(H_DEV + 0x118)) {
+    if (!off && wset.wh && h_heat && HB(H_UI + 0x14) && HW(H_DEV) && HB(H_DEV + 0x118)) {
         double prev = w_prev_s >= 0 ? w_prev_s : wc.max_ms / 1000;
         if (wc.dyn ? prev >= W_HEATMIN : wc.max_ms > W_HEATMIN * 1000)
             wc.heat = 1;
@@ -874,7 +881,7 @@ static void begin_wait(uintptr_t P, uint64_t t0, uint64_t now_ms)
 static void step_wait(uintptr_t P, uint64_t now_ms)
 {
     if (wc.ovd && !wov.on) {           /* the override was switched off during the wait: the slicer wait applies again */
-        HF(P + W_WAIT) = wc.orig;
+        if (!SG_READONLY) HF(P + W_WAIT) = wc.orig;
         wc.written = 0;
         wc.ovd = 0;
         wc.max_ms = wc.slicer_ms;
@@ -918,7 +925,7 @@ static void step_wait(uintptr_t P, uint64_t now_ms)
         if (v < 0)
             v = 0;
         if (v < (wc.written != 0 ? wc.written : wc.orig)) {   /* shorter than what is in force (slicer, or the override) */
-            HF(P + W_WAIT) = v;        /* aligned float store: the app's next pass sees it */
+            if (!SG_READONLY) HF(P + W_WAIT) = v; /* aligned float store: the app's next pass sees it */
             wc.written = v;
         }
         wc.released = 1;
@@ -937,7 +944,7 @@ static void finish_wait(uintptr_t P, uint64_t now_ms)
     int end = !wc.dyn ? 2 : wc.settled ? 0 : 1, heated = wc.heat;
     heater_off(used * 1000);
     if (P && wc.written != 0 && HF(P + W_WAIT) == wc.written)
-        HF(P + W_WAIT) = wc.orig;      /* the slicer value back for the rest of the app */
+        if (!SG_READONLY) HF(P + W_WAIT) = wc.orig; /* the slicer value back for the rest of the app */
     if (wc.max_ms > 0)
         w_prev_s = wc.dyn && wc.settled ? wc.settle_ms / 1000 : used;
     pthread_mutex_lock(&wlock);
@@ -1254,7 +1261,7 @@ static int sgwait_json(char *buf, size_t len)
                  "\"db\":%d,\"wt\":%d,\"ov\":%d,\"pf\":1,\"heat_ok\":%d,\"botn\":%d,\"botf\":%d,\"active\":%d,\"layer\":%d,\"bottom\":%d,\"fixed\":%d,\"heating\":%d,"
                  "\"el\":%.2f,\"max\":%.2f,\"g\":%.2f,\"d\":%.2f,\"prev\":%.2f,\"n\":%d,\"ns\":%d,\"nm\":%d,"
                  "\"nh\":%d,\"saved\":%.1f,\"last\":[",
-                 wset.dw, wset.wh, wset.grad, wset.win, wset.min, wm2.min2, wm2.n, wm2.grad2, wm2.win2, wm2.ng, wset.db, wset.wt, wov.on, h_ok, w_bot, w_bot_file, wstat.active,
+                 wset.dw, wset.wh, wset.grad, wset.win, wset.min, wm2.min2, wm2.n, wm2.grad2, wm2.win2, wm2.ng, wset.db, wset.wt, wov.on, h_heat, w_bot, w_bot_file, wstat.active,
                  wstat.layer, wstat.bottom, wstat.fixed, wstat.heating, wstat.el, wstat.max, wstat.grad, wstat.diff,
                  w_prev_s, wstat.n, wstat.ns, wstat.nm, wstat.nh, wstat.saved);
     for (int i = 0; i < wstat.nlast && n < (int)len; i++)

@@ -167,6 +167,7 @@ static int matches(const char *path)
     return path && strncmp(path, match, strlen(match)) == 0;
 }
 
+#include "sgaddr.h"
 #include "sglog.c"
 #include "sgheat.c"
 #include "sgweb.c"
@@ -216,6 +217,11 @@ ssize_t read(int fd, void *buf, size_t n)
         emit(0, fd, buf, (uint32_t)r);
         sglog_on_read(fd, buf, (size_t)r);
         errno = e;
+    } else if (SG_GAUGE_CS1237 && n == 4 && r == 4 && fd >= 0 && fd == cs1237_fd && is_owner()) {
+        int e = errno;
+        ensure_thread();
+        sglog_on_cs1237_read(buf);
+        errno = e;
     } else if (r > 0 && fd == spi_fd && spi_on && is_owner()) {
         int e = errno;
         sgspi_log(0, buf, (size_t)r);
@@ -257,6 +263,10 @@ static int do_open(int (*fn)(const char *, int, ...), const char *path, int flag
     track_open(fd, path);
     if (fd >= 0 && active && is_owner())
         sglog_on_open(fd, path);
+    if (SG_GAUGE_CS1237 && fd >= 0 && active && is_owner() && path && strcmp(path, "/dev/cs1237_device") == 0) {
+        ensure_thread();
+        sglog_on_cs1237_open(fd);
+    }
     if (fd >= 0 && active && is_owner() && path && strncmp(path, spi_match, strlen(spi_match)) == 0)
         spi_fd = fd;                  /* the board link: only remembered, traced only with sgcap/FPGATRACE */
     errno = e;
@@ -317,6 +327,8 @@ int close(int fd)
     resolve();
     if (fd >= 0 && fd == spi_fd && is_owner())
         spi_fd = -1;
+    if (SG_GAUGE_CS1237 && fd >= 0 && fd == cs1237_fd && is_owner())
+        sglog_on_cs1237_close(fd);
     if (fd >= 0 && fd < MAX_FD && tracked[fd] && is_owner()) {
         int i;
         tracked[fd] = 0;

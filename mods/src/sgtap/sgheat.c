@@ -23,15 +23,21 @@
  * Kill switch: /customer/mod/sgheat_disable (checked at start).
  */
 
+#if SG_HAS_HEATER
 #define H_DEV      0x2fed38u   /* heater: +0 sensor present, +4 vat C (float), +0x114 state,
                                   +0x118 ok (u8). state: 0 off, 1 print warm-up, 2 pulse, 3 pre-heat */
-#define H_PSTATE   0x30280cu   /* printer state, 10 = printing */
-#define H_UI       0x39fe78u   /* live ui params: +0x14 heat during print, +0x15 pre-heat (RAM) */
-#define H_MACH     0x39fa30u   /* live machine params: +0x194 vat limit, +0x198 print target,
-                                  +0x1a0 pre-heat target (int32, C) */
 #define H_SETSTATE 0x8aae0u    /* void set_heater_state(int) */
-#define H_SAVEMACH 0x686f4u    /* int save_machine_params(void), app mutex inside */
-#define H_SAVEUI   0x68728u    /* int save_ui_params(void), app mutex inside */
+#else
+static volatile uint32_t h_dev_none;   /* 12K: no heater object; never dereferenced (h_heat = 0) */
+#define H_DEV      ((uintptr_t)&h_dev_none)
+#define H_SETSTATE ((uintptr_t)0)
+#endif
+#define H_PSTATE   SG_PSTATE   /* printer state, 10 = printing */
+#define H_UI       SG_UI       /* live ui params: +0x14 heat during print, +0x15 pre-heat (RAM) */
+#define H_MACH     SG_MACH     /* live machine params: +0x194 vat limit, +0x198 print target,
+                                  +0x1a0 pre-heat target (int32, C) */
+#define H_SAVEMACH SG_SAVE_MACH /* int save_machine_params(void), app mutex inside */
+#define H_SAVEUI   SG_SAVE_UI  /* int save_ui_params(void), app mutex inside */
 #define H_TMIN     20
 #define H_TPREMAX  50         /* pre-heat (raised from 40 to the print limit: pre-heat 1-2 C above the print target); the page warns above 30 */
 #define H_TPRTMAX  50
@@ -42,9 +48,11 @@
 #define HF(a)  (*(volatile float *)(uintptr_t)(a))
 
 static int in_chitu;                  /* set by sgtap_init: exe is the real app */
-static int h_ok;                      /* 1 = code verified, heating available */
+static int h_ok;                      /* 1 = core app code verified (Z axis, savers, printer state) */
+static int h_heat;                    /* 1 = h_ok and target has a built-in vat heater (16K only) */
 
 /* code words of V1.5.9 that the addresses above depend on */
+#ifndef SGTAP_12K
 static const struct { uint32_t a, w; } h_sig[] = {
     {0x4dcc0, 0xe92d4010}, {0x4dcc4, 0xeb01bf7b}, {0x4dcc8, 0xe30f3a30}, {0x4dccc, 0xe3403039},
     {0x4dcd0, 0xe350000a}, {0x4dcd4, 0x05930198}, {0x4dcd8, 0x159301a0}, {0x4dcdc, 0xe8bd8010},
@@ -60,6 +68,9 @@ static const struct { uint32_t a, w; } h_sig[] = {
     {0x4caf8, 0xe5d33015}, {0x4cb44, 0xe5d33014},
     {0x5361c, 0xe92d43f0}, {0x53620, 0xe30a4124}, {0x53624, 0xe340402f}, {0x53628, 0xeef70ac0},
 };
+#else
+#define h_sig h_sig_target
+#endif
 
 static void z_load(void);
 static int parse_int(const char **p, int *v);
@@ -72,17 +83,18 @@ static void sgheat_init(void)
         if (HW(h_sig[i].a) != h_sig[i].w)
             return;
     h_ok = 1;
+    h_heat = SG_HAS_HEATER;
     z_load();
 }
 
 /* ---- plate move with the dashboard's pre-heat ---- */
-#define Z_PTR      0x2fa124u   /* axis structs [axis]; Z = 0 */
-#define Z_MOVE     0x5361cu    /* void axis_move(int axis, int flags, float mm, float mm_s); flags 0 = absolute */
-#define Z_STOP     0x535b8u    /* void axis_stop(int axis): driver stop + queues flushed + position re-read; the app's own stop path calls it for axis 0 (Z) */
-#define Z_ARMED    0x2fdcb4u   /* int (0x2fdc58 + 0x5c): first sg calibration of the session done = foreign matter guard armed */
+#define Z_PTR      SG_Z_PTR    /* axis structs [axis]; Z = 0 */
+#define Z_MOVE     SG_Z_MOVE   /* void axis_move(int axis, int flags, float mm, float mm_s); flags 0 = absolute */
+#define Z_STOP     SG_Z_STOP   /* void axis_stop(int axis): driver stop + queues flushed + position re-read; the app's own stop path calls it for axis 0 (Z) */
+#define Z_ARMED    SG_Z_ARMED  /* int: first sg calibration of the session done = foreign matter guard armed */
 #define Z_MIX_SPD  5.0f        /* mm/s, the whole travel */
 #define Z_CHK_SPD  2.5f        /* mm/s: the first descent to Z low (the foreign matter check), as the resin probe of the print start */
-#define Z_LIMIT    (H_MACH + 0x230u) /* int: foreign matter limit (I206 C) the app's guard 0x53ab8 reads at every check */
+#define Z_LIMIT    (H_MACH + SG_MS_FOREIGN) /* int: foreign matter limit (I206 C) the app's guard reads at every check */
 #define Z_LIM_OFF  0x7fffffff  /* the limit while the mixing ignores the guard */
 #define Z_END      50.0f       /* mm: where the plate goes when the mixing ends or is stopped */
 #define Z_MIX_SPAN 30.0f       /* mm: Z high = Z low + this */
@@ -213,7 +225,7 @@ static void sgheat_mix_cmd(const char *c, char *res, size_t len)
     double pos, d;
     uint32_t p;
     const char *why;
-    if (!h_ok) {
+    if (!h_heat) {
         snprintf(res, len, "error: plate control not available");
         return;
     }
@@ -318,13 +330,13 @@ static void sgheat_tick(void)
 /* 1 = the tank heater output is on right now (the app's "heat_control on" / "off" lines and a heater mode other than 0): the datalog columns heat_on */
 static int sgheat_out(void)
 {
-    return h_ok && lg_heat_on && HW(H_DEV + 0x114) != 0;
+    return h_heat && lg_heat_on && HW(H_DEV + 0x114) != 0;
 }
 
 static int sgheat_temp(double *c)
 {
     float t;
-    if (!h_ok || !HW(H_DEV))
+    if (!h_heat || !HW(H_DEV))
         return 0;
     t = HF(H_DEV + 4);
     if (!(t > -40 && t < 150))
@@ -338,7 +350,7 @@ static int sgheat_json(char *buf, size_t len)
 {
     double t;
     char ts[16] = "null";
-    if (!h_ok)
+    if (!h_heat)
         return snprintf(buf, len, ",\"heat\":null");
     if (sgheat_temp(&t))
         snprintf(ts, sizeof ts, "%.2f", t);
@@ -376,7 +388,7 @@ static void sgheat_cmd(const char *c, char *res, size_t len)
     int (*save_ui)(void) = (int (*)(void))(uintptr_t)H_SAVEUI;
     int save_u = 0;
 
-    if (!h_ok) {
+    if (!h_heat) {
         snprintf(res, len, "error: heating not available (unknown app version or disabled)");
         return;
     }

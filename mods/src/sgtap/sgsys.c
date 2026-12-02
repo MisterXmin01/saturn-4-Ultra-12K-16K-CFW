@@ -186,7 +186,7 @@ static void sgsys_tick(void)
 {
     static unsigned ticks;
     if (ticks == 0 && in_chitu && access("/customer/mod/sguisleep_disable", F_OK) != 0)
-        u_ok = HW(U_BACK) == u_branch(U_BACK, U_STUB, 0) &&
+        u_ok = SG_UISLEEP && HW(U_BACK) == u_branch(U_BACK, U_STUB, 0) &&
                (HW(U_STUB) & 0xfff0f000u) == 0xe3000000u &&      /* movw r0, #imm */
                HW(U_STUB + 4) == u_branch(U_STUB + 4, U_PLT, 1) &&
                HW(U_STUB + 8) == u_branch(U_STUB + 8, U_LOOP, 0);

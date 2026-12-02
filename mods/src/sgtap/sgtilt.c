@@ -64,8 +64,8 @@
 #define T_POLL_US  4000
 #define T_ARM_MS   500         /* stage 2 must follow stage 1 within this */
 #define T_TRACE_MAX_MS 12000
-#define T_PROF     0x39fb40u   /* live normal-mode rotate_param: 12 floats A..Y, +0x34 N (u32) */
-#define T_PROFPTR  0x2fda90u   /* -> the profile in use (set at print start: T_PROF or S2) */
+#define T_PROF     SG_T_PROF   /* live normal-mode rotate_param: 12 floats A..Y, +0x34 N (u32) */
+#define T_PROFPTR  SG_T_PROFPTR /* -> the profile in use (set at print start: T_PROF or S2) */
 #define T_NMAX     999
 
 typedef int (*t_wreg_fn)(int, int, int32_t);
@@ -124,8 +124,8 @@ static struct {
  * from the machine settings), so the stock beeps can stay off. Nothing is written but the queue message. */
 #define B_QUEUE    0x2fdc28u   /* *(u32*) = queue handle (byte +4 is 0 while idle: a beep in progress) */
 #define B_QSEND    0xe86ecu    /* int queue_send(queue, msg, 1) */
-#define B_FREQ     (0x39fa30u + 0xd8)    /* beep_frequency (Hz) */
-#define B_VOL      (0x39fa30u + 0xec)    /* beep_volume (%) */
+#define B_FREQ     (SG_MACH + 0xd8)    /* beep_frequency (Hz) */
+#define B_VOL      (SG_MACH + 0xec)    /* beep_volume (%) */
 #define B_FILE     "SLOWBEEP"
 
 static int sgbeep(int on_ms, int off_ms, int count)
@@ -470,9 +470,9 @@ static int sgtilt_beep_get(void)
 
 /* ---- Dynamic lift state (the logic below, after the move wrapper) ---- */
 #define DL_FILE     "DYNLIFT"
-#define DL_MACH     0x39fa30u              /* machine params: +0x58 = total release angle (deg) */
-#define DL_W_PPTR   0x2eb6d8u              /* -> the app's print struct (sgwait.c W_PPTR); +0x2ac = layer (0-based) */
-#define DL_W_LAYER  0x2ac
+#define DL_MACH     SG_MACH                 /* machine params: +0x58 = total release angle (deg) */
+#define DL_W_PPTR   SG_PPTR                 /* -> the app's print struct (sgwait.c W_PPTR); +SG_PO_LAYER = layer (0-based) */
+#define DL_W_LAYER  SG_PO_LAYER
 static struct dl_ctl dl_ctl = {1.0, 0};    /* under t_lock */
 static volatile int dl_idle = 1;           /* the printer was not printing since the controller last started (set by sgtilt_tick) */
 static struct { int layer, kind; double peak, start, sep; } dl_hist[14];   /* newest last, under t_lock; kind 0 separation, 1 no peel, 2 no switch */
@@ -1128,7 +1128,7 @@ static void *tilt_thread(void *arg)
 
 static void sgtilt_init(void)
 {
-    if (!in_chitu || access("/customer/mod/sgtilt_disable", F_OK) == 0)
+    if (!SG_TILT_PORTED || !in_chitu || access("/customer/mod/sgtilt_disable", F_OK) == 0)
         return;
     for (unsigned i = 0; i < sizeof t_sig / sizeof t_sig[0]; i++)
         if (HW(t_sig[i].a) != t_sig[i].w)
@@ -1345,7 +1345,7 @@ static void sgtilt_cmd(const char *c, char *res, size_t len)
 /* ---- X Move (manual tilt, a test tool ): "xmove DEG" moves the tilt to DEG (0-140) at 36 deg/s, printer idle only ----
  * The app's own absolute move is used (axis_move 0x5361c, as the plate move does), so the app's tracked position (axis struct +0x50, steps; 0 = flat,
  * 19911 = 140 deg) stays right. Idle = printer state 3 (H_PSTATE) and no logger session; the tilt axis must be homed. live.json "xm". */
-#define XM_PTR   0x2fa124u + 4u        /* axis structs [axis]; the tilt is axis 1 */
+#define XM_PTR   (SG_Z_PTR + 4u)       /* axis structs [axis]; the tilt is axis 1 */
 #define XM_SPEED 36.0f                 /* deg/s: the stock speed, no ramp problems */
 #define XM_IDLE  3                     /* H_PSTATE at idle */
 static int xm_busy;
@@ -1389,6 +1389,10 @@ static void sgtilt_xmove_cmd(const char *c, char *res, size_t len)
     double v[1], pos = 0, dist;
     const char *why;
     void (*move)(int, int, float, float) = (void (*)(int, int, float, float))(uintptr_t)Z_MOVE;
+    if (SG_READONLY) {
+        snprintf(res, len, "error: read-only test build");
+        return;
+    }
     if (parse_nums(c, v, 1) != 1 || v[0] < 0 || v[0] > 140) {
         snprintf(res, len, "error: xmove DEG (0-140)");
         return;
@@ -1859,7 +1863,7 @@ static void sgtilt_dump_cmd(char *res, size_t len)
  * en_pwm_mode switched at standstill): while a move runs the reply is 'moving: retry in the rest phase'. */
 #define TR_CUR     0x2fdd00u   /* the app's current ramp: byte 0 = IHOLD now, byte 1 = IRUN now */
 #define TR_FLAG    0x2e1681u   /* ramp active flag */
-#define TR_TGT     0x39fa30u   /* machine: +0x101 IHOLD target, +0x102 IRUN target (run current setting) */
+#define TR_TGT     SG_MACH     /* machine: +0x101 IHOLD target, +0x102 IRUN target (run current setting) */
 #define R_GCONF    0x00
 #define R_IHOLDRUN 0x10
 #define R_CHOPCONF 0x6c

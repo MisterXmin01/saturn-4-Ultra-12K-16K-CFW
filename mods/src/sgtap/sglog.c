@@ -66,6 +66,9 @@ static char sg_csvdir[128] = "/media/mmcblk0p2/sglog";
 /* ---- gauge state, written by the app's reader thread, read by our writer thread ---- */
 static pthread_mutex_t glock = PTHREAD_MUTEX_INITIALIZER;
 static int gauge_fd = -1;
+static volatile int cs1237_fd = -1;
+static int cs1237_have_prev;
+static int32_t cs1237_prev;
 static unsigned char gbuf[64];
 static int glen;
 static int g_have;
@@ -211,6 +214,63 @@ static void sglog_on_write(int fd)
     }
 }
 
+static void sglog_push_raw_locked(int32_t v)
+{
+    g_last = v;
+    g_have = 1;
+    if (!w_n || v < w_min)
+        w_min = v;
+    if (!w_n || v > w_max)
+        w_max = v;
+    w_n++;
+    g_frames++;
+    hist[hpos % HIST].ts = now_us();
+    hist[hpos % HIST].raw = v;
+    hpos++;
+}
+
+/* 12K direct CS1237 ADC driver (/dev/cs1237_device, cs1237.ko): 4-byte LE signed 24-bit sample, 40 Hz */
+static void sglog_on_cs1237_open(int fd)
+{
+    pthread_mutex_lock(&glock);
+    cs1237_fd = fd;
+    cs1237_have_prev = 0;
+    pthread_mutex_unlock(&glock);
+}
+
+static void sglog_on_cs1237_close(int fd)
+{
+    if (fd == cs1237_fd) {
+        pthread_mutex_lock(&glock);
+        cs1237_fd = -1;
+        cs1237_have_prev = 0;
+        pthread_mutex_unlock(&glock);
+    }
+}
+
+static void sglog_on_cs1237_read(const void *buf)
+{
+    uint32_t raw;
+    int32_t v;
+    memcpy(&raw, buf, 4);
+    v = (raw & 0x800000u) ? (int32_t)(raw | 0xff000000u) : (int32_t)(raw & 0x00ffffffu);
+    pthread_mutex_lock(&glock);
+    if (cs1237_have_prev) {
+        int32_t d = v - cs1237_prev;
+        cs1237_prev = v;
+        if (d > 200000 || d < -200000) {   /* same single-sample spike filter as chitu (0x30d40) */
+            g_crc_bad++;
+            pthread_mutex_unlock(&glock);
+            return;
+        }
+    } else {
+        cs1237_prev = v;
+        cs1237_have_prev = 1;
+    }
+    sglog_push_raw_locked(v);
+    pthread_mutex_unlock(&glock);
+}
+
 /* board -> app bytes: reassemble 9-byte replies (they arrive as "01" + 8 bytes) */
 static void sglog_on_read(int fd, const unsigned char *p, size_t n)
 {
@@ -236,17 +296,7 @@ static void sglog_on_read(int fd, const unsigned char *p, size_t n)
                 if (gbuf[7] == (c >> 8) && gbuf[8] == (c & 0xff)) {
                     int32_t v = (int32_t)((uint32_t)gbuf[3] | (uint32_t)gbuf[4] << 8 |
                                           (uint32_t)gbuf[5] << 16 | (uint32_t)gbuf[6] << 24);
-                    g_last = v;
-                    g_have = 1;
-                    if (!w_n || v < w_min)
-                        w_min = v;
-                    if (!w_n || v > w_max)
-                        w_max = v;
-                    w_n++;
-                    g_frames++;
-                    hist[hpos % HIST].ts = now_us();
-                    hist[hpos % HIST].raw = v;
-                    hpos++;
+                    sglog_push_raw_locked(v);
                     glen -= 9;
                     memmove(gbuf, gbuf + 9, (size_t)glen);
                     continue;
@@ -811,6 +861,8 @@ static void sglog_atfork_child(void)
     memcpy(&glock, &fresh, sizeof glock);
     memcpy(&lf_lock, &fresh, sizeof lf_lock);
     gauge_fd = -1;
+    cs1237_fd = -1;
+    cs1237_have_prev = 0;
     glen = 0;
     s_active = s_pending = 0;
     if (csv_fd >= 0)

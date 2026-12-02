@@ -54,7 +54,7 @@ static int zm_zero_mm(double *zero)
 {
     if (!in_chitu)
         return 0;
-    *zero = HF(0x39fa30u + 0x40);
+    *zero = HF(SG_MACH + 0x40);
     return *zero > -1 && *zero < 30;
 }
 
@@ -123,9 +123,9 @@ static void sgzmon_step(uintptr_t P, uint64_t now_ms)
     double z = zm_now_mm(&ok);
     if (!ok)
         return;
-    double zt = HF(P + 0x220), lh = 0;                         /* this layer's target Z (mm) from the app's layer block */
+    double zt = HF(P + SG_PO_ZT), lh = 0;                     /* this layer's target Z (mm) from the app's layer block */
     int ztok = zt > 0 && zt - z < 0.5 && z - zt < 0.5;
-    float lhf = HF(P + 0x228);                                /* fallback: the file's general layer height (mm) */
+    float lhf = HF(P + SG_PO_THK);                            /* fallback: the file's general layer height (mm) */
     if (lhf > 0.004f && lhf < 1.0f)
         lh = lhf * 1000.0;
     pthread_mutex_lock(&zm_lock);

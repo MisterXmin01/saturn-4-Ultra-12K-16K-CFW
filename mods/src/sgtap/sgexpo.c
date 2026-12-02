@@ -17,21 +17,25 @@
  *   observed on a bottom layer).
  * Data: live.json "expo", CSV columns expo_file,expo_set,expo_used (s, once per finished exposure). Kill switch /customer/mod/sgexpo_disable.
  */
-#define E_EXPO     0x24c
-#define E_FLAG     0x30c
-#define E_START    0x338
-#define E_BOT      0x110
-#define E_TRANS    0x114
-#define E_MODE     (0x39fe78u + 0xa70u)  /* -1: the exposure ends on P+0x24c */
+#define E_EXPO     SG_PO_EXPO
+#define E_FLAG     SG_PO_FLAG
+#define E_START    SG_PO_XSTART
+#define E_BOT      SG_PO_BOT
+#define E_TRANS    SG_PO_TRANS
+#define E_MODE     (SG_UI + SG_UI_EMODE)  /* -1: the exposure ends on P+E_EXPO */
 #define E_MAXMS    60000.0
 #define E_RUNS     40
 
+#ifndef SGTAP_12K
 static const struct { uint32_t a, w; } e_sig[] = {
     {0x7d038, 0xe30f6e78}, {0x7d03c, 0xe3406039}, {0x7d040, 0xe5963a70}, {0x7d044, 0xe3730001}, {0x7d048, 0x0a00004b},
     {0x7d17c, 0xeb01570b}, {0x7d180, 0xe2843fce}, {0x7d184, 0xe1c320d0}, {0x7d188, 0xe0500002}, {0x7d18c, 0xe0c11003},
     {0x7d190, 0xebfe6b81}, {0x7d194, 0xedd47a93}, {0x7d198, 0xee070a10}, {0x7d19c, 0xeeb47ae7}, {0x7d1a0, 0xeef1fa10},
     {0x7d1a4, 0xdaffff93},
 };
+#else
+#define e_sig e_sig_target
+#endif
 
 static int e_ok;                                      /* code verified */
 static pthread_mutex_t elock = PTHREAD_MUTEX_INITIALIZER;
@@ -151,7 +155,7 @@ static void rp_reset_job(void)                        /* elock held */
 
 static void rp_track(uintptr_t P, int layer)          /* thickness of this layer into rp.th */
 {
-    double zt = HF(P + 0x220), th = 0, zero = 0;
+    double zt = HF(P + SG_PO_ZT), th = 0, zero = 0;
     if (layer != rp.cur_layer) {                      /* a new layer (a resumed wait of the same layer keeps the values) */
         rp.prev_layer = rp.cur_layer;
         rp.prev_zt = rp.cur_zt;
@@ -395,7 +399,7 @@ static void sgexpo_step(uintptr_t P, uint64_t now_ms)
         }
     }
     if (st == 2 && !flag && ex.set >= 0 && ex.last_layer == layer && HF(P + E_EXPO) != ex.set)
-        HF(P + E_EXPO) = ex.set;                             /* aligned float store; the app's next pass uses it */
+        if (!SG_READONLY) HF(P + E_EXPO) = ex.set;           /* aligned float store; the app's next pass uses it */
     if (flag == 1 && !ex.in) {
         uint64_t t = read_u64(P + E_START);
         ex.in = 1;

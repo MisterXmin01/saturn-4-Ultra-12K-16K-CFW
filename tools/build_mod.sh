@@ -65,7 +65,11 @@ $PY tools/targets.py detect "$WORK" --target-file > "$EXTRA/mod/TARGET"
 [ "$RELEASE" = 0 ] || { cp mods/release/shadow "$EXTRA/mod/shadow"; echo "public release: generic root password" > "$EXTRA/mod/RELEASE"; }
 if [ -d mods/src/sgtap ]; then
     # Multi Exposure (sgmx.c) needs the board link code of sgspi.c / sgdisp.c; targets without it (e.g. 12K) use AA=0 (sgnoaa.c stand-ins)
-    if [ "$VARIANT" = aa ] || [ "$MULTIEXPO" = 1 ]; then AA=1 tools/build_sgtap.sh > "$B/build_sgtap.log"; else AA=0 tools/build_sgtap.sh > "$B/build_sgtap.log"; fi
+    if [ "$VARIANT" = aa ] || [ "$MULTIEXPO" = 1 ]; then
+        TARGET_CFLAG="$TARGET_CFLAG" TARGET_HAS_AA="$TARGET_HAS_AA" READONLY="${READONLY:-0}" AA=1 tools/build_sgtap.sh > "$B/build_sgtap.log"
+    else
+        TARGET_CFLAG="$TARGET_CFLAG" TARGET_HAS_AA="$TARGET_HAS_AA" READONLY="${READONLY:-0}" AA=0 tools/build_sgtap.sh > "$B/build_sgtap.log"
+    fi
     cp build/sgtap/libsgtap.stripped.so "$EXTRA/mod/libsgtap.so"
 fi
 # camera relay (sgcam.c, the dashboard's Camera card): a plain executable, started by hook.sh

@@ -28,7 +28,8 @@ board-report/        Read-only board/firmware survey script for comparing hardwa
 
 ### 1. Native C Layer (`mods/src/sgtap/`)
 * **`libsgtap.so`** (`sgtap.c` single translation unit `#include`-ing all modules): loaded via `LD_PRELOAD` into `/customer/resources/chitu`. Must stay `fork`/`vfork`-safe; worker threads are started from the writer tick, never at library init.
-  * `sgtap.c` — `LD_PRELOAD` hooks (`open`/`read`/`write`/`termios`/`fork`), serial tap on `/dev/ttyS1`, build switches.
+  * `sgaddr.h` — Per-target address, offset, and hardware capability table (`SGTAP_TARGET_S4U16K_REVA`, `SGTAP_TARGET_S4U12K_REVA`, `SGTAP_TARGET_S4U12K_REVB`, ready for `SGTAP_TARGET_S4U16K_REVB`), auto-selected by `tools/targets.py` → `build_mod.sh` → `build_sgtap.sh` and verified by `tools/analysis/check_addrs.py`.
+  * `sgtap.c` — `LD_PRELOAD` hooks (`open`/`read`/`write`/`termios`/`fork`), serial tap on `/dev/ttyS1` (16K) or direct `/dev/cs1237_device` 24-bit ADC tap (12K, 40 Hz, spike-filtered at `|delta| > 200000`), build switches.
   * `sglog.c` — Per-print CSV datalogger & app log follower (sessions, phases, alerts).
   * `sgweb.c` — Publishes `/tmp/sgweb/live.json` (every 0.5 s), ingests commands from `sgwebd`, tare/auto-tare/calibration `k`.
   * `sgheat.c` — Vat resin heating & resin mixing (16K built-in heater only; Z-axis access).
@@ -101,11 +102,13 @@ WORK=work/s4u12k_v153  VARIANT=normal tools/build_mod.sh <n>_<name>_12k_revA_nor
 
 * **16K Rev A (`s4u16k_revA`, `V1.5.9`):** auto-enables `CPU_PATCH=1` and `MULTIEXPO=1` (`AA=1`), `HAS_HEATER=1`, stock restore for `V1.5.9` (`2fa5c763...`).
 * **12K Rev A (`s4u12k_revA`, `V1.5.3`) & 12K Rev B (`s4u12k_revB`, `V1.5.3B`):**
-  * Auto-sets `CPU_PATCH=0`, `MULTIEXPO=0` (`AA=0` → `sgnoaa.c` stubs, no SPI/FPGA hooks), `HAS_HEATER=0`, and target-specific `STOCK_VERSION`/`STOCK_MD5`/`STOCK_SIZE` in `/customer/mod/TARGET` (read by `stock_restore.sh` and `sgwebd.tcl`). Refuses `VARIANT=aa`, `CPU_PATCH=1`, or `MULTIEXPO=1` until ported.
-  * **Remaining 12K porting items:**
-    * Memory-patching modules in `libsgtap.so` (`sgheat`, `sgwait`, `sgexpo`, `sgtilt`, `sgzmon`, `sgmach`) still check V1.5.9 `*_sig[]` code words and stay safely disabled on V1.5.3 / V1.5.3B until per-target address & signature tables (`sgaddr.h`) are integrated.
-    * **No built-in vat heater** on 12K (`sgheat.c` heating controls do not apply; dashboard should hide heating controls when target has no heater).
-    * **Display geometry:** `sgmxmask.h` currently hardcodes 16K (`12460` half-rows × `7560` px = `15120×6230`); 12K (`11520×5120`) needs matching geometry & SPI/FPGA verification before Multi Exposure can be enabled on 12K.
+  * Auto-sets `TARGET_CFLAG` (`-DSGTAP_TARGET_S4U12K_REVA` / `-DSGTAP_TARGET_S4U12K_REVB`), `CPU_PATCH=0`, `MULTIEXPO=0` (`AA=0` → `sgnoaa.c` stubs, no SPI/FPGA hooks), `HAS_HEATER=0`, and target-specific `STOCK_VERSION`/`STOCK_MD5`/`STOCK_SIZE` in `/customer/mod/TARGET` (read by `stock_restore.sh` and `sgwebd.tcl`). Refuses `VARIANT=aa`, `CPU_PATCH=1`, or `MULTIEXPO=1` until ported.
+  * **Active on 12K:** native `/dev/cs1237_device` strain gauge tap (`cs1237.ko`, 40 Hz, PGA 128, `|delta| > 200000` spike filter), per-print CSV logging, live force/tare/calibration, Dynamic Wait, Manual Exposure, Z monitor, live machine settings (Confidence-A keys), camera relay (`sgcam`), and parameterized stock restore. Verify all 379 signature words across all 3 binaries with `python3 tools/analysis/check_addrs.py`.
+  * **Hardware differences & remaining 12K porting items (see `docs/port_12k.txt`):**
+    * **No built-in vat heater** on 12K (`SG_HAS_HEATER=0`; `sgheat`, Wait & Heat, and Flex Plate stay off; dashboard still needs UI cleanup to hide unused heating cards).
+    * **UV PWM routing differs between Rev A and Rev B:** Rev A drives UV on SoC PWM0 (`hw_id=0`), Rev B drives UV on FPGA PWM 0 (`hw_id=4`) — never cross-flash.
+    * **Tilt (`sgtilt.c`):** 12K `tilt move` writes TMC5130 ramp registers on every move (`SG_TILT_PORTED=0` until rewritten for 12K).
+    * **Display geometry & CPU patch:** 12K LCD (`11520×5120`) SPI/FPGA stream (`sgmxmask.h`) and 12K `patch_cpu.py` are not ported yet.
     * **Volume space:** Stock 12K `customer` volume (`0x2245000`, ~35.9 MB) is ~5.8 MB larger than 16K (`0x1cb3000`, ~30.1 MB), leaving ~2.4–3.9 MB free within the `0x2600000` (38 MiB, 305 LEBs) UBI limit.
 
 ### Common Build Flags

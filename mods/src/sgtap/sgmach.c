@@ -11,8 +11,8 @@
  * Offsets verified by a live dump against machine_param_ref.bin (hold 12, run 29, step 1,
  * interval 1000 ms at +0x101..; level 4000 / foreign 5000 at +0x224 / +0x230; I212 at +0x26c..).
  */
-#define MS_BASE   0x39fa30u
-#define MS_RAMP   0x817d8u          /* push {r4, r5, r6, lr}; movw r4, #0xdd00; movt r4, #0x2f ... */
+#define MS_BASE   SG_MACH
+#define MS_RAMP   SG_RAMP          /* push {r4, r5, r6, lr}; movw r4, #...; movt r4, #0x2f ... */
 
 static volatile int ms_ok;           /* 1 = code words found, -1 = not found / switched off */
 
@@ -26,14 +26,16 @@ static const struct {
     {"i_run",                            0x102, 1, 0, 31},       /* I6 B  X motor run current */
     {"i_change_interval",                0x103, 1, 1, 31},       /* I6 P  current step */
     {"i_change_time",                    0x104, 4, 100, 10000},  /* I6 R  ms per step */
+    {"sg_leveing_ths",                   SG_MS_LEVEL, 4, 0, 20000},   /* I205 E  levelling force */
+    {"sg_foregin_triger_ths",            SG_MS_FOREIGN, 4, 0, 20000}, /* I206 C  foreign matter limit */
+#ifndef SGTAP_12K
     {"z_i_hold",                         0x248, 1, 0, 31},       /* I6 F  Z motor hold current */
     {"z_i_run",                          0x249, 1, 0, 31},       /* I6 S  Z motor run current */
-    {"sg_leveing_ths",                   0x224, 4, 0, 20000},    /* I205 E  levelling force */
-    {"sg_foregin_triger_ths",            0x230, 4, 0, 20000},    /* I206 C  foreign matter limit */
     {"before_n_layer_x_time_slow_mode",  0x26c, 4, 0, 60000},    /* I212 A */
     {"after_n_layer_x_time_slow_mode",   0x270, 4, 0, 60000},    /* I212 B */
     {"before_n_layer_x_time_fast_mode",  0x274, 4, 0, 60000},    /* I212 C */
     {"after_n_layer_x_time_fast_mode",   0x278, 4, 0, 60000},    /* I212 D */
+#endif
 };
 #define MS_N (int)(sizeof ms_keys / sizeof ms_keys[0])
 
@@ -41,8 +43,8 @@ static int ms_check(void)
 {
     if (ms_ok == 0) {
         ms_ok = in_chitu && access("/customer/mod/sgmach_disable", F_OK) != 0 &&
-                HW(MS_RAMP) == 0xe92d4070u && HW(MS_RAMP + 4) == 0xe30d4d00u &&
-                HW(MS_RAMP + 8) == 0xe340402fu && HW(MS_RAMP + 12) == 0xe30f5a30u ? 1 : -1;
+                HW(MS_RAMP) == 0xe92d4070u && HW(MS_RAMP + 4) == SG_RAMP_W1 &&
+                HW(MS_RAMP + 8) == 0xe340402fu && HW(MS_RAMP + 12) == SG_RAMP_W3 ? 1 : -1;
     }
     return ms_ok > 0;
 }
@@ -82,6 +84,10 @@ static void sgmach_cmd(const char *c, char *res, size_t len)
     }
     if (v[1] < ms_keys[i].lo || v[1] > ms_keys[i].hi) {
         snprintf(res, len, "error: %s outside %d..%d", name, ms_keys[i].lo, ms_keys[i].hi);
+        return;
+    }
+    if (SG_READONLY) {
+        snprintf(res, len, "error: read-only test build");
         return;
     }
     if (!ms_check()) {
@@ -142,7 +148,7 @@ static const struct {
 static int fx_ok(void)
 {
     float w, h;
-    if (!ms_check() || !h_ok)
+    if (!SG_HAS_HEATER || !ms_check() || !h_ok)
         return 0;
     w = HF(MS_BASE + 0x208);
     h = HF(MS_BASE + 0x20c);

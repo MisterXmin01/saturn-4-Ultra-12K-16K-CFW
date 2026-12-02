@@ -387,7 +387,7 @@ static void wt_heater_off(void)
     wt_gov_off = 0;
     if (wt_heated) {
         heat_release();                                    /* a pre-heat that the thermostat switched off goes back on */
-        if (h_ok && HW(H_DEV + 0x114) == 2)
+        if (h_heat && HW(H_DEV + 0x114) == 2)
             HW(H_DEV + 0x114) = 0;
     }
     wt_heated = 0;
@@ -452,7 +452,7 @@ static const char *wt_why(void)
 {
     double pos;
     const char *w;
-    if (!h_ok || !w_ok || !in_chitu || access("/customer/mod/sgwtest_disable", F_OK) == 0)
+    if (!SG_TILT_PORTED || !h_ok || !w_ok || !in_chitu || access("/customer/mod/sgwtest_disable", F_OK) == 0)
         return "not available";
     if (wt_ph != WT_OFF)
         return NULL;
@@ -621,7 +621,7 @@ static void wt_wait_begin(void)
     wt_t0 = now_us();
     wt_gnow = -1;
     wt_heated = 0;
-    if (wset.wh && h_ok && HB(H_UI + 0x14) && HW(H_DEV) && HB(H_DEV + 0x118) && (wt_prev_settle < 0 || wt_prev_settle >= W_HEATMIN))
+    if (wset.wh && h_heat && HB(H_UI + 0x14) && HW(H_DEV) && HB(H_DEV + 0x118) && (wt_prev_settle < 0 || wt_prev_settle >= W_HEATMIN))
         wt_heated = heat_start(&wt_gov_off);
 }
 
