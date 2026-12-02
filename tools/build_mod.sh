@@ -19,8 +19,8 @@ set -euo pipefail
 [ $# -eq 1 ] || { sed -n '2,9p' "$0"; exit 2; }
 NAME="$1"
 cd "$(dirname "$0")/.."
-PY=.venv/bin/python
-WORK=work
+PY=python3
+export WORK="${WORK:-work}"
 B="build/mod/$NAME"
 OUT="out/$NAME/ChituUpgrade.bin"
 VARIANT="${VARIANT:-}"

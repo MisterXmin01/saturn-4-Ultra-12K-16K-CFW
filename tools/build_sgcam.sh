@@ -2,7 +2,7 @@
 # Cross-compile mods/src/sgtap/sgcam.c -> build/sgcam/sgcam (executable for the printer, glibc 2.28, see build_sgtap.sh)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-LIB=work/fs/rootfs/lib; CC=arm-linux-gnueabihf-gcc; OUT=build/sgcam; mkdir -p "$OUT"
+LIB="${WORK:-work}/fs/rootfs/lib"; CC=arm-linux-gnueabihf-gcc; OUT=build/sgcam; mkdir -p "$OUT"
 CRT="$(dirname "$($CC -print-file-name=crt1.o)")"
 $CC -std=gnu11 -U_TIME_BITS -U_FILE_OFFSET_BITS -O2 -Wall -Wextra -march=armv7-a -mfpu=neon-vfpv4 -mfloat-abi=hard -fno-stack-protector \
     -nostdlib -o "$OUT/sgcam" "$CRT/crt1.o" "$CRT/crti.o" mods/src/sgtap/sgcam.c "$LIB/libc.so.6" "$CRT/libc_nonshared.a" -lgcc "$CRT/crtn.o" \

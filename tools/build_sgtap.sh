@@ -7,7 +7,7 @@
 # __isoc23_* (glibc >= 2.38): use -std=gnu11. -z defs makes missing symbols fatal.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-SRC=mods/src/sgtap; OUT=build/sgtap; LIB=work/fs/rootfs/lib
+SRC=mods/src/sgtap; OUT=build/sgtap; LIB="${WORK:-work}/fs/rootfs/lib"
 CC=arm-linux-gnueabihf-gcc
 CFLAGS="-std=gnu11 -U_TIME_BITS -U_FILE_OFFSET_BITS -O2 -Wall -Wextra -march=armv7-a -mfpu=neon-vfpv4 -mfloat-abi=hard -fno-stack-protector"
 # AA=1: the "AA" variant with the board link tracer + LCD / fan / UV control (sgspi.c, sgdisp.c); default 0 = "normal" (stand-ins in sgnoaa.c).
