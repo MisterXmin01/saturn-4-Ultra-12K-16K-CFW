@@ -1,18 +1,29 @@
-# saturn4-fw – open firmware mod for the Elegoo Saturn 4 Ultra 16K
+# saturn-4-Ultra-12K-16K-CFW – open firmware mod for Elegoo Saturn 4 Ultra (12K & 16K)
 
-An unofficial, **customer-volume-only** modification of the stock firmware **V1.5.9** of the
-Elegoo Saturn 4 Ultra 16K (SigmaStar SSC011A / Infinity2M, app `chitu`). It adds a web
-dashboard served by the printer itself and a set of print-quality features that the stock
-firmware does not have. It is installed with the normal **USB firmware update**, and it can be
-removed the same way.
+An unofficial, **customer-volume-only** firmware modification for **Elegoo Saturn 4 Ultra 12K and 16K** printers (SigmaStar SSC011A / SSD202D, Infinity2M, app `chitu`), forked from `saturn4-fw` to support **multiple printer models and board revisions** with **automatic firmware target detection** in the build system.
 
-**Everything runs inside the printer.** There is no app, driver or program to install on a computer, phone or
-tablet: open the dashboard in an ordinary web browser, from any device on the same network (PC, Mac, Linux,
-Android, iOS), at `http://<printer-ip>/`.
+It adds a web dashboard served by the printer itself and print-quality tools that the stock firmware does not have. It is installed with the normal **USB firmware update**, and it can be removed the same way.
 
-> **Not affiliated with, endorsed or supported by Elegoo.** This repository contains **no
-> Elegoo firmware**: you download the official V1.5.9 yourself and build the image on your own
-> computer. Use it at your own risk (GPL-3.0, no warranty). Read [Safety](#safety) first.
+**Everything runs inside the printer.** There is no app, driver or program to install on a computer, phone or tablet: open the dashboard in an ordinary web browser, from any device on the same network (PC, Mac, Linux, Android, iOS), at `http://<printer-ip>/`.
+
+> **Not affiliated with, endorsed or supported by Elegoo.** This repository contains **no Elegoo firmware**: you provide the official firmware for your exact printer/revision and build the image on your own computer. Use it at your own risk (GPL-3.0-or-later, no warranty). Read [Safety](#safety) first.
+
+---
+
+## Supported printers & firmware revisions
+
+The build pipeline (`tools/targets.py`) automatically detects the unpacked stock firmware by cross-checking 5 fields (`resources/chitu` SHA-256, `manifest.json` MD5/size, `cbd_board_name`, and `#upgrade_bin_version`) and compiles the exact address/signature profile and hardware capability flags for that board. Unknown or mismatched firmware trees are rejected automatically.
+
+| Target ID | Printer & Board Revision | Stock FW | `cbd_board_name` | Stock `.bin` MD5 | Status & Hardware Notes |
+|---|---|---|---|---|---|
+| `s4u16k_revA` | **Saturn 4 Ultra 16K (Rev A)** | `V1.5.9` | `zhinengpai-3dbs009` | `2fa5c763a49e565b963ec0cf87704762` | **Full support** — vat heater, UART `/dev/ttyS1` gauge, Dynamic Wait, Wait & Heat, Tilt / Dynamic Lift, Manual & Multi Exposure, Z monitor, CPU patch, camera relay, stock restore |
+| `s4u12k_revB` | **Saturn 4 Ultra 12K (Rev B)** | `V1.5.3B` | `zhinengpai-3ds006s` | `ebb687338eac8230fda5edb4164245b9` | **Active port** — native `/dev/cs1237_device` 40 Hz gauge tap (spike-filtered), live force / calibration / auto-tare, job CSV logs, Dynamic Wait, Manual Exposure, Z monitor, live machine settings, camera relay, stock restore. *No vat heater; UV driven via FPGA PWM 0.* |
+| `s4u12k_revA` | **Saturn 4 Ultra 12K (Rev A)** | `V1.5.3` | `zhinengpai-3ds006` | `4d4c681251e0639aa9abee708ccb9b5c` | **Active port** — same 12K feature set with verified `V1.5.3` address/signature tables. *No vat heater; UV driven via SoC PWM0.* |
+| `s4u16k_revB` | **Saturn 4 Ultra 16K (Rev B)** | *(planned)* | *(TBD)* | *(TBD)* | **Planned** — architecture ready in `tools/targets.py` & `sgaddr.h`; submit a read-only [`board-report/`](board-report/) to help add support |
+
+> **Never cross-flash images between models or revisions!** For example, 12K Rev A (`zhinengpai-3ds006`) drives the UV lamp on SoC PWM0 while 12K Rev B (`zhinengpai-3ds006s`) drives it on FPGA PWM 0 — flashing the wrong revision leaves the UV lamp off, and wrong `chitu` builds will not match the runtime code-word guards. Always build from **your own printer's** stock firmware.
+
+---
 
 ## Screenshots
 
@@ -22,113 +33,99 @@ The dashboard in the dark theme (default) and the light theme, during a print wi
 
 ![Dashboard, light theme](docs/screenshots/dashboard_bright.png)
 
+---
+
 ## What it does
 
-All settings are made in a dashboard at `http://<printer-ip>/` (reading is open, anything that
-changes the printer needs the printer password).
+All settings are made in a dashboard at `http://<printer-ip>/` (reading is open, anything that changes the printer needs the printer password).
 
-| Area | Features |
-|---|---|
-| **Force** | Live build-plate force (grams), per-print CSV job logs, calibration wizard, auto-tare, peel peak per layer |
-| **Waits** | *Dynamic wait*: start the exposure when the resin has settled instead of after the slicer's fixed wait; *Wait & heat*; *gauge sync* |
-| **Tilt** | Custom tilt speeds, a fix for the two-stage release/return bug, *Dynamic lift* (adaptive peel speed), slow layers per file, tilt-move test tool |
-| **Exposure** | Manual exposure override (with or without a running job), *Multi Exposure* (own UV time per screen quadrant, for test prints), Z monitor (plate height per layer, for variable layer height prints) |
-| **Heating** | Resin pre-heat, heating during print, optional plate move into the resin |
-| **Printer set-up** | Flex-plate compensation (writes the whole set of Z values), machine-settings file upload with backups, settings profiles per print file |
-| **Safety / ops** | Login with the printer password, print alert pop-ups (foreign matter, resin level, probe/level/home failures), job history, *Return to stock firmware* button, kill switches for every part |
+| Area | Features | Model support |
+|---|---|---|
+| **Force** | Live build-plate force (grams), per-print CSV job logs, calibration wizard, auto-tare, peel peak per layer | **16K** (`/dev/ttyS1` ~5 Hz) & **12K** (`/dev/cs1237_device` 40 Hz, spike-filtered) |
+| **Waits** | *Dynamic wait*: start exposure when resin has settled instead of after the slicer's fixed wait; *Wait & heat* (16K only); *gauge sync* | **16K & 12K** (Wait & heat: 16K only) |
+| **Exposure** | Manual exposure override (with or without a running job), Z monitor (plate height per layer), *Multi Exposure* (quadrant UV times) | Manual Exposure & Z monitor: **16K & 12K**; Multi Exposure: **16K** *(12K `11520×5120` in progress)* |
+| **Tilt** | Custom tilt speeds, two-stage release/return fix, *Dynamic lift* (adaptive peel speed), slow layers per file, tilt-move test tool | **16K** *(12K TMC5130 ramp rewrite in progress)* |
+| **Heating** | Resin pre-heat, heating during print, resin mixing | **16K only** *(12K has no built-in vat heater)* |
+| **Camera** | On-demand live view (`sgcam`, RTSP → fragmented MP4, idle by default) | **16K & 12K** |
+| **Printer set-up** | Machine-settings file upload with CRC & backups, settings profiles per print file, Flex-plate compensation (16K) | **16K & 12K** (Flex Plate: 16K only) |
+| **Safety / ops** | Password login, print alert pop-ups (foreign matter, resin level, probe/level/home failures), job history, *Return to stock firmware* button (auto-configured per target), kill switches for every module | **16K & 12K** |
 
-The full documentation of every function (with screenshots) is
-[`docs/user_manual.html`](docs/user_manual.html).
+The full documentation of every function (with screenshots) is [`docs/user_manual.html`](docs/user_manual.html).
+
+---
 
 ## How it works (short)
 
-* `mods/src/sgtap/` – **`libsgtap.so`**, an `LD_PRELOAD` library that is loaded into the stock
-  app. It taps the strain-gauge serial line, follows the app's log, and patches a few values in
-  the app's memory. Every patch is guarded: the library checks the exact machine code of V1.5.9 at
-  fixed addresses first and does nothing on any other version.
-* `mods/customer/` – files copied into the printer's `/customer` volume: the start hook, the
-  dashboard page (`mod/www/index.html`), the helper service (`sgwebd.tcl`, Jim Tcl), boot guard,
-  stock-restore script.
-* `tools/` – unpack / repack the update container, build the UBIFS volume and the image, RE
-  helpers (capstone), analysis scripts, a telnet runner.
+* `mods/src/sgtap/` – **`libsgtap.so`**, an `LD_PRELOAD` library loaded into the stock `chitu` app, plus `sgcam` (camera relay).
+  * `sgaddr.h` holds per-target addresses, offsets, hardware capability flags (`SG_HAS_HEATER`, `SG_GAUGE_CS1237`, `SG_TILT_PORTED`, `SG_UISLEEP`), and code-word signature tables (`*_sig[]`), verified against stock binaries by `tools/analysis/check_addrs.py`.
+  * On **16K**, `sgtap.c` passively taps the strain-gauge UART (`/dev/ttyS1`). On **12K**, it passively taps the kernel CS1237 ADC driver (`/dev/cs1237_device`, 40 Hz, PGA 128) with the same single-sample spike filter (`|delta| > 200000`) used by stock `chitu`.
+  * Every memory-patching module verifies its exact machine-code signature words at startup and disables itself cleanly if anything differs.
+* `mods/customer/` – files merged into the printer's `/customer` volume: start hook (`app0.sh`, `mod/hook.sh`), dashboard page (`mod/www/index.html`), helper service (`sgwebd.tcl`, Jim Tcl), boot guard (`machguard.tcl`), target metadata (`mod/TARGET`), and parameterized `stock_restore.sh`.
+* `tools/` – `targets.py` (strict 5-field auto-detector), `unpack.py` / `pack.py` / `build_volume.py`, cross-build scripts (`build_mod.sh`, `build_sgtap.sh`, `build_sgcam.sh`), `analysis/check_addrs.py`, RE helpers, and telnet runner (`tsh.py`).
 
-Only the `customer` UBI volume is replaced. Bootloader, partition layout, kernel and root
-filesystem stay stock. More: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Only the `customer` UBI volume is replaced. Bootloader, partition layout, kernel, and root filesystem stay stock. More details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/port_12k.txt`](docs/port_12k.txt).
+
+---
 
 ## Requirements
 
-* A Saturn 4 Ultra 16K running **V1.5.9** (other versions are not supported: the guards refuse).
-* **The image must be built from YOUR printer's own firmware.** The Saturn 4 Ultra 16K exists in several board
-  revisions that ship slightly different firmware (different app build, FPGA bitstream, Wi-Fi/camera/driver
-  details). The mod patches the app at fixed addresses, so a build made from one revision's firmware is not valid
-  for another. Check your printer's firmware version and board first (run the read-only report in
-  [`board-report/`](board-report/)); if it is not the V1.5.9 listed here, the mod has to be re-created from your
-  printer's firmware before it can be used.
-* Linux or WSL2 (developed on Ubuntu 26.04 under WSL2), with `arm-linux-gnueabihf-gcc`, `fakeroot`, `mtd-utils`
-  (`mkfs.ubifs`), Python 3 (`tools/setup_env.sh` checks and installs everything).
-* The official firmware package from Elegoo (`ChituUpgrade.bin`, md5 `2fa5c763a49e565b963ec0cf87704762`).
+* A supported Saturn 4 Ultra 16K or 12K running one of the stock firmwares listed in the table above.
+* **The image must be built from YOUR printer's exact stock firmware.** Check your printer's firmware version and board revision first (use the read-only report in [`board-report/`](board-report/)).
+* Linux or WSL2 (native ext4 filesystem — do not unpack firmware on `/mnt/c` NTFS), with `arm-linux-gnueabihf-gcc`, `fakeroot`, `mtd-utils` (`mkfs.ubifs`), Python 3, and `ubi_reader` (`tools/setup_env.sh` checks/installs dependencies).
 * A FAT32 USB stick.
+
+---
 
 ## Build and flash
 
 ```bash
-tools/setup_env.sh --all                      # tools + python venv (.venv)
-# put the official firmware at Saturn4Ultra_OTA/ChituUpgrade.bin and check its md5
-.venv/bin/python tools/unpack.py Saturn4Ultra_OTA/ChituUpgrade.bin work --extract-fs
-tools/mkshadow.sh                             # YOUR root / dashboard password (never committed)
-VARIANT=normal tools/build_mod.sh 1_mod_first_normal
-cat out/1_mod_first_normal/MD5SUMS            # note the md5
+# 1. Unpack your printer's official stock firmware into work/<dir> (native Linux/WSL ext4)
+python3 tools/unpack.py work/s4u12k_v1.5.3B.bin work/s4u12k_v153B --extract-fs   # 12K Rev B
+# or:
+python3 tools/unpack.py work/s4u12k_v1.5.3.bin  work/s4u12k_v153  --extract-fs   # 12K Rev A
+python3 tools/unpack.py work/s4u16k_v1.5.9.bin  work/s4u16k_v159  --extract-fs   # 16K Rev A
+
+# 2. Create YOUR root / dashboard password once (stored in git-ignored mods/customer/mod/shadow)
+tools/mkshadow.sh work/s4u12k_v153B   # or work/s4u12k_v153 / work/s4u16k_v159
+
+# 3. Build — tools/build_mod.sh auto-detects the target, flags, C profile, and stock restore metadata
+WORK=work/s4u12k_v153B VARIANT=normal tools/build_mod.sh 1_mod_12k_revB_normal
+WORK=work/s4u12k_v153  VARIANT=normal tools/build_mod.sh 2_mod_12k_revA_normal
+WORK=work/s4u16k_v159  VARIANT=normal tools/build_mod.sh 3_mod_16k_revA_normal
+
+# 4. Note the MD5 checksum of the generated image
+cat out/1_mod_12k_revB_normal/MD5SUMS
 ```
 
-Copy `out/1_mod_first_normal/ChituUpgrade.bin` to the root of a FAT32 stick, **check the md5 of
-the file on the stick**, power the printer on with the stick inserted, wait for the automatic
-restart, remove the stick. Details and troubleshooting: [`docs/BUILDING.md`](docs/BUILDING.md).
+Optional sanity checks:
+```bash
+python3 tools/targets.py list                 # list all registered printer/revision targets
+python3 tools/analysis/check_addrs.py         # verify all 379 signature words across all unpacked binaries
+```
 
-The printer does not verify the data of the update (U-Boot's CRC check is a no-op), so an
-unchecked copy error can brick the app volume. Always compare md5s.
+Copy `out/<build>/ChituUpgrade.bin` to the root of a FAT32 USB stick, **verify the MD5 of the file on the stick** against `MD5SUMS`, power the printer on with the stick inserted, wait for the automatic restart, and remove the stick. Details and troubleshooting: [`docs/BUILDING.md`](docs/BUILDING.md).
+
+The printer does not verify update data (U-Boot's `crccheck` is a no-op), so an unchecked copy error can corrupt the app volume. Always compare MD5 checksums on the USB stick before flashing.
+
+---
 
 ## Safety
 
-* **Never open the printer or touch UART/JTAG/NAND.** The only way in, and the only recovery,
-  is the official USB update. If the mod misbehaves, flash the stock `ChituUpgrade.bin` from a
-  stick; the original image of your printer is what you downloaded.
-* The build tools refuse to replace the CIS, IPL, IPL_CUST or U-Boot chunks of the container.
-  Do not change that.
-* The dashboard's *Return to stock firmware* button uses one `fw_setenv` (`EMMCUpgradeEnable`)
-  and is the only place that may. The cached stock image never leaves the printer.
-* Telnet (root, port 23) is enabled with the password you choose in `tools/mkshadow.sh`. Keep the
-  printer on a trusted network: the stock web server on port 3030 serves the file system
-  read-only without a password and takes print commands.
-* A soft reboot of the printer can raise a false strain-gauge self-check error; after changing the
-  library use the **power switch**.
+* **Never open the printer or touch UART/JTAG/NAND.** The only entry and recovery path is the official USB update. Keep your printer's original stock `ChituUpgrade.bin` handy on a USB stick.
+* **Never cross-flash between 12K and 16K or between Rev A and Rev B.**
+* The build tools refuse to replace CIS, IPL, IPL_CUST, or U-Boot chunks. Do not weaken `tools/pack.py`.
+* The dashboard's *Return to stock firmware* button uses one `fw_setenv` (`EMMCUpgradeEnable`) and is the only place that may.
+* Telnet (root, port 23) is protected by the password you choose in `tools/mkshadow.sh`. Keep the printer on a trusted LAN (the stock web server on port 3030 serves files read-only without authentication).
+* A soft reboot can raise a false strain-gauge self-check error; after replacing `libsgtap.so`, use the **physical power switch**.
 
-## Working on it with an AI assistant (Claude Code and others)
+---
 
-The repository is set up for it. Open the folder with [Claude Code](https://claude.com/claude-code)
-(`claude`): [`CLAUDE.md`](CLAUDE.md) is read automatically and contains the hard constraints, the
-build/test loop, the live-deploy procedure and the lessons learned. Other agents: `AGENTS.md`
-points to the same file. Reverse-engineering notes (what every part of the app does and how it was found out) are in
-`docs/*.txt`. Good first tasks: read `docs/ARCHITECTURE.md`, run the host tests, change the
-dashboard page and test it with a mocked `live.json` (see `CLAUDE.md`).
+## Adding another board revision
 
-## Other board revisions
+If your Saturn 4 Ultra (e.g. **16K Rev B** or another 12K/16K firmware build) is not listed in `python3 tools/targets.py list`, run the read-only survey script in [`board-report/`](board-report/) and open an issue with its output (see [`docs/board_compat.txt`](docs/board_compat.txt)). Do not flash an image built for a different revision.
 
-The 16K comes in different board versions with slightly different
-firmwares. That is why a custom firmware must be created from the specific printer's firmware version: this
-repository's guards (exact machine-code checks of V1.5.9) deliberately refuse to run on anything else, and an image
-built for one revision must not be flashed on another.
-
-**Saturn 4 Ultra with the 12K display (no integrated resin heater):** this mod was developed and tested on the 16K
-model only, but it could be applied to the 12K model too. That is **untested**: the heating features (resin pre-heat,
-heating during print, wait & heat) do not apply to a printer without the integrated heater, everything else should.
-Run the board report below first and open an issue with its output before flashing anything.
-
-If your printer reports another firmware or board, run the read-only report script in
-[`board-report/`](board-report/) and open an issue with its output (see
-[`docs/board_compat.txt`](docs/board_compat.txt)). Please do not flash this mod on an untested
-revision.
+---
 
 ## License
 
-GPL-3.0-or-later, see [`LICENSE`](LICENSE). The mod is a separate work that is loaded next to
-Elegoo's proprietary app; it does not include any Elegoo code or assets.
+GPL-3.0-or-later, see [`LICENSE`](LICENSE). The mod is a separate work loaded alongside Elegoo's proprietary app; it does not include any Elegoo code or assets.
