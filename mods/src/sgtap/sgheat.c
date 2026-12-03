@@ -225,7 +225,7 @@ static void sgheat_mix_cmd(const char *c, char *res, size_t len)
     double pos, d;
     uint32_t p;
     const char *why;
-    if (!h_heat) {
+    if (!h_ok) {
         snprintf(res, len, "error: plate control not available");
         return;
     }
@@ -350,17 +350,25 @@ static int sgheat_json(char *buf, size_t len)
 {
     double t;
     char ts[16] = "null";
-    if (!h_heat)
+    int mixleft;
+    if (!h_ok)
         return snprintf(buf, len, ",\"heat\":null");
+    mixleft = mix_ph == 1 ? -1 : mix_ph ? (int)(mix_end > now_us() ? (mix_end - now_us()) / 1000000 : 0) : 0;
+    if (!h_heat)
+        return snprintf(buf, len, ",\"heat\":{\"has_heater\":0,\"t\":null,\"sensor\":0,\"ready\":0,\"state\":0,\"on\":0,"
+                        "\"printing\":%d,\"pre\":0,\"hp\":0,\"tpre\":0,\"tprint\":0,\"max\":0,"
+                        "\"mixg\":%d,\"mix\":%d,\"mixleft\":%d,\"mixn\":%u,\"mixlo\":%.1f,\"mixhi\":%.1f,\"zmove\":%d,\"zmsg\":\"%s\"}",
+                        HW(H_PSTATE) == 10, g_off, mix_ph, mixleft,
+                        mix_n, (double)z_pre_mm(), (double)(z_pre_mm() + Z_MIX_SPAN), z_st, z_msg);
     if (sgheat_temp(&t))
         snprintf(ts, sizeof ts, "%.2f", t);
-    return snprintf(buf, len, ",\"heat\":{\"t\":%s,\"sensor\":%u,\"ready\":%u,\"state\":%u,\"on\":%d,"
+    return snprintf(buf, len, ",\"heat\":{\"has_heater\":1,\"t\":%s,\"sensor\":%u,\"ready\":%u,\"state\":%u,\"on\":%d,"
                     "\"printing\":%d,\"pre\":%u,\"hp\":%u,\"tpre\":%d,\"tprint\":%d,\"max\":%d,"
                     "\"mixg\":%d,\"mix\":%d,\"mixleft\":%d,\"mixn\":%u,\"mixlo\":%.1f,\"mixhi\":%.1f,\"zmove\":%d,\"zmsg\":\"%s\"}",
                     ts, (unsigned)(HW(H_DEV) != 0), (unsigned)HB(H_DEV + 0x118),
                     (unsigned)HW(H_DEV + 0x114), lg_heat_on && HW(H_DEV + 0x114) != 0, HW(H_PSTATE) == 10, (unsigned)HB(H_UI + 0x15),
                     (unsigned)HB(H_UI + 0x14), (int)HI(H_MACH + 0x1a0), (int)HI(H_MACH + 0x198),
-                    (int)HI(H_MACH + 0x194), g_off, mix_ph, mix_ph == 1 ? -1 : mix_ph ? (int)(mix_end > now_us() ? (mix_end - now_us()) / 1000000 : 0) : 0,
+                    (int)HI(H_MACH + 0x194), g_off, mix_ph, mixleft,
                     mix_n, (double)z_pre_mm(), (double)(z_pre_mm() + Z_MIX_SPAN), z_st, z_msg);
 }
 

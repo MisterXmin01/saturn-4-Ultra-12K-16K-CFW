@@ -120,6 +120,7 @@ typedef struct { int have, dw, wh, db, wt, au, hp, tpre, tprint, tilt, slow, ui,
 static wsnap_t wsaved;                 /* the Standard snapshot <csvdir>/SETTINGS (live.json "snap"); named profiles are read when used */
 
 /* the wait in progress (wait thread only, except the copy in wstat) */
+static double sgexpo_rp_wait_ms(uintptr_t P, int layer, int fallback_bottom);
 static struct {
     int active, layer, bottom, dyn, fixed, handsoff, heat, heating, released, settled;
     uint64_t t0;                       /* app wait start, ms */
@@ -127,6 +128,7 @@ static struct {
     float orig, extra, written;
     double max_ms, settle_ms, target_ms, off_ms, slicer_ms;
     int ovd;                           /* the override was applied to this wait */
+    int rp;                            /* 1 = wait ceiling came from active resin profile */
 } wc;
 static uint64_t w_last_t0, w_last_end; /* app ms */
 static int w_last_layer = -1;
@@ -136,7 +138,7 @@ static double w_prev_s = -1;           /* last wait (settle time if settled), s 
 /* shared with the writer thread (live.json, CSV): under wlock */
 static pthread_mutex_t wlock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
-    int active, layer, bottom, fixed, heating;
+    int active, layer, bottom, fixed, heating, rpw;
     double el, max, grad, diff;        /* s, s, g/s (grad < 0 = not known yet), diff = |mean of the last window - mean of the window before| in g (< 0 = not known yet) */
     int n, ns, nm, nh;                 /* layers, settled, reached max, heated (this job) */
     double saved;                      /* s */
@@ -850,6 +852,13 @@ static void begin_wait(uintptr_t P, uint64_t t0, uint64_t now_ms)
     if (!w_bot_file) {                 /* until found: each wait tries again */
         w_bot = W_BOTDEF;
         w_bot_file = find_bottom(P, &w_bot);
+        if (!w_bot_file) {             /* .goo files have no CTB heap block; read directly from P */
+            int b = HI(P + SG_PO_BOT);
+            if (b >= 0 && b <= 1000) {
+                w_bot = b;
+                w_bot_file = 1;
+            }
+        }
     }
     w_last_layer = layer;
     sgtilt_slow_wait(layer);           /* slow layers (8.20): before this layer's tilt moves */
@@ -868,17 +877,29 @@ static void begin_wait(uintptr_t P, uint64_t t0, uint64_t now_ms)
         (s_active && s_layer >= 0 && (wc.layer < s_layer - 1 || wc.layer > s_layer + 1)))
         off = 1, wc.max_ms = 0;                    /* hands off this wait */
     wc.slicer_ms = (double)wc.orig + wc.extra;
-    if (!off && wov.on && wset.dw && (!wc.bottom || wset.db)) {
-        double ceil_ms = wov_ceil_ms();
-        float v = (float)(ceil_ms - wc.extra);
-        if (!SG_READONLY) HF(P + W_WAIT) = v; /* the slicer wait is ignored: the wait runs until it has settled (or the ceiling) */
-        wc.written = v;                /* finish_wait puts the slicer value back */
-        wc.max_ms = ceil_ms;
-        wc.ovd = 1;
+    {
+        double rp_w = !off ? sgexpo_rp_wait_ms(P, layer, wc.bottom) : 0;
+        if (rp_w > 0) {
+            float v = (float)(rp_w - wc.extra);
+            if (v < 0)
+                v = 0;
+            if (!SG_READONLY) HF(P + W_WAIT) = v; /* resin profile wait before print replaces the slicer wait */
+            wc.written = v;
+            wc.max_ms = rp_w;
+            wc.slicer_ms = rp_w;
+            wc.rp = 1;
+        } else if (!off && wov.on && wset.dw && (!wc.bottom || wset.db)) {
+            double ceil_ms = wov_ceil_ms();
+            float v = (float)(ceil_ms - wc.extra);
+            if (!SG_READONLY) HF(P + W_WAIT) = v; /* the slicer wait is ignored: the wait runs until it has settled (or the ceiling) */
+            wc.written = v;                /* finish_wait puts the slicer value back */
+            wc.max_ms = ceil_ms;
+            wc.ovd = 1;
+        }
     }
     wc.handsoff = off;
     wc.dyn = !off && wset.dw && (!wc.bottom || wset.db) && wc.max_ms > wait_min_for(wc.layer) * 1000;
-    wc.fixed = !wc.dyn;                /* the app's own wait runs to its end */
+    wc.fixed = !wc.dyn;                /* the app's own wait (or resin profile fixed wait) runs to its end */
     if (!off && wset.wh && h_heat && HB(H_UI + 0x14) && HW(H_DEV) && HB(H_DEV + 0x118)) {
         double prev = w_prev_s >= 0 ? w_prev_s : wc.max_ms / 1000;
         if (wc.dyn ? prev >= W_HEATMIN : wc.max_ms > W_HEATMIN * 1000)
@@ -893,8 +914,9 @@ static void begin_wait(uintptr_t P, uint64_t t0, uint64_t now_ms)
     wstat.bottom = wc.bottom;
     wstat.fixed = wc.fixed;
     wstat.heating = wc.heating;
+    wstat.rpw = wc.rp;
     wstat.el = 0;
-    wstat.max = (wov.on && wc.slicer_ms > 0 ? wc.slicer_ms : wc.max_ms) / 1000;   /* the chart scale: the slicer's wait */
+    wstat.max = (wc.ovd && wc.slicer_ms > 0 ? wc.slicer_ms : wc.max_ms) / 1000;   /* the chart scale: resin wait or slicer wait */
     wstat.grad = -1;
     wstat.diff = -1;
     pthread_mutex_unlock(&wlock);
@@ -951,7 +973,7 @@ static void step_wait(uintptr_t P, uint64_t now_ms)
         float v = (float)(wc.target_ms - wc.extra);
         if (v < 0)
             v = 0;
-        if (v < (wc.written != 0 ? wc.written : wc.orig)) {   /* shorter than what is in force (slicer, or the override) */
+        if (v < ((wc.written != 0 || wc.rp) ? wc.written : wc.orig)) {   /* shorter than what is in force (slicer, resin profile, or override) */
             if (!SG_READONLY) HF(P + W_WAIT) = v; /* aligned float store: the app's next pass sees it */
             wc.written = v;
         }
@@ -970,7 +992,7 @@ static void finish_wait(uintptr_t P, uint64_t now_ms)
     double used = now_ms > wc.t0 ? (now_ms - wc.t0) / 1000.0 : 0;
     int end = !wc.dyn ? 2 : wc.settled ? 0 : 1, heated = wc.heat;
     heater_off(used * 1000);
-    if (P && wc.written != 0 && HF(P + W_WAIT) == wc.written)
+    if (P && (wc.written != 0 || wc.rp) && HF(P + W_WAIT) == wc.written)
         if (!SG_READONLY) HF(P + W_WAIT) = wc.orig; /* the slicer value back for the rest of the app */
     if (wc.max_ms > 0)
         w_prev_s = wc.dyn && wc.settled ? wc.settle_ms / 1000 : used;
@@ -1285,11 +1307,11 @@ static int sgwait_json(char *buf, size_t len)
         return snprintf(buf, len, ",\"wait\":null");
     pthread_mutex_lock(&wlock);
     n = snprintf(buf, len, ",\"wait\":{\"dw\":%d,\"wh\":%d,\"grad\":%.2f,\"win\":%.2f,\"min\":%.2f,\"min2\":%.2f,\"min2n\":%d,\"grad2\":%.2f,\"win2\":%.2f,\"ng\":%d,"
-                 "\"db\":%d,\"wt\":%d,\"ov\":%d,\"pf\":1,\"heat_ok\":%d,\"botn\":%d,\"botf\":%d,\"active\":%d,\"layer\":%d,\"bottom\":%d,\"fixed\":%d,\"heating\":%d,"
+                 "\"db\":%d,\"wt\":%d,\"ov\":%d,\"pf\":1,\"heat_ok\":%d,\"botn\":%d,\"botf\":%d,\"active\":%d,\"layer\":%d,\"bottom\":%d,\"fixed\":%d,\"heating\":%d,\"rpw\":%d,"
                  "\"el\":%.2f,\"max\":%.2f,\"g\":%.2f,\"d\":%.2f,\"prev\":%.2f,\"n\":%d,\"ns\":%d,\"nm\":%d,"
                  "\"nh\":%d,\"saved\":%.1f,\"last\":[",
                  wset.dw, wset.wh, wset.grad, wset.win, wset.min, wm2.min2, wm2.n, wm2.grad2, wm2.win2, wm2.ng, wset.db, wset.wt, wov.on, h_heat, w_bot, w_bot_file, wstat.active,
-                 wstat.layer, wstat.bottom, wstat.fixed, wstat.heating, wstat.el, wstat.max, wstat.grad, wstat.diff,
+                 wstat.layer, wstat.bottom, wstat.fixed, wstat.heating, wstat.rpw, wstat.el, wstat.max, wstat.grad, wstat.diff,
                  w_prev_s, wstat.n, wstat.ns, wstat.nm, wstat.nh, wstat.saved);
     for (int i = 0; i < wstat.nlast && n < (int)len; i++)
         n += snprintf(buf + n, len - (size_t)n, "[%d,%.2f,%d,%d]%s", wstat.last[i].layer,

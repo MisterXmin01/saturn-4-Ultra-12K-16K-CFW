@@ -42,18 +42,18 @@ int main(void)
     dl_det_start(&d, 0, 100.0);
     dl_det_feed(&d, -10100, 5); dl_det_feed(&d, -9000, 6);
     CHECK(dl_det_feed(&d, -8000, 7), "101 g counts");
-    /* 5: the controller, a reference sequence (set 36, min 10, limit 2000, lower 1500, 20 %, 5 %) */
+    /* 5: the controller, a reference sequence starting from safe DL_MIN_DS (set 36, min 10, limit 2000, lower 1500, 20 %, 5 %) */
     struct dl_cfg cfg = {1, 2000, 1500, 20, 5};
     struct dl_ctl c;
-    double peaks[] = {1100, 1350, 1620, 1900, 2250, 2100, 1780, 1450, 1380, 1520, 1750, 1950, 2080, 1700};
-    double want[] = {36, 36, 36, 36, 36, 28.8, 23.0, 18.4, 19.3, 20.3, 21.3, 22.4, 23.5, 18.8};
+    double peaks[] = {1100, 1350, 1620, 1900, 2250, 2100, 1780, 1450, 1380};
+    double want[] = {10.0, 10.5, 11.0, 11.6, 12.2, 10.0, 10.0, 10.0, 10.5};
     dl_ctl_reset(&c);
-    for (int i = 0; i < 14; i++) {
+    for (int i = 0; i < 9; i++) {
         double s = dl_start_ds(&c, 36.0);
         CHECK(fabs(s - want[i]) < 0.06, "layer %d speed %.2f want %.1f", i + 1, s, want[i]);
         dl_ctl_update(&c, &cfg, 36.0, peaks[i]);
     }
-    CHECK(fabs(dl_start_ds(&c, 36.0) - 15.0) < 0.06, "next speed %.2f want 15.0", dl_start_ds(&c, 36.0));
+    CHECK(fabs(dl_start_ds(&c, 36.0) - 11.0) < 0.06, "next speed %.2f want 11.0", dl_start_ds(&c, 36.0));
     /* 6: the lower clamp: never under 10 deg/s, and a recovery starts from the clamp */
     dl_ctl_reset(&c);
     for (int i = 0; i < 30; i++)

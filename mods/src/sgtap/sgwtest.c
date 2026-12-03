@@ -39,6 +39,17 @@
 #define WT_NRES       200              /* settle times kept for the page */
 #define WT_ROW_US     500000ull
 #define H_Z_INITSPD   (H_MACH + 0x4cu)     /* float, I5 E  Z initial speed, mm/s */
+#ifdef SGTAP_12K
+#define H_DET_A       (H_MACH + 0x1c8u)    /* float, I204 A  resin detection start position, mm */
+#define H_DET_B       (H_MACH + 0x1ccu)    /* float, I204 B  end position */
+#define H_DET_SPD     (H_MACH + 0x1d4u)    /* float, I204 D  speed, mm/s */
+#define H_PROBE_THS   (H_MACH + 0x1d8u)    /* int,   I204 E  trigger threshold */
+#define H_LEV_A       (H_MACH + 0x1e8u)    /* float, I205 A  auto-levelling start position, mm */
+#define H_LEV_B       (H_MACH + 0x1ecu)    /* float, I205 B  end position */
+#define H_LEV_STEP    (H_MACH + 0x1f0u)    /* float, I205 C  step size, mm */
+#define H_LEV_SPD     (H_MACH + 0x1f4u)    /* float, I205 D  speed, mm/s */
+#define H_LEVEL_THS   (H_MACH + 0x1f8u)    /* int,   I205 E  threshold */
+#else
 #define H_DET_A       (H_MACH + 0x1f4u)    /* float, I204 A  resin detection start position, mm */
 #define H_DET_B       (H_MACH + 0x1f8u)    /* float, I204 B  end position */
 #define H_DET_SPD     (H_MACH + 0x200u)    /* float, I204 D  speed, mm/s */
@@ -48,6 +59,7 @@
 #define H_LEV_STEP    (H_MACH + 0x21cu)    /* float, I205 C  step size, mm */
 #define H_LEV_SPD     (H_MACH + 0x220u)    /* float, I205 D  speed, mm/s */
 #define H_LEVEL_THS   (H_MACH + 0x224u)    /* int,   I205 E  threshold */
+#endif
 
 enum { WT_OFF = 0, WT_PREP_T, WT_PREP_Z, WT_CAL, WT_TOPARK, WT_PROBE, WT_BACK, WT_TOLEV, WT_LSTILL, WT_LPRESS, WT_UP1, WT_REL1, WT_REL2, WT_RET1, WT_RET2, WT_WAIT,
        WT_ENDUP, WT_ABT_T, WT_ABT_Z };

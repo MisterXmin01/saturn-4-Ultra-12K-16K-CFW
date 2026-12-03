@@ -482,7 +482,7 @@ static int sgtilt_beep_get(void)
 #define DL_MACH     SG_MACH                 /* machine params: +0x58 = total release angle (deg) */
 #define DL_W_PPTR   SG_PPTR                 /* -> the app's print struct (sgwait.c W_PPTR); +SG_PO_LAYER = layer (0-based) */
 #define DL_W_LAYER  SG_PO_LAYER
-static struct dl_ctl dl_ctl = {1.0, 0};    /* under t_lock */
+static struct dl_ctl dl_ctl = {0.001, 0};  /* under t_lock: starts at DL_MIN_DS (lowest safe speed) */
 static volatile int dl_idle = 1;           /* the printer was not printing since the controller last started (set by sgtilt_tick) */
 static struct { int layer, kind; double peak, start, sep; } dl_hist[14];   /* newest last, under t_lock; kind 0 separation, 1 no peel, 2 no switch */
 static int dl_nh;

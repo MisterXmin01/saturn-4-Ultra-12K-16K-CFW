@@ -28,7 +28,14 @@ static const struct {
     {"i_change_time",                    0x104, 4, 100, 10000},  /* I6 R  ms per step */
     {"sg_leveing_ths",                   SG_MS_LEVEL, 4, 0, 20000},   /* I205 E  levelling force */
     {"sg_foregin_triger_ths",            SG_MS_FOREIGN, 4, 0, 20000}, /* I206 C  foreign matter limit */
-#ifndef SGTAP_12K
+#ifdef SGTAP_12K
+    {"z_i_hold",                         0x21c, 1, 0, 31},       /* I6 F  Z motor hold current */
+    {"z_i_run",                          0x21d, 1, 0, 31},       /* I6 S  Z motor run current */
+    {"before_n_layer_x_time_slow_mode",  0x240, 4, 0, 60000},    /* I212 A */
+    {"after_n_layer_x_time_slow_mode",   0x244, 4, 0, 60000},    /* I212 B */
+    {"before_n_layer_x_time_fast_mode",  0x248, 4, 0, 60000},    /* I212 C */
+    {"after_n_layer_x_time_fast_mode",   0x24c, 4, 0, 60000},    /* I212 D */
+#else
     {"z_i_hold",                         0x248, 1, 0, 31},       /* I6 F  Z motor hold current */
     {"z_i_run",                          0x249, 1, 0, 31},       /* I6 S  Z motor run current */
     {"before_n_layer_x_time_slow_mode",  0x26c, 4, 0, 60000},    /* I212 A */
@@ -127,12 +134,31 @@ static int sgmach_json(char *buf, size_t len)
  * printer's 32 / 8 are taken as factory. The volume compensation R is SUBTRACTED from the app's volume estimate (func 0x78e80:
  * volume = w * pos * h / 1000, ok when volume - R >= file volume), so +3.0 mm = +3 * 143 * 244 / 1000 = +104.7 ml. */
 #define FX_N 10
+#ifdef SGTAP_12K
+#define FX_VAT_W_OFF 0x1dcu
+#define FX_VAT_H_OFF 0x1e0u
+#else
+#define FX_VAT_W_OFF 0x208u
+#define FX_VAT_H_OFF 0x20cu
+#endif
 static const struct {
     const char *name;
-    unsigned off;
+    unsigned off;                    /* 0 = not present on this printer (skipped) */
     int dbl;                         /* 1 = double, else float */
     double std, flex, tol;
 } fx_keys[FX_N] = {
+#ifdef SGTAP_12K
+    {"zero",     0x40,  0, 0.0,   3.0,   0.02},
+    {"lev_a",    0x1e8, 0, 3.0,   6.0,   0.02},
+    {"lev_b",    0x1ec, 0, -3.0,  0.0,   0.02},
+    {"det_a",    0x1c8, 0, 45.0,  48.0,  0.02},
+    {"det_b",    0x1cc, 0, 2.0,   5.0,   0.02},
+    {"line_max", 0x198, 0, 25.5,  28.5,  0.02},
+    {"line_min", 0x19c, 0, 4.0,   7.0,   0.02},
+    {"heat_e",   0,     1, 0.0,   0.0,   0.02},   /* no built-in vat heater on 12K */
+    {"heat_z",   0,     1, 0.0,   0.0,   0.02},
+    {"reserved", 0x1e4, 0, 100.0, 204.7, 0.1},
+#else
     {"zero",     0x40,  0, 0.0,   3.0,   0.02},
     {"lev_a",    0x214, 0, 3.0,   6.0,   0.02},
     {"lev_b",    0x218, 0, -3.0,  0.0,   0.02},
@@ -143,15 +169,16 @@ static const struct {
     {"heat_e",   0x2a0, 1, 18.0,  21.0,  0.02},
     {"heat_z",   0x2a8, 1, 5.0,   8.0,   0.02},
     {"reserved", 0x210, 0, 100.0, 204.7, 0.1},
+#endif
 };
 
 static int fx_ok(void)
 {
     float w, h;
-    if (!SG_HAS_HEATER || !ms_check() || !h_ok)
+    if (!ms_check() || !h_ok)
         return 0;
-    w = HF(MS_BASE + 0x208);
-    h = HF(MS_BASE + 0x20c);
+    w = HF(MS_BASE + FX_VAT_W_OFF);
+    h = HF(MS_BASE + FX_VAT_H_OFF);
     return w > 50.0f && w < 500.0f && h > 50.0f && h < 500.0f;     /* the probe's vat width / height: the struct is where we think */
 }
 
@@ -163,7 +190,10 @@ static double fx_get(int i)
 
 static void fx_put(int i, double v)
 {
-    uintptr_t a = (uintptr_t)(MS_BASE + fx_keys[i].off);
+    uintptr_t a;
+    if (!fx_keys[i].off)
+        return;
+    a = (uintptr_t)(MS_BASE + fx_keys[i].off);
     if (fx_keys[i].dbl)
         *(volatile double *)a = v;
     else
@@ -176,7 +206,11 @@ static int fx_state(void)
     if (!fx_ok())
         return -1;
     for (int i = 1; i < FX_N; i++) {          /* not i = 0 (zero): the printer rewrites the Z zero after each levelling (measured floor contact, e.g. 3.3 for 3.0) */
-        double v = fx_get(i), t = fx_keys[i].tol;
+        double v, t;
+        if (!fx_keys[i].off)
+            continue;
+        v = fx_get(i);
+        t = fx_keys[i].tol;
         if (v < fx_keys[i].std - t || v > fx_keys[i].std + t)
             is_std = 0;
         if (v < fx_keys[i].flex - t || v > fx_keys[i].flex + t)
@@ -236,7 +270,18 @@ static int sgflex_json(char *buf, size_t len)
         return snprintf(buf, len, ",\"flex\":null");
     n = snprintf(buf, len, ",\"flex\":{\"st\":%d,\"v\":[", st);
     for (int i = 0; i < FX_N && n < (int)len; i++)
-        n += snprintf(buf + n, len - (size_t)n, "%s%.3f", i ? "," : "", fx_get(i));
+        n += fx_keys[i].off ? snprintf(buf + n, len - (size_t)n, "%s%.3f", i ? "," : "", fx_get(i))
+                            : snprintf(buf + n, len - (size_t)n, "%snull", i ? "," : "");
+    if (n < (int)len)
+        n += snprintf(buf + n, len - (size_t)n, "],\"s\":[");
+    for (int i = 0; i < FX_N && n < (int)len; i++)
+        n += fx_keys[i].off ? snprintf(buf + n, len - (size_t)n, "%s%.1f", i ? "," : "", fx_keys[i].std)
+                            : snprintf(buf + n, len - (size_t)n, "%snull", i ? "," : "");
+    if (n < (int)len)
+        n += snprintf(buf + n, len - (size_t)n, "],\"f\":[");
+    for (int i = 0; i < FX_N && n < (int)len; i++)
+        n += fx_keys[i].off ? snprintf(buf + n, len - (size_t)n, "%s%.1f", i ? "," : "", fx_keys[i].flex)
+                            : snprintf(buf + n, len - (size_t)n, "%snull", i ? "," : "");
     p = z_axis(&d);
     if (n < (int)len)
         n += snprintf(buf + n, len - (size_t)n, "],\"axz\":%.4f,\"axs\":%d}", p ? (double)*(volatile float *)(uintptr_t)(p + 0x38) : -1.0,

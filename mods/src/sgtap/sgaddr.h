@@ -32,7 +32,11 @@
 #define SG_BOARD        "12K Rev B V1.5.3B"
 #define SG_HAS_HEATER   0
 #define SG_GAUGE_CS1237 1               /* /dev/cs1237_device (cs1237.ko, 40 Hz, PGA 128), not /dev/ttyS1 */
-#define SG_UISLEEP      0               /* patch_cpu.py not ported to 12K yet */
+#define SG_UISLEEP      1               /* patch_cpu.py ported to 12K Rev B */
+#define SG_U_LOOP       0x18898u
+#define SG_U_BACK       0x188a0u
+#define SG_U_STUB       0x2b6788u
+#define SG_U_PLT        0x18598u
 #define SG_TILT_PORTED  1               /* fq6630 tilt driver verified for 12K Rev B */
 #define SG_T_OBJS       0x2f3aa8u
 #define SG_T_OPS_ROM    0x206654u
@@ -76,6 +80,22 @@
 #define SG_RAMP         0x7b320u
 #define SG_RAMP_W1      0xe3024a98u     /* movw r4, #0x2a98 (current ramp object 0x2f2a98) */
 #define SG_RAMP_W3      0xe3045550u     /* movw r5, #0x4550 (machine 0x394550) */
+#define SG_DSP_MUTEX    0x396000u       /* SPI transport pthread_mutex_t */
+#define SG_DSP_CHAN     0x7c9e0u        /* void spi_chan(unsigned ch): 0 display, 1 motor/FPGA PWM */
+#define SG_DSP_PWM      0x81914u        /* int pwm_set(int ch, int pct): ch2 fan (SoC pwm1), ch3 UV (Rev B: FPGA pwm0) */
+#define SG_DSP_PWM_GET  0x81944u        /* int pwm_get(int ch) */
+#define SG_PWM_UV_CH    3
+#define SG_PWM_FAN_CH   2
+#define SG_MX_UVON      0x7b724u        /* void uv_ctrl(int mode, int pwm): (2, u8 P+0x238) on, (1, 0) off */
+
+static const struct { uint32_t a, w; } dsp_sig_target[] = {
+    {0x7c9e0, 0xe92d4070}, {0x7c9e4, 0xe30351f0}, {0x7c9e8, 0xe340502f},
+    {0x7ca94, 0xe92d4030}, {0x7ca98, 0xe3064000}, {0x7caa0, 0xe3404039},
+    {0x81914, 0xe3510000}, {0x81918, 0xba000003}, {0x8191c, 0xe30733fc},
+    {0x81944, 0xe30733fc}, {0x81948, 0xe340302d}, {0x8194c, 0xe7930180},
+    {0x7b724, 0xe3500001}, {0x7b728, 0x9a00000a}, {0x7b72c, 0xe3500002},
+    {0x777f4, 0xedd47a8e}, {0x777f8, 0xe3a00002}, {0x77808, 0xeb000fc5},
+};
 
 static const struct { uint32_t a, w; } e_sig_target[] = {
     {0x7714c, 0xe3045930}, {0x77150, 0xe3405039}, {0x77154, 0xe5953a68}, {0x77158, 0xe3730001}, {0x7715c, 0x0a00004b},
@@ -136,7 +156,11 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_BOARD        "12K Rev A V1.5.3"
 #define SG_HAS_HEATER   0
 #define SG_GAUGE_CS1237 1               /* /dev/cs1237_device (cs1237.ko, 40 Hz, PGA 128), not /dev/ttyS1 */
-#define SG_UISLEEP      0
+#define SG_UISLEEP      1               /* patch_cpu.py ported to 12K Rev A */
+#define SG_U_LOOP       0x18894u
+#define SG_U_BACK       0x1889cu
+#define SG_U_STUB       0x2b6638u
+#define SG_U_PLT        0x18598u
 #define SG_TILT_PORTED  1               /* fq6630 tilt driver verified for 12K Rev A */
 #define SG_T_OBJS       0x2f2aa8u
 #define SG_T_OPS_ROM    0x20656cu
@@ -180,6 +204,22 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_RAMP         0x7b238u
 #define SG_RAMP_W1      0xe3014a98u     /* movw r4, #0x1a98 (current ramp object 0x2f1a98) */
 #define SG_RAMP_W3      0xe3035550u     /* movw r5, #0x3550 (machine 0x393550) */
+#define SG_DSP_MUTEX    0x395000u       /* SPI transport pthread_mutex_t */
+#define SG_DSP_CHAN     0x7c8f8u        /* void spi_chan(unsigned ch): 0 display, 1 motor/FPGA PWM */
+#define SG_DSP_PWM      0x8182cu        /* int pwm_set(int ch, int pct): ch2 fan (SoC pwm1), ch3 UV (Rev A: SoC pwm0) */
+#define SG_DSP_PWM_GET  0x8185cu        /* int pwm_get(int ch) */
+#define SG_PWM_UV_CH    3
+#define SG_PWM_FAN_CH   2
+#define SG_MX_UVON      0x7b63cu        /* void uv_ctrl(int mode, int pwm): (2, u8 P+0x238) on, (1, 0) off */
+
+static const struct { uint32_t a, w; } dsp_sig_target[] = {
+    {0x7c8f8, 0xe92d4070}, {0x7c8fc, 0xe30251f0}, {0x7c900, 0xe340502f},
+    {0x7c9ac, 0xe92d4030}, {0x7c9b0, 0xe3054000}, {0x7c9b8, 0xe3404039},
+    {0x8182c, 0xe3510000}, {0x81830, 0xba000003}, {0x81834, 0xe30633fc},
+    {0x8185c, 0xe30633fc}, {0x81860, 0xe340302d}, {0x81864, 0xe7930180},
+    {0x7b63c, 0xe3500001}, {0x7b640, 0x9a00000a}, {0x7b644, 0xe3500002},
+    {0x7770c, 0xedd47a8e}, {0x77710, 0xe3a00002}, {0x77720, 0xeb000fc5},
+};
 
 static const struct { uint32_t a, w; } e_sig_target[] = {
     {0x77064, 0xe3035930}, {0x77068, 0xe3405039}, {0x7706c, 0xe5953a68}, {0x77070, 0xe3730001}, {0x77074, 0x0a00004b},
@@ -241,6 +281,10 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_HAS_HEATER   1
 #define SG_GAUGE_CS1237 0               /* UART /dev/ttyS1 strain gauge board (~5 Hz) */
 #define SG_UISLEEP      1
+#define SG_U_LOOP       0x188acu
+#define SG_U_BACK       0x188b4u
+#define SG_U_STUB       0x2c14b4u
+#define SG_U_PLT        0x18598u
 #define SG_TILT_PORTED  1
 #define SG_T_OBJS       0x2fed30u
 #define SG_T_OPS_ROM    0x210108u
@@ -284,6 +328,19 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_RAMP         0x817d8u
 #define SG_RAMP_W1      0xe30d4d00u
 #define SG_RAMP_W3      0xe30f5a30u
+#define SG_DSP_MUTEX    0x3a1590u       /* SPI transport pthread_mutex_t */
+#define SG_DSP_CHAN     0x830acu        /* void spi_chan(unsigned ch): 0 display, 1 fan */
+#define SG_DSP_PWM      0x883a8u        /* int pwm_set(int ch, int pct): ch0 UV (SoC pwm0), ch3 fan (link ch1) */
+#define SG_DSP_PWM_GET  0u
+#define SG_PWM_UV_CH    0
+#define SG_PWM_FAN_CH   3
+#define SG_MX_UVON      0x81be4u        /* void uv_ctrl(int mode, int pwm): (2, u8 P+0x248) on, (1, 0) off */
+
+static const struct { uint32_t a, w; } dsp_sig_target[] = {
+    {0x830ac, 0xe92d4070}, {0x830b0, 0xe30e5458}, {0x830b4, 0xe340502f},
+    {0x883a8, 0xe3510000}, {0x883ac, 0xba000003}, {0x883b0, 0xe30136b0},
+    {0x81be4, 0xe3500001}, {0x81be8, 0x9a00000a}, {0x81bec, 0xe3500002},
+};
 #endif
 
 #endif

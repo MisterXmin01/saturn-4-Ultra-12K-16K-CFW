@@ -28,10 +28,10 @@
 #include "sgmxmask.h"
 
 #define MX_BUF       (4u << 20)
-#define MX_SWAP_ALLOW_MS 3000.0       /* P+0x24c preset: allowance per swap (a swap takes ~0.6 s) */
-#define MX_MARGIN_MS     60.0         /* P+0x24c at the last stage = our deadline + this; the UV is off by us at the deadline */
+#define MX_SWAP_ALLOW_MS 3000.0       /* P+SG_PO_EXPO preset: allowance per swap (a swap takes ~0.6 s) */
+#define MX_MARGIN_MS     60.0         /* P+SG_PO_EXPO at the last stage = our deadline + this; the UV is off by us at the deadline */
 #define MX_LAST       8
-#define MX_UVON       0x81be4u        /* the app's UV function (mode, pwm): (2, byte of float P+0x248) = exposure level, (1, 0) = off */
+#define MX_UVON       SG_MX_UVON      /* the app's UV function (mode, pwm): (2, byte of float P+SG_PO_UV) = exposure level, (1, 0) = off */
 #define MX_UVON_CODE  0xe3500001u     /* cmp r0, #1 */
 #define MX_FILE       "MULTIEXPO"
 
@@ -106,7 +106,15 @@ static void sgmx_capture(const void *buf, size_t n)
     if (!mx_cap || n == 0 || (pid_t)syscall(SYS_gettid) == mx_tid)
         return;
     pthread_mutex_lock(&mx_lock);
+#ifdef SGTAP_12K
+    if (mx_cap && n >= SPI_BURST_MIN) {
+        const uint8_t *pay = b;
+        size_t plen = n;
+#else
     if (mx_cap && n >= SPI_BURST_MIN && b[0] == SPI_IMG_CMD) {
+        const uint8_t *pay = b + 1;
+        size_t plen = n - 1;
+#endif
         if (!mx_inburst) {
             mx_inburst = 1;
             mx_idx = mx_ready == 0 ? 1 : 0;
@@ -114,17 +122,24 @@ static void sgmx_capture(const void *buf, size_t n)
             mx_over = mx_idx == mx_busy;              /* the engine is reading it: this image is dropped */
         }
         if (!mx_over) {
-            if (mx_rl + n - 1 <= MX_BUF) {
-                memcpy(mx_buf[mx_idx] + mx_rl, b + 1, n - 1);
-                mx_rl += (uint32_t)n - 1;
+            if (mx_rl + plen <= MX_BUF) {
+                memcpy(mx_buf[mx_idx] + mx_rl, pay, plen);
+                mx_rl += (uint32_t)plen;
             } else {
                 mx_over = 1;
             }
         }
         mx_last_us = now_us();
+#ifdef SGTAP_12K
+    } else if (mx_inburst && n == 2 && b[0] == 0xfe && (b[1] == 0x08 || b[1] == 0x00 || b[1] == 0xfd)) {
+        /* 12K: only finalize on display show/reset frames (ignore interleaved 3..7 B channel-1 motor/PWM polls) */
+        mx_finish_burst();
+    }
+#else
     } else if (mx_inburst) {
         mx_finish_burst();
     }
+#endif
     pthread_mutex_unlock(&mx_lock);
 }
 
@@ -137,7 +152,7 @@ static unsigned mx_stream_quad(int box)               /* card box 0 TL 1 TR 2 BL
 
 static int mx_uvcode_ok(void)
 {
-    return HW(MX_UVON) == MX_UVON_CODE && HW(DSP_PWM) == DSP_PWM_CODE;
+    return dsp_sig_ok() && HW(MX_UVON) == MX_UVON_CODE && HW(DSP_PWM) == DSP_PWM_CODE;
 }
 
 static void mx_uv_off(void)
@@ -242,8 +257,8 @@ static int mx_plan_layer(uintptr_t P)
     }
     mxp.orig = orig;
     mxp.layer = layer;
-    {                                                        /* P+0x248 is a float; the app passes the low byte of vcvt.u32.f32 (0x7d700..0x7d714) */
-        float pf = HF(P + 0x248);
+    {                                                        /* P+SG_PO_UV is a float; the app passes the low byte of vcvt.u32.f32 */
+        float pf = HF(P + SG_PO_UV);
         mxp.pwm = (uint8_t)(pf > 0 ? (pf >= 4294967040.0f ? 0xffu : (uint32_t)pf & 0xffu) : 0u);
     }
     {
@@ -278,13 +293,28 @@ static void mx_sleep_until(uint64_t dead_us, uintptr_t P)
     }
 }
 
-/* 28 2a 2c + stream in 0x3c packets of 2048 bytes + 8 x 4c + 29 under the app's transport lock */
+/* swap the masked stream onto the display board under the app's transport lock */
 static int mx_swap(const uint8_t *s, size_t n)
 {
-    static uint8_t pk[2049], z[2048];
     int err = 0;
+#ifdef SGTAP_12K
+    static uint8_t pk[4096];
     dsp_lock(1);
-    err |= dsp_cmd4(0x28) | dsp_cmd4(0x2a) | dsp_cmd4(0x2c);
+    err |= dsp_reset_frames();
+    for (size_t off = 0; off < n && !err; off += 4096) {
+        size_t m = n - off < 4096 ? n - off : 4096;
+        memcpy(pk, s + off, m);
+        if (m < 4096)
+            memset(pk + m, 0, 4096 - m);
+        err |= dsp_frame(pk, sizeof pk);
+    }
+    if (!err)
+        err |= dsp_cmd2(0x08);
+    dsp_lock(0);
+#else
+    static uint8_t pk[2049], z[2048];
+    dsp_lock(1);
+    err |= dsp_reset_frames();
     pk[0] = 0x3c;
     for (size_t off = 0; off < n && !err; off += 2048) {
         size_t m = n - off < 2048 ? n - off : 2048;
@@ -298,6 +328,7 @@ static int mx_swap(const uint8_t *s, size_t n)
     if (!err)
         err |= dsp_cmd4(0x29);
     dsp_lock(0);
+#endif
     return err;
 }
 
@@ -372,7 +403,7 @@ static void mx_run(uintptr_t P)
         goto done;
     }
     mx_uv_on = 1;
-    duty1 = dsp_rdint("/sys/class/pwm/pwmchip0/pwm0/duty_cycle");
+    duty1 = dsp_uv_duty_now();
     for (k = 0; k < n; k++) {
         size_t olen = 0;
         double s;
@@ -403,7 +434,7 @@ static void mx_run(uintptr_t P)
         t_on = mx_raw_us();
         mx_uv_on = 1;
         dead = t_on + (uint64_t)(mxp.dt[k + 1] * 1e6);
-        if (duty1 > 0 && dsp_rdint("/sys/class/pwm/pwmchip0/pwm0/duty_cycle") != duty1) {
+        if (duty1 > 0 && dsp_uv_duty_now() != duty1) {
             mx_stopped(P, layer, k + 2, got, ref_us, "UV level differs after a swap (UV off)");
             return;
         }

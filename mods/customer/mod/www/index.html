@@ -49,6 +49,8 @@
   .hdrbtns { display: flex; gap: 8px; flex: none; }
   /* ON / OFF cards: ON / OFF text in the header, the settings fold away; a click on the graph or on the Settings line opens / closes them */
   .cxfold { display: none !important; }
+  #heatcard.mixonly .honly { display: none !important; }
+  #heatcard.mixonly #mixbox.cxfold { display: block !important; }
   .cxbar { display: flex; justify-content: center; align-items: center; gap: 8px; width: 100%; background: none; border: 0; border-top: 1px solid var(--line);
     color: var(--ink2); font: inherit; font-size: 12px; padding: 8px 0 0; margin-top: 8px; cursor: pointer; }
   .cxbar:hover { color: var(--ink); }
@@ -119,9 +121,24 @@
   /* status block: ring | text | preview (1.5 x the ring's height, 4:3 like the printer's previews) */
   .job { --ring: 112px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-areas: "ring text thumb"; gap: 16px; align-items: center; }
-  .jthumb { grid-area: thumb; height: calc(var(--ring) * 1.5); width: calc(var(--ring) * 2);
-    border-radius: 10px; background: var(--thumbbg); object-fit: contain; display: block; }
+  .jthumbwrap { grid-area: thumb; position: relative; height: calc(var(--ring) * 1.5); width: calc(var(--ring) * 2);
+    border-radius: 10px; background: var(--thumbbg); overflow: hidden; }
+  .jthumb { width: 100%; height: 100%; object-fit: contain; display: block; }
   .jthumb.idle { opacity: .45; }
+  .jlayer { width: 100%; height: 100%; display: block; cursor: pointer; background: #000; }
+  .jltog { position: absolute; top: 6px; right: 6px; padding: 2px 7px; border-radius: 6px;
+    border: 1px solid #ffffff2e; background: #000b; color: #fff; font: inherit; font-size: 11px;
+    font-weight: 600; letter-spacing: .4px; cursor: pointer; line-height: 1.4; }
+  .jltog:hover { background: #000e; border-color: var(--gfill); }
+  .jlbar { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 7px; background: #000b;
+    color: #fff; font-size: 11px; font-variant-numeric: tabular-nums; display: flex;
+    justify-content: space-between; align-items: center; gap: 6px; cursor: pointer; }
+  dialog.lpmodal { width: min(760px, calc(100vw - 24px)); }
+  .lpzoomwrap { border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: #000;
+    margin: 10px 0; aspect-ratio: 16 / 9; }
+  .lpzoomwrap canvas { width: 100%; height: 100%; display: block; }
+  .lpmeta { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
   .jtext { grid-area: text; }
   .ring { grid-area: ring; position: relative; width: var(--ring); height: var(--ring); }
   .ring svg { width: var(--ring); height: var(--ring); transform: rotate(-90deg); }
@@ -167,6 +184,7 @@
 
   /* temps */
   .temps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .temps.noheat { grid-template-columns: repeat(2, 1fr); }
   .temps b { display: block; font-size: 18px; font-weight: 500; }
   .card .temps { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
   .warm { color: var(--warn); }
@@ -463,9 +481,10 @@
   #exwrap { position: relative; touch-action: pan-y; }
   .rpbar { display: flex; gap: 8px; align-items: flex-end; margin: 10px 0 0; }
   .rptab { width: 100%; border-collapse: collapse; margin: 10px 0; }
-  .rptab th { font-weight: 400; color: var(--ink2); font-size: 12px; text-align: left; padding: 4px 6px; }
-  .rptab td { padding: 4px 6px; border-top: 1px solid var(--line); }
-  .rptab input { width: 100%; box-sizing: border-box; height: 32px; text-align: center; background: var(--input); color: var(--ink); border: 1px solid var(--bd3); border-radius: 8px; font: inherit; }
+  .rptab th { font-weight: 400; color: var(--ink2); font-size: 11px; text-align: left; padding: 4px 4px; }
+  .rptab td { padding: 4px 4px; border-top: 1px solid var(--line); }
+  .rptab input { width: 100%; min-width: 52px; box-sizing: border-box; height: 32px; text-align: center; background: var(--input); color: var(--ink); border: 1px solid var(--bd3); border-radius: 8px; font: inherit; }
+  .rptab input::placeholder { color: var(--muted); font-size: 11px; }
   .rptab tr.cur td { background: var(--onbg); } .rptab tr.cur input { border-color: var(--gfill); }
   .rptab .rx { background: none; border: 0; color: var(--muted); font-size: 18px; cursor: pointer; }
   .rptab td.cn { color: var(--ink2); font-size: 12px; white-space: nowrap; text-align: right; }
@@ -747,7 +766,12 @@
   <div class="col">
   <section class="card" id="statuscard">
     <div class="job">
-      <img class="jthumb" id="jthumb" alt="Preview of the print file" hidden onerror="this.hidden = true">
+      <div class="jthumbwrap" id="jthumbwrap" hidden>
+        <img class="jthumb" id="jthumb" alt="Preview of the print file" hidden onerror="this.dataset.err = '1'; this.hidden = true; lpRender();">
+        <canvas class="jlayer" id="jlayer" width="320" height="180" hidden title="Click to enlarge live layer preview"></canvas>
+        <button type="button" class="jltog" id="jltog" hidden title="Switch between Live Layer and 3D Preview">3D</button>
+        <div class="jlbar" id="jlbar" hidden title="Click to enlarge live layer preview"><span id="jlarea"></span><span>⤢</span></div>
+      </div>
       <div class="ring">
         <svg viewBox="0 0 112 112" aria-hidden="true">
           <circle cx="56" cy="56" r="50" fill="none" stroke="var(--ringtrack)" stroke-width="10"/>
@@ -774,9 +798,9 @@
       <button class="btn" id="ppause">Pause</button>
       <button class="btn danger" id="pstop">Stop</button>
     </div>
-    <div class="temps">
+    <div class="temps" id="tempsrow">
       <div><span class="label">UV LED</span><b id="tuv">–</b></div>
-      <div><span class="label">Resin tank</span><b id="ttank">–</b></div>
+      <div id="ttankbox"><span class="label">Resin tank</span><b id="ttank">–</b></div>
       <div><span class="label">Release film</span><b id="film">–</b></div>
     </div>
     <label class="hsw" id="camrow" hidden style="margin-top: 4px"><span>Camera <span class="sub" style="font-weight: 400">· live view</span></span><input type="checkbox" id="camsw" role="switch" aria-label="Camera live view"></label>
@@ -895,7 +919,7 @@
 
   <section class="card" id="rpcard" hidden>
     <div class="cal-head">
-      <div style="min-width: 0"><div class="label">Resin profiles</div><div class="status" id="rpstate">Off</div><div class="sub">Exposure times per layer thickness · follows variable layer heights</div></div>
+      <div style="min-width: 0"><div class="label">Resin profiles</div><div class="status" id="rpstate">Off</div><div class="sub">Exposure &amp; max wait before print per layer thickness · follows variable layer heights</div></div>
       <span class="dlpill" id="rppill">OFF</span>
       <span class="hbtns"><button class="qbtn" data-q="rpcard" aria-expanded="false" aria-label="Show or hide the explanations" title="Explanations">?</button><button class="x" id="rpclose" aria-label="Close Resin profiles">×</button></span>
     </div>
@@ -911,7 +935,7 @@
     <table class="rptab" id="rptab"></table>
     <div class="fbtns" style="justify-content: space-between; flex-wrap: wrap"><button class="btn" id="rpadd">+ Add thickness</button><span class="sub" id="rpchk" role="status"></span></div>
     <div class="exban" id="rpmiss" hidden></div>
-    <div class="tnote qnote" data-for="rpcard" hidden>Pick a profile and switch it on: in the wait before every layer the printer works out the layer's thickness (its Z target minus the one of the layer before) and uses the row with the nearest thickness (within 0.001 mm), so variable layer heights are followed layer by layer. Bottom layers use the Bottom time, normal layers the Normal time; transition layers are graded between the two. A layer whose thickness has no row keeps the time of the file and is listed here. 0 to 60 s. A hand-set Manual Exposure takes priority; Multi Exposure excludes the profile. Ends with the job; the profile stays selected for the next job. Profiles are saved on the printer (sglog/resins).</div>
+    <div class="tnote qnote" data-for="rpcard" hidden>Pick a profile and switch it on: in the wait before every layer the printer works out the layer's thickness (its Z target minus the one of the layer before) and uses the row with the nearest thickness (within 0.001 mm), so variable layer heights are followed layer by layer. Bottom layers use the Bottom time, normal layers the Normal time; transition layers are graded between the two. Optional <b>Max wait bot / norm (s)</b> columns override the slicer's wait-before-print time (0.1 to 900 s; leave blank to keep the slicer's wait): when Dynamic wait is on, they set the maximum wait ceiling (Dynamic wait cuts it shorter once settled); when Dynamic wait is off (or on bottom layers without it), they set the fixed wait time directly. A layer whose thickness has no row keeps the times of the file and is listed here. Exposure: 0 to 60 s. A hand-set Manual Exposure takes priority for exposure (wait overrides still apply); Multi Exposure excludes the profile. Ends with the job; the profile stays selected for the next job. Profiles are saved on the printer (sglog/resins).</div>
     <div class="fbtns" style="justify-content: flex-end; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line)">
       <button class="btn" id="rpcancel">Revert</button><button class="btn primary" id="rpsave">Save profile</button>
     </div>
@@ -965,17 +989,17 @@
   <section class="card" id="heatcard" hidden>
     <div class="cal-head">
       <div>
-        <div class="label">Resin heating</div>
+        <div class="label" id="hlabel">Resin heating</div>
         <div class="status" id="hstate">–</div>
         <div class="phase" id="hsub"></div>
       </div>
       <span class="hbtns"><button class="qbtn" data-q="heatcard" aria-expanded="false" aria-label="Show or hide the explanations" title="Explanations">?</button><button class="x" id="heatclose" aria-label="Close heating set-up">×</button></span>
     </div>
-    <div class="prog hbar"><div id="hbar"></div></div>
-    <div class="hscale"><span>20 °C</span><span id="hscalet">target</span></div>
+    <div class="prog hbar honly"><div id="hbar"></div></div>
+    <div class="hscale honly"><span>20 °C</span><span id="hscalet">target</span></div>
 
-    <label class="hsw"><span>Pre-heat</span><input type="checkbox" id="hpre" role="switch"></label>
-    <div class="cxa hrow">
+    <label class="hsw honly"><span>Pre-heat</span><input type="checkbox" id="hpre" role="switch"></label>
+    <div class="cxa hrow honly">
       <div class="hbox">
         <label class="label" for="htpre">Pre-heat temperature</label>
         <div class="step">
@@ -987,7 +1011,7 @@
       <div class="hbox"><span class="label">Presets</span>
         <div class="presets" data-t="htpre"><button>25</button><button>30</button></div></div>
     </div>
-    <div class="cxa hwarn" id="hwarn" hidden role="note">
+    <div class="cxa hwarn honly" id="hwarn" hidden role="note">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 21h20L12 3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg>
       <span>With a pre-heat temperature above 30 °C, also use the Resin Mixing function: otherwise the resin is not stirred and the VAT can get very hot.</span>
     </div>
@@ -1006,14 +1030,14 @@
       </div>
       <div class="wnote">
         <span class="sub" id="mixz"></span>
-        <span class="qnote" hidden>The build plate moves between Z low and Z high (Z low + 30 mm) for the set time, so the resin is stirred while it warms. Z low is the plate position of the pre-heat (6 mm, 3 mm with the factory Z values). Stop, or switching pre-heat off, halts the plate at once; when the time is over, or after a stop, the plate rises to Z = 50 mm. The foreign matter guard acts on the way down. Only with the printer idle, Z homed, the guard armed (about a minute after the boot) and the tank in place.</span>
+        <span class="qnote" hidden>The build plate moves between Z low and Z high (Z low + 30 mm) for the set time, so the resin is stirred. Stop, or switching pre-heat off, halts the plate at once; when the time is over, or after a stop, the plate rises to Z = 50 mm. The foreign matter guard acts on the way down. Only with the printer idle, Z homed, the guard armed (about a minute after the boot) and the tank in place.</span>
         <span id="hzmsg" class="sub"></span>
       </div>
     </div>
 
-    <label class="hsw"><span>Heating during print</span><input type="checkbox" id="hhp" role="switch"></label>
-    <button class="cxbar" type="button" aria-expanded="false"><span>Settings</span><i>▾</i></button>
-    <div class="cxb hrow">
+    <label class="hsw honly"><span>Heating during print</span><input type="checkbox" id="hhp" role="switch"></label>
+    <button class="cxbar honly" type="button" aria-expanded="false"><span>Settings</span><i>▾</i></button>
+    <div class="cxb hrow honly">
       <div class="hbox">
         <label class="label" for="htprint">Print temperature</label>
         <div class="step">
@@ -1026,17 +1050,17 @@
         <div class="presets" data-t="htprint"><button>25</button><button>30</button><button>35</button><button>40</button></div></div>
     </div>
 
-    <label class="cxb hsw"><span>Wait &amp; heat <span class="sub" style="font-weight:400">· heat the vat during the wait after retract</span></span><input type="checkbox" id="hwait" role="switch"></label>
-    <div class="cxb wbox" id="hwbox" hidden>
+    <label class="cxb hsw honly"><span>Wait &amp; heat <span class="sub" style="font-weight:400">· heat the vat during the wait after retract</span></span><input type="checkbox" id="hwait" role="switch"></label>
+    <div class="cxb wbox honly" id="hwbox" hidden>
       <div class="wrow"><span><span class="wtag h">HEAT IN WAIT</span><b id="hwnow">–</b></span><span id="hwprev"></span></div>
       <div class="wrow"><span id="hwcount"></span></div>
     </div>
-    <div class="cxb wnote">
+    <div class="cxb wnote honly">
       <span id="hwneed" class="warm" hidden></span>
       <span class="qnote" hidden>With the dynamic wait: heats from the start of the wait while the last wait was <b>3 s or longer</b>; when the resin has settled the heater goes off and the exposure starts <b>1 s later</b>. Below 3 s: printer default (heats only while the vat tilts).</span>
       <span class="qnote" hidden>With the slicer wait (dynamic wait off, or bottom layers without it): heats while the wait is longer than 3 s, until <b>1.2 s</b> before it ends. The heater and the UV are never on together. Uses the print temperature and limits above.</span>
     </div>
-    <div class="cxf hfoot">
+    <div class="cxf hfoot honly">
       <span class="sub">The print starts when the vat reaches the target temperature · settings saved on the printer</span>
       <button class="btn primary" id="heatapply">Apply</button>
     </div>
@@ -1108,7 +1132,7 @@
     </div>
     <div style="margin: 12px 0 4px">
       <div class="wrow"><span class="label">Wait used, last 30 layers</span>
-        <span class="wlegend"><span><i></i>settled</span><span><i class="m"></i>maximum</span><span><i class="o"></i>slicer wait</span><span><i class="h"></i>heated</span></span></div>
+        <span class="wlegend"><span><i></i>settled</span><span><i class="m"></i>maximum</span><span><i class="o"></i>slicer wait</span><span id="wlgheat"><i class="h"></i>heated</span></span></div>
       <div class="wchart"><svg id="wbars" role="img" aria-label="Wait used per layer"></svg><div class="tip" id="wbtip"></div><div class="wlast" id="wlast" hidden></div></div>
       <div class="wtiles" id="wtiles" hidden>
         <div class="wtile"><span class="label">Average</span><b id="wtavg">–</b><div class="sub" id="wtavgs"></div></div>
@@ -1314,11 +1338,11 @@
         <div class="sub qnote" id="dlstnote" hidden style="margin-top: 6px">Before this layer the release uses the set speeds of the Tilt speed card, unchanged. 1 = from the first layer.</div>
       </div>
       </div>
-      <div class="cx tnote qnote" id="dlnote" hidden>The release starts at the speed set above for stage 1 (never higher, never under 10 °/s) and switches to the fast speed (stage 2) two readings after the force peak, when the force is recovering. After each layer: if the peak is above the limit the start speed is lowered by the slower step, layer by layer, until the peak is below the lower level; then it is raised by the faster step while the peak stays below the limit. If the force stays below 100 g after 20° there is no peel: fast at once. Layers of a slow-layer list keep the slow set. The stage angles of the release are ignored while it is on.</div>
+      <div class="cx tnote qnote" id="dlnote" hidden>For print safety, the release starts at the lowest speed (10 °/s, or the stage-1 speed if lower) and switches to the fast speed (stage 2) two readings after the force peak, when the force is recovering. After each layer: while the peak stays below the limit, the start speed is raised by the faster step up to the stage-1 speed; if the peak exceeds the limit, it is lowered by the slower step, layer by layer, until the peak drops below the lower level. If the force stays below 100 g after 20° there is no peel: fast at once. Layers of a slow-layer list keep the slow set. The stage angles of the release are ignored while it is on.</div>
       <div class="cx tfoot">
         <div class="sub" id="dlres"></div>
         <div class="fbtns">
-          <button class="btn" id="dlreset" title="Start speed back to the set speed">Reset speed</button>
+          <button class="btn" id="dlreset" title="Reset start speed back to the lowest safe speed (10 °/s)">Reset speed</button>
           <button class="btn primary" id="dlapply">Apply</button>
         </div>
       </div>
@@ -1632,6 +1656,17 @@
   </form>
 </dialog>
 
+<dialog id="lpmodal" class="lpmodal">
+  <form method="dialog">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <h3 id="lpmtitle" style="margin:0">Current layer</h3>
+      <button class="btn" value="close">Close</button>
+    </div>
+    <div class="lpzoomwrap"><canvas id="lpzoom" width="320" height="180"></canvas></div>
+    <div class="lpmeta"><span id="lpmarea"></span><span id="lpmplate"></span><span>rear ▲ · front ▼</span></div>
+  </form>
+</dialog>
+
 <dialog id="dlg">
   <form method="dialog">
     <h3 id="dtitle"></h3>
@@ -1658,7 +1693,97 @@
  * Writes (tare, auto-tare, calibration k, heating, dynamic wait) go to sgwebd.tcl on port 8080. */
 if (location.port !== "3030") location.replace(`http://${location.hostname}:3030/customer/mod/www/index.html`);
 const $ = id => document.getElementById(id);
-const HELPER = `http://${location.hostname}:8080`, LIVE = "/tmp/sgweb/live.json", SGLOG = "/media/mmcblk0p2/sglog/", TLDIR = "/media/mmcblk0p3/.timelapse/";
+const HELPER = `http://${location.hostname}:8080`, LIVE = "/tmp/sgweb/live.json", LAYER_PGM = "/tmp/sgweb/layer.pgm", SGLOG = "/media/mmcblk0p2/sglog/", TLDIR = "/media/mmcblk0p3/.timelapse/";
+// ---------- live current-layer preview (sglayer.c -> /tmp/sgweb/layer.pgm + live.json "limg") ----------
+const LP = {mode: (() => { try { return localStorage.getItem("sglpmode") || "layer"; } catch (e) { return "layer"; } })(),
+            seq: 0, fetching: false, img: null, w: 320, h: 180};
+function lpDrawCanvas(cv, drawBorder) {
+  if (!LP.img) return;
+  const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
+  const iw = LP.w, ih = LP.h;
+  const off = document.createElement("canvas"); off.width = iw; off.height = ih;
+  const octx = off.getContext("2d"), id = octx.createImageData(iw, ih), d = id.data, s = LP.img;
+  for (let i = 0, j = 0; i < s.length; i++, j += 4) {
+    const v = s[i];
+    if (v) { d[j] = Math.min(255, v + 8); d[j + 1] = Math.min(255, v + 14); d[j + 2] = 255; d[j + 3] = 255; }
+    else { d[j] = d[j + 1] = d[j + 2] = 0; d[j + 3] = 255; }
+  }
+  octx.putImageData(id, 0, 0);
+  const sc = Math.min(W / iw, H / ih), dw = Math.round(iw * sc), dh = Math.round(ih * sc);
+  const ox = Math.floor((W - dw) / 2), oy = Math.floor((H - dh) / 2);
+  ctx.drawImage(off, ox, oy, dw, dh);
+  ctx.strokeStyle = "rgba(255,255,255,0.08)"; ctx.lineWidth = 1;
+  for (let i = 1; i < 8; i++) { const x = ox + dw * i / 8; ctx.beginPath(); ctx.moveTo(x, oy); ctx.lineTo(x, oy + dh); ctx.stroke(); }
+  for (let i = 1; i < 4; i++) { const y = oy + dh * i / 4; ctx.beginPath(); ctx.moveTo(ox, y); ctx.lineTo(ox + dw, y); ctx.stroke(); }
+  if (drawBorder) { ctx.strokeStyle = "rgba(121,216,83,0.3)"; ctx.strokeRect(ox + 0.5, oy + 0.5, dw - 1, dh - 1); }
+}
+async function lpFetch(seq) {
+  if (LP.fetching) return;
+  LP.fetching = true;
+  try {
+    const r = await fetch(`${LAYER_PGM}?s=${seq}`, {cache: "no-store"});
+    if (!r.ok) return;
+    const buf = new Uint8Array(await r.arrayBuffer());
+    let p = 0, tok = [];
+    while (p < buf.length && tok.length < 4) {
+      while (p < buf.length && (buf[p] <= 32 || buf[p] === 35)) {
+        if (buf[p] === 35) while (p < buf.length && buf[p] !== 10) p++;
+        else p++;
+      }
+      let q = p; while (q < buf.length && buf[q] > 32) q++;
+      if (q > p) tok.push(new TextDecoder().decode(buf.subarray(p, q)));
+      p = q;
+    }
+    if (p < buf.length && buf[p] <= 32) p++;
+    const w = +tok[1], h = +tok[2];
+    if (tok[0] === "P5" && w > 0 && h > 0 && p + w * h <= buf.length) {
+      LP.w = w; LP.h = h; LP.img = buf.subarray(p, p + w * h); LP.seq = seq;
+      lpDrawCanvas($("jlayer"), true);
+      if ($("lpmodal").open) lpDrawCanvas($("lpzoom"), false);
+    }
+  } catch (e) {} finally { LP.fetching = false; }
+}
+function lpRender() {
+  const active = curStatus() === 1 || !!(L && L.job && L.job.active);
+  const li = L && L.limg && L.limg.seq > 0 ? L.limg : null;
+  const has3d = !!$("jthumb").dataset.src && $("jthumb").dataset.err !== "1";
+  const canLayer = active && !!li;
+  if (canLayer && li.seq !== LP.seq) lpFetch(li.seq);
+  const showLayer = canLayer && (LP.mode !== "3d" || !has3d);
+  $("jlayer").hidden = !showLayer;
+  $("jlbar").hidden = !showLayer;
+  $("jthumb").hidden = showLayer || !has3d;
+  $("jltog").hidden = !(canLayer && has3d);
+  $("jltog").textContent = showLayer ? "3D" : "LAYER";
+  $("jthumbwrap").hidden = $("jthumb").hidden && $("jlayer").hidden;
+  if (li) {
+    const areaStr = `${li.cm2.toFixed(1)} cm² (${li.pct.toFixed(1)}%)`;
+    $("jlarea").textContent = areaStr;
+    if ($("lpmodal").open) {
+      const pi = status && status.PrintInfo, ln = pi && pi.TotalLayer ? `${pi.CurrentLayer} / ${pi.TotalLayer}` : (L && L.job && L.job.layer >= 0 ? String(L.job.layer + 1) : "–");
+      $("lpmtitle").textContent = `Current layer ${ln}`;
+      $("lpmarea").textContent = `Lit area: ${areaStr}`;
+      $("lpmplate").textContent = `${li.mmw.toFixed(1)} × ${li.mmh.toFixed(1)} mm`;
+    }
+  }
+}
+$("jltog").addEventListener("click", e => {
+  e.stopPropagation();
+  LP.mode = LP.mode === "3d" ? "layer" : "3d";
+  try { localStorage.setItem("sglpmode", LP.mode); } catch (e) {}
+  lpRender();
+});
+function lpOpenZoom() {
+  if (!LP.img) return;
+  const dlg = $("lpmodal");
+  if (!dlg.open) dlg.showModal();
+  lpRender();
+  lpDrawCanvas($("lpzoom"), false);
+}
+$("jlayer").addEventListener("click", lpOpenZoom);
+$("jlbar").addEventListener("click", lpOpenZoom);
+$("lpmodal").addEventListener("click", e => { if (e.target === $("lpmodal")) $("lpmodal").close(); });
 const THUMBS = "/media/mmcblk0p1/file_info/";
 const CUR = {0: "Idle", 1: "Printing", 2: "File transfer", 3: "Exposure test", 4: "Device test"};
 const PRINT = {0: "", 1: "Homing", 2: "Dropping", 3: "Exposing", 4: "Lifting", 5: "Pausing",
@@ -1711,11 +1836,13 @@ const grams = raw => L && L.ref ? (raw - L.ref.raw) / L.k : null;
 const clock = t => new Date(t * 1000).toLocaleTimeString([], {hour12: false, timeZone: "UTC"});
 const curStatus = () => status ? (status.CurrentStatus || [0])[0] : null;
 const heat = () => L && L.heat ? L.heat : null;
+const hasHeater = H => !!(H && H.has_heater !== 0);
 const wait = () => L && L.wait ? L.wait : null;
 // the target the heater works to now: printing -> print target (if heating during print is on),
 // idle -> pre-heat target (if pre-heating); without sgheat: what the printer reports
 function heatTarget() {
   const H = heat();
+  if (H && !hasHeater(H)) return null;
   if (!H) return status && status.TempTargetTank ? status.TempTargetTank : null;
   return H.printing ? (H.hp ? H.tprint : null) : (H.pre ? H.tpre : null);
 }
@@ -1814,9 +1941,11 @@ function render() {
     const turl = fname ? thumbUrl({name: fname, mtime: jf ? jf.mtime : ""}) : "";
     if ($("jthumb").dataset.src !== turl) {
       $("jthumb").dataset.src = turl;
+      $("jthumb").dataset.err = "";
       if (turl) { $("jthumb").hidden = false; $("jthumb").src = turl; } else $("jthumb").hidden = true;
     }
     $("jthumb").classList.toggle("idle", !active);
+    lpRender();
     $("file").style.color = active ? "var(--ink)" : "var(--muted)";
     const tl = pi ? pi.TotalLayer : 0;
     $("layer").textContent = tl ? `${pi.CurrentLayer} / ${tl}` : "–";
@@ -1830,13 +1959,16 @@ function render() {
     $("remain").textContent = rm ? (rm.est ? "~" : "") + fmtT(rm.ms) : "–";
     $("remain").title = rm ? "From the pace of the last layers" + (rm.est ? " (few layers timed yet)" : "") : "";
     $("tuv").textContent = st.TempOfUVLED != null ? st.TempOfUVLED.toFixed(1) + " °C" : "–";
-    const H = heat(), tgt = heatTarget();
-    const tv = H && H.t != null ? H.t.toFixed(1) : st.TempOfTank != null ? st.TempOfTank : null;
-    const hon = !!H && (H.on !== undefined ? !!H.on : H.state > 0);                    // heater output on (the app's heat_control lines; an older library: the heater mode)
+    const H = heat(), hasH = hasHeater(H), tgt = heatTarget();
+    const noVat = !!H && !hasH;
+    $("ttankbox").hidden = noVat;
+    $("tempsrow").classList.toggle("noheat", noVat);
+    const tv = hasH && H.t != null ? H.t.toFixed(1) : !noVat && st.TempOfTank != null ? st.TempOfTank : null;
+    const hon = hasH && (H.on !== undefined ? !!H.on : H.state > 0);                   // heater output on (the app's heat_control lines; an older library: the heater mode)
     $("ttank").innerHTML = (tv != null ? `${tv} °C` + (tgt != null ? ` <span class="warm">/ ${tgt}</span>` : "") : "–") +
       (hon ? '<i class="hdot" title="Heater on" aria-label="Heater on"></i>' : "");
     const Wt = wait();
-    if (!active && H && H.pre) { $("phase").textContent = "Pre-heating vat"; $("phase").className = "phase warm"; }
+    if (!active && hasH && H.pre) { $("phase").textContent = "Pre-heating vat"; $("phase").className = "phase warm"; }
     else if (active && Wt && Wt.heating) { $("phase").textContent = `Heating in the wait · layer ${Wt.layer}`; $("phase").className = "phase warm"; }
     else $("phase").className = "phase";
     { const Z = L && L.zm;                                                 // live Z position = plate position minus the Z zero of the machine settings (rewritten by the levelling)
@@ -1898,6 +2030,7 @@ function render() {
   exRender(); rpRender();
   mxRender();
   fxRender();
+  lpRender();
   alertsCheck();
   drawChart();
 }
@@ -2288,13 +2421,15 @@ const clampT = (id, v) => Math.min(+$(id).max, Math.max(HMIN, Math.round(v)));
 
 function heatOpen(open) {
   const H = heat();
-  if (open && !H) return toast("Heating control is not available (logger not running, or unknown app version)", true);
+  if (open && !H) return toast("Heating / mixing control is not available (logger not running, or unknown app version)", true);
   HT.open = open;
   $("heatcard").hidden = !open;
   if (open) {
-    $("hpre").checked = !!H.pre; $("hhp").checked = !!H.hp;
-    $("htpre").value = H.tpre; $("htprint").value = H.tprint;
-    const W = wait(); $("hwait").checked = !!(W && W.wh);
+    if (hasHeater(H)) {
+      $("hpre").checked = !!H.pre; $("hhp").checked = !!H.hp;
+      $("htpre").value = H.tpre; $("htprint").value = H.tprint;
+      const W = wait(); $("hwait").checked = !!(W && W.wh);
+    }
     HT.last = null;
     heatRender();
   }
@@ -2304,6 +2439,25 @@ function heatRender() {
   const H = heat();
   if (!H) { if (HT.open) heatOpen(false); return; }
   if (!HT.open) return;
+  const hasH = hasHeater(H);
+  $("heatcard").classList.toggle("mixonly", !hasH);
+  $("hlabel").textContent = hasH ? "Resin heating" : "Resin mixing";
+  const mixing = !!H.mix;                                   // live.json heat.mix: 0 off, 1 going to Z low, 2 up, 3 down
+  $("mixbox").hidden = H.mix === undefined;
+  $("hmin").disabled = mixing;
+  for (const b of document.querySelectorAll('#mixbox .sb')) b.disabled = mixing;
+  $("mixgo").textContent = mixing ? "Stop mixing" : "Start mixing";
+  $("mixgo").className = "btn" + (mixing ? " danger" : "");
+  $("mixgo").disabled = HT.busy || (!mixing && (H.printing || !!H.zmove));
+  $("mixz").textContent = H.mixlo !== undefined ? `Z low ${H.mixlo.toFixed(1)} mm · Z high ${H.mixhi.toFixed(1)} mm` : "";
+  $("hzmsg").textContent = mixing ? (H.mix === 1 ? "going to Z low" : `${fmtT(Math.max(0, H.mixleft) * 1000)} left · stroke ${H.mixn + 1}`) : H.zmsg ? "Plate: " + H.zmsg : "";
+  if (!hasH) {
+    $("hstate").textContent = mixing ? "Mixing" : "Off";
+    $("hstate").className = "status" + (mixing ? " printing" : "");
+    $("hsub").textContent = mixing ? (H.mix === 1 ? "Moving to Z low" : `Stroke ${H.mixn + 1} · ${fmtT(Math.max(0, H.mixleft) * 1000)} left`) :
+      H.printing ? "Paused · printing" : "Build plate stirring (no built-in vat heater)";
+    return;
+  }
   // a change made elsewhere (Features list, the status line switch, Settings restore) moves the card's switches; a field the user is
   // editing (draft) is only overwritten when the live value of that field itself changed
   const Wl = wait(), cur = {pre: !!H.pre, hp: !!H.hp, wh: !!(Wl && Wl.wh), tpre: H.tpre, tprint: H.tprint}, was = HT.last || cur;
@@ -2325,15 +2479,6 @@ function heatRender() {
   $("hpre").disabled = H.printing && !H.pre;
   $("hpre").parentElement.title = $("hpre").disabled ? "Pre-heat is not possible while printing" : "";
   $("hwarn").hidden = !(+$("htpre").value > PRE_WARN);
-  const mixing = !!H.mix;                                   // live.json heat.mix: 0 off, 1 going to Z low, 2 up, 3 down
-  $("mixbox").hidden = H.mix === undefined;
-  $("hmin").disabled = mixing;
-  for (const b of document.querySelectorAll('#mixbox .sb')) b.disabled = mixing;
-  $("mixgo").textContent = mixing ? "Stop mixing" : "Start mixing";
-  $("mixgo").className = "btn" + (mixing ? " danger" : "");
-  $("mixgo").disabled = HT.busy || (!mixing && (H.printing || !!H.zmove));
-  $("mixz").textContent = H.mixlo !== undefined ? `Z low ${H.mixlo.toFixed(1)} mm · Z high ${H.mixhi.toFixed(1)} mm` : "";
-  $("hzmsg").textContent = mixing ? (H.mix === 1 ? "going to Z low" : `${fmtT(Math.max(0, H.mixleft) * 1000)} left · stroke ${H.mixn + 1}`) : H.zmsg ? "Plate: " + H.zmsg : "";
   for (const p of document.querySelectorAll("#heatcard .presets")) {
     const v = +$(p.dataset.t).value;
     for (const b of p.children) b.classList.toggle("on", +b.textContent === v);
@@ -2486,13 +2631,14 @@ function waitLastInfo(W) {
   $("wtavg").textContent = avg.toFixed(1) + " s"; $("wtavgs").textContent = `of the last ${last.length}`;
   $("wtmin").textContent = mn ? mn[1].toFixed(1) + " s" : "–"; $("wtmins").textContent = mn ? "layer " + mn[0] : "no settled wait";
   $("wtmax").textContent = mx ? mx[1].toFixed(1) + " s" : "–"; $("wtmaxs").textContent = mx ? "layer " + mx[0] : "no settled wait";
-  $("wtcap").textContent = `${cap} of ${last.length}`; $("wtcaps").textContent = W.max > 0 ? `slicer wait ${W.max.toFixed(0)} s` : "";
+  $("wtcap").textContent = `${cap} of ${last.length}`; $("wtcaps").textContent = W.max > 0 ? `${W.rpw ? "resin wait" : "slicer wait"} ${W.max.toFixed(1).replace(/\.0$/, "")} s` : "";
 }
 
 function waitRender() {
   const W = wait(), H = heat();
   $("dwopen").disabled = !W;
   if (!W) { $("dwbox").hidden = true; if (DW.open) waitOpen(false); return; }
+  $("wlgheat").hidden = !W.heat_ok;
   // Force card: the wait in progress
   $("dwbox").hidden = !W.dw;
   { const nb = !!W.dw && !W.db; $("dwbox").classList.toggle("nobot", nb); $("dwcard").classList.toggle("nobot", nb); $("dwnobot").hidden = !nb; $("dwboxnb").hidden = !nb; }
@@ -3091,7 +3237,7 @@ $("dlapply").addEventListener("click", async () => {
   if (d.low >= d.lim) return toast("Dynamic lift: the lower level must be below the limit", true);
   if (await dlSend(dlLine(D.on, d), "Dynamic lift values saved on the printer")) DLS.dirty = false;
 });
-$("dlreset").addEventListener("click", () => dlSend("dynlift reset", "Start speed back to the set speed"));
+$("dlreset").addEventListener("click", () => dlSend("dynlift reset", "Start speed reset to the lowest safe speed"));
 function dlOpen(open) {
   if (open && !(L && L.dl)) return toast("Dynamic lift is not available (an older library)", true);
   DLS.open = open; $("dlcard").hidden = !open; $("dlopen").setAttribute("aria-expanded", open);
@@ -3558,11 +3704,12 @@ $("exbm").addEventListener("click", () => exStep("b", -1)); $("exbp").addEventLi
 $("exnm").addEventListener("click", () => exStep("n", -1)); $("exnp").addEventListener("click", () => exStep("n", 1));
 $("exapply").addEventListener("click", exApply); $("exrevert").addEventListener("click", exRevert);
 
-// ---------- resin profiles: sglog/resins/<name>.txt, lines "um bottom_ms normal_ms"; saved by sgwebd /api/resin, selected with "resin NAME|off" ----------
+// ---------- resin profiles: sglog/resins/<name>.txt, lines "um bottom_ms normal_ms [wait_bot_ms wait_norm_ms]"; saved by sgwebd /api/resin, selected with "resin NAME|off" ----------
 const RDIR = SGLOG + "resins/";
 const RP = {open: false, list: [], name: "", rows: [], dirty: false, isnew: false, busy: false};
-const rpParse = t => t.split("\n").map(l => l.trim().split(/\s+/).map(Number)).filter(a => a.length === 3 && a.every(isFinite))
-  .map(a => ({t: (a[0] / 1000).toFixed(3), b: +(a[1] / 1000).toFixed(2) + "", n: +(a[2] / 1000).toFixed(2) + ""}));
+const rpFmtW = ms => ms > 0 ? +(ms / 1000).toFixed(1) + "" : "";
+const rpParse = t => t.split("\n").map(l => l.trim().split(/\s+/).map(Number)).filter(a => (a.length === 3 || a.length === 5) && a.every(isFinite))
+  .map(a => ({t: (a[0] / 1000).toFixed(3), b: +(a[1] / 1000).toFixed(2) + "", n: +(a[2] / 1000).toFixed(2) + "", wb: a.length === 5 ? rpFmtW(a[3]) : "", wn: a.length === 5 ? rpFmtW(a[4]) : ""}));
 const rpAct = () => { const R = L && L.expo && L.expo.rp; return R ? R.name : ""; };
 async function loadResins() {
   const list = []; let items = [];
@@ -3577,7 +3724,7 @@ async function loadResins() {
 }
 function rpPick(name) {
   const p = RP.list.find(x => x.name === name);
-  RP.name = p ? name : ""; RP.rows = p ? p.rows.map(r => ({...r})) : [{t: "0.050", b: "", n: ""}]; RP.dirty = false; RP.isnew = !p;
+  RP.name = p ? name : ""; RP.rows = p ? p.rows.map(r => ({...r})) : [{t: "0.050", b: "", n: "", wb: "", wn: ""}]; RP.dirty = false; RP.isnew = !p;
 }
 function rpOpen(open) {
   if (open && !(L && L.expo && L.expo.rp)) return toast("Resin profiles are not available (an older library)", true);
@@ -3585,10 +3732,12 @@ function rpOpen(open) {
   if (open) { RP.isnew = false; loadResins(); }
 }
 function rpTable() {
-  $("rptab").innerHTML = `<tr><th>Layer thickness (mm)</th><th>Bottom (s)</th><th>Normal (s)</th><th></th><th></th></tr>` + RP.rows.map((r, i) =>
-    `<tr data-i="${i}"><td style="width: 30%"><input data-k="t" inputmode="decimal" value="${esc(r.t)}" aria-label="Layer thickness in mm"></td>` +
+  $("rptab").innerHTML = `<tr><th>Layer (mm)</th><th>Bottom (s)</th><th>Normal (s)</th><th title="Max wait before print on bottom layers (blank = slicer)">Wait bot (s)</th><th title="Max wait before print on normal layers (blank = slicer)">Wait norm (s)</th><th></th><th></th></tr>` + RP.rows.map((r, i) =>
+    `<tr data-i="${i}"><td style="width: 19%"><input data-k="t" inputmode="decimal" value="${esc(r.t)}" aria-label="Layer thickness in mm"></td>` +
     `<td><input data-k="b" inputmode="decimal" value="${esc(r.b)}" aria-label="Bottom layers exposure in s"></td>` +
     `<td><input data-k="n" inputmode="decimal" value="${esc(r.n)}" aria-label="Normal layers exposure in s"></td>` +
+    `<td><input data-k="wb" inputmode="decimal" placeholder="slicer" value="${esc(r.wb || "")}" aria-label="Bottom layers max wait before print in s"></td>` +
+    `<td><input data-k="wn" inputmode="decimal" placeholder="slicer" value="${esc(r.wn || "")}" aria-label="Normal layers max wait before print in s"></td>` +
     `<td class="cn" data-cn></td><td><button class="rx" data-del="${i}" aria-label="Remove this row">×</button></td></tr>`).join("");
 }
 function rpCheck() {                                   // -> {err, lines}
@@ -3597,10 +3746,13 @@ function rpCheck() {                                   // -> {err, lines}
   if (!RP.rows.length) return {err: "add a thickness row"};
   for (const r of RP.rows) {
     const um = Math.round(parseFloat(r.t) * 1000), b = Math.round(parseFloat(r.b) * 1000), n = Math.round(parseFloat(r.n) * 1000);
+    const wbs = (r.wb || "").trim(), wns = (r.wn || "").trim();
+    const wb = wbs === "" ? 0 : Math.round(parseFloat(wbs) * 1000), wn = wns === "" ? 0 : Math.round(parseFloat(wns) * 1000);
     if (!(um >= 1 && um <= 2000)) return {err: "layer thickness 0.001 to 2 mm"};
     if (![b, n].every(v => v >= 0 && v <= 60000)) return {err: "exposure times 0 to 60 s, both columns"};
+    if ((wbs !== "" && !(wb >= 100 && wb <= 900000)) || (wns !== "" && !(wn >= 100 && wn <= 900000))) return {err: "wait times 0.1 to 900 s (or blank for slicer)"};
     if (seen.has(um)) return {err: `thickness ${(um / 1000).toFixed(3)} mm twice`};
-    seen.add(um); lines.push(`${um} ${b} ${n}`);
+    seen.add(um); lines.push(`${um} ${b} ${n} ${wb} ${wn}`);
   }
   return {err: "", lines, name};
 }
@@ -3644,11 +3796,11 @@ $("rpsel").addEventListener("change", () => rpDo(async () => {
   const v = $("rpsel").value; if (v === "\u0001new") return;
   rpPick(v); rpTable(); if (rpAct()) await cmd("resin " + v);          // while a profile is in use the picked one takes over at once
 }));
-$("rpnew").addEventListener("click", () => { RP.name = ""; RP.rows = [{t: "0.050", b: "", n: ""}]; RP.dirty = false; RP.isnew = true; rpTable(); rpRender(); $("rpname").focus(); });
+$("rpnew").addEventListener("click", () => { RP.name = ""; RP.rows = [{t: "0.050", b: "", n: "", wb: "", wn: ""}]; RP.dirty = false; RP.isnew = true; rpTable(); rpRender(); $("rpname").focus(); });
 $("rpname").addEventListener("input", () => { RP.name = $("rpname").value; RP.dirty = true; RP.isnew = RP.isnew || !RP.list.some(p => p.name === RP.name); rpRender(); });
 $("rptab").addEventListener("input", e => { const tr = e.target.closest("tr[data-i]"); if (!tr || !e.target.dataset.k) return; RP.rows[+tr.dataset.i][e.target.dataset.k] = e.target.value; RP.dirty = true; rpRender(); });
 $("rptab").addEventListener("click", e => { const b = e.target.closest("[data-del]"); if (!b) return; RP.rows.splice(+b.dataset.del, 1); RP.dirty = true; rpTable(); rpRender(); });
-$("rpadd").addEventListener("click", () => { RP.rows.push({t: "", b: "", n: ""}); RP.dirty = true; rpTable(); rpRender(); });
+$("rpadd").addEventListener("click", () => { RP.rows.push({t: "", b: "", n: "", wb: "", wn: ""}); RP.dirty = true; rpTable(); rpRender(); });
 $("rpcancel").addEventListener("click", () => { RP.isnew = false; rpPick(RP.list.some(p => p.name === rpAct()) ? rpAct() : RP.list.length ? RP.list[0].name : ""); rpTable(); rpRender(); });
 $("rpsave").addEventListener("click", () => rpDo(async () => {
   const c = rpCheck(); if (c.err) throw new Error(c.err);
@@ -3789,18 +3941,20 @@ const FXROWS = [["Z limit and leveling"],
   ["Resin volume estimate"],
   ["Volume compensation (subtracted from the estimate)", "I204 R · +3.0 mm × 143 × 244 ÷ 1000 = +104.7 ml", 9, 100, 204.7, "ml"],
   ["Dashboard (this mod, not a printer parameter)"],
-  ["Pre-heat plate position", "Plate into the resin", -1, 3, 6, "mm"]];
+  ["Pre-heat / mixing Z low", "Plate into the resin", -1, 3, 6, "mm"]];
 const fxNum = (v, u) => (Math.round(v * 10) / 10).toFixed(1) + (u === "ml" ? " ml" : "");
+const fxRowSet = (F, r) => [F && F.s && F.s[r[2]] != null ? F.s[r[2]] : r[3], F && F.f && F.f[r[2]] != null ? F.f[r[2]] : r[4]];
+const fxHasRow = (F, r) => r.length === 1 || r[2] < 0 || (F && F.v && F.v[r[2]] != null);
 // the state of the Flex Plate sets, judged WITHOUT the Z zero (row index 0): the printer rewrites it after every levelling (the measured floor
 // contact, e.g. 3.3 mm for the +3.0 set), so it must not decide "matches neither". The library does the same since its next power cycle.
 function fxClass(F) {
   if (!F || !F.v || F.st !== 2) return;
   try {
     let std = true, flex = true;
-    for (const r of FXROWS) if (r.length > 1 && r[2] > 0) {
-      const v = F.v[r[2]], t = r[2] === 9 ? 0.1 : 0.02;
-      if (Math.abs(v - r[3]) > t) std = false;
-      if (Math.abs(v - r[4]) > t) flex = false;
+    for (const r of FXROWS) if (r.length > 1 && r[2] > 0 && F.v[r[2]] != null) {
+      const v = F.v[r[2]], [sv, fv] = fxRowSet(F, r), t = r[2] === 9 ? 0.1 : 0.02;
+      if (Math.abs(v - sv) > t) std = false;
+      if (Math.abs(v - fv) > t) flex = false;
     }
     F.st = std ? 0 : flex ? 1 : 2;
   } catch (e) {}
@@ -3829,10 +3983,16 @@ function fxRender() {
   $("fxaxis").hidden = !stale;
   if (stale) $("fxaxis").textContent = `The Z axis still holds its lower limit ${F.axz.toFixed(2)} mm (the setting is ${F.v[0].toFixed(2)} mm): it is refreshed at the next start of the printer, or when the switch is used.`;
   const preNow = F.st === 0 ? 3 : 6;
-  const html = `<thead><tr><th>Parameter</th><th>OFF · factory</th><th>ON · +3.0 mm</th><th>Printer now</th></tr></thead><tbody>` + FXROWS.map(r => {
+  const vis = FXROWS.filter((r, i) => {
+    if (r.length > 1) return fxHasRow(F, r);
+    // hide a group header if all rows under it are absent (e.g. Vat heating on 12K)
+    for (let j = i + 1; j < FXROWS.length && FXROWS[j].length > 1; j++) if (fxHasRow(F, FXROWS[j])) return true;
+    return false;
+  });
+  const html = `<thead><tr><th>Parameter</th><th>OFF · factory</th><th>ON · +3.0 mm</th><th>Printer now</th></tr></thead><tbody>` + vis.map(r => {
     if (r.length === 1) return `<tr class="grp"><td colspan="4">${esc(r[0])}</td></tr>`;
-    const now = r[2] >= 0 ? F.v[r[2]] : preNow;
-    return `<tr><td>${esc(r[0])}<small>${esc(r[1])}</small></td><td class="${F.st === 0 ? "act" : ""}">${fxNum(r[3], r[5])}</td><td class="${F.st === 1 ? "act" : ""}">${fxNum(r[4], r[5])}</td><td class="dim">${fxNum(now, r[5])}</td></tr>`;
+    const now = r[2] >= 0 ? F.v[r[2]] : preNow, [sv, fv] = r[2] >= 0 ? fxRowSet(F, r) : [r[3], r[4]];
+    return `<tr><td>${esc(r[0])}<small>${esc(r[1])}</small></td><td class="${F.st === 0 ? "act" : ""}">${fxNum(sv, r[5])}</td><td class="${F.st === 1 ? "act" : ""}">${fxNum(fv, r[5])}</td><td class="dim">${fxNum(now, r[5])}</td></tr>`;
   }).join("") + `</tbody>`;
   if ($("fxtab").innerHTML !== html) $("fxtab").innerHTML = html;
 }
@@ -3847,7 +4007,10 @@ async function fxApply(on) {
       checks: ["The flex plate has been taken off (standard plate mounted)", "The printer is idle"]});
   if (!ok) { fxRender(); return; }
   // second, final confirmation: what exactly is written (the values now -> the new ones)
-  const rows = FXROWS.filter(r => r.length > 1 && r[2] >= 0).map(r => [r[0], F.v[r[2]], on ? r[4] : r[3], r[5]]);
+  const rows = FXROWS.filter(r => r.length > 1 && r[2] >= 0 && F.v[r[2]] != null).map(r => {
+    const [sv, fv] = fxRowSet(F, r);
+    return [r[0], F.v[r[2]], on ? fv : sv, r[5]];
+  });
   const ok2 = await ask({title: "Final confirmation", ok: on ? "Yes, write the flex plate values" : "Yes, write the factory values", danger: !on,
     body: `The values are written <b>now</b> and take effect at once. Z positions can move the plate: be sure the plate in the printer is the ${on ? "flex plate" : "standard plate"}.` +
       `<div class="chg">` + rows.map(r => `<span>${esc(r[0])}</span><b>${fxNum(r[1], r[3])} <i>→</i> ${fxNum(r[2], r[3])}</b>`).join("") + `</div>` +
@@ -4032,7 +4195,7 @@ function featRows() {
   const wl = (dw, wh) => waitLine(dw, wh, W.grad, W.win, W.min, W.db, W.wt);
   const g = [];
   const heating = [];
-  if (H) {
+  if (H && hasHeater(H)) {
     heating.push({key: "pre", name: "Pre-heat", on: !!H.pre, val: `${H.tpre} °C` + (H.state === 3 ? " · heating" : ""),
       dis: H.printing && !H.pre ? "Pre-heat is not possible while printing" : "", open: () => heatOpen(true),
       note: H.mix !== undefined ? {label: "Resin mixing", on: !!H.mix, dis: !H.mix && H.printing ? "Mixing is not possible while printing" : !H.mix && H.zmove ? "The plate is moving" : "",
@@ -4045,6 +4208,15 @@ function featRows() {
       go: () => featSend("Heating during print", [hl(H.pre, H.hp ? 0 : 1)].concat(H.hp && W && W.wh ? [wl(W.dw, 0)] : []),
                          "Heating during print " + (H.hp ? "off" : "on"))});
     g.push({t: "Heating", rows: heating});
+  } else if (H && H.mix !== undefined) {
+    const min = Math.max(1, Math.floor(+$("hmin").value) || 10);
+    heating.push({key: "mix", name: "Resin mixing", on: !!H.mix,
+      val: H.mix ? (H.mix === 1 ? "going to Z low" : `${fmtT(Math.max(0, H.mixleft) * 1000)} left · stroke ${H.mixn + 1}`) : `${min} min · Z ${H.mixlo.toFixed(0)}–${H.mixhi.toFixed(0)} mm`,
+      dis: !H.mix && H.printing ? "Mixing is not possible while printing" : !H.mix && H.zmove ? "The plate is moving" : "",
+      open: () => heatOpen(true),
+      go: () => { const m = Math.max(1, Math.floor(+$("hmin").value) || 10);
+        featSend("Resin mixing", [H.mix ? "mix 0" : `mix ${m}`], H.mix ? "Mixing stopped" : `Mixing for ${m} min`); }});
+    g.push({t: "Resin", rows: heating});
   }
   const tilt = [];
   const tcard = () => $("tiltcard").scrollIntoView({behavior: "smooth", block: "nearest"});
@@ -4143,7 +4315,7 @@ $("featlist").addEventListener("click", e => {
 // a feature clicked in the Features card: the page scrolls to its card and the card takes the green of the "on" switches, fading out in
 // 10 s (CSS animation fselfade; class removed at its end); the card of a feature that is OFF is greyed instead (.fsoff, no fade). The open
 // handlers above run first: this listener sits on the parent.
-const FEAT_CARD = {pre: "heatcard", hp: "heatcard", tcs: "tiltcard", dw: "dwcard", dl: "dlcard", slow: "slowcard", mex: "excard", rpr: "rpcard", mxe: "mxcard", log: "histcard",
+const FEAT_CARD = {pre: "heatcard", hp: "heatcard", mix: "heatcard", tcs: "tiltcard", dw: "dwcard", dl: "dlcard", slow: "slowcard", mex: "excard", rpr: "rpcard", mxe: "mxcard", log: "histcard",
                    xmopen: "xmcard", zmopen: "zmcard", fxopen: "fxcard"}, FEAT_KEY = {};
 let FSEL = null;                                           // {id, key}: the card in focus is greyed because its feature is off
 function featFocus(id, key, off) {
@@ -5177,9 +5349,10 @@ const CXD = {
   excard:   {fn: [() => { const E = L && L.expo; return !!(E && (E.bon || E.non)); }], graph: "#exchart", status: "exstate", tog: () => $("exsw").click(), dis: () => $("exsw").disabled},
   // the status line (Pre-heating / Heating during print / On / Off, own text) is one switch for both functions: on = off for both in one command,
   // off = Heating during print on (never a pre-heat or a plate move by accident)
-  heatcard: {fn: [() => { const H = heat(); return !!(H && H.pre); }, () => { const H = heat(); return !!(H && H.hp); }], sel: [".cxa", ".cxb"], foot: ".cxf",
-             status: "hstate", own: true, dis: () => !heat() || FEAT.busy,
+  heatcard: {fn: [() => { const H = heat(); return !!(H && (hasHeater(H) ? H.pre : H.mix)); }, () => { const H = heat(); return !!(H && hasHeater(H) && H.hp); }], sel: [".cxa", ".cxb"], foot: ".cxf",
+             status: "hstate", own: true, dis: () => { const H = heat(); return !H || FEAT.busy || (!hasHeater(H) && (HT.busy || (!H.mix && (H.printing || !!H.zmove)))); },
              tog: () => { const H = heat(), W = wait(); if (!H) return;
+               if (!hasHeater(H)) { $("mixgo").click(); return; }
                const any = !!(H.pre || H.hp), z = H.zopt !== undefined ? ` ${H.zopt}` : "";
                featSend("Resin heating", [`heat ${any ? 0 : H.pre} ${H.tpre} ${any ? 0 : 1} ${H.tprint}` + z]
                  .concat(any && H.hp && W && W.wh ? [waitLine(W.dw, 0, W.grad, W.win, W.min, W.db, W.wt)] : []), any ? "Resin heating off" : "Heating during print on"); }},

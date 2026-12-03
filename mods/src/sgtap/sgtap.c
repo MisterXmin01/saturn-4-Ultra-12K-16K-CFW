@@ -186,6 +186,7 @@ static int matches(const char *path)
 #else
 #include "sgnoaa.c"
 #endif
+#include "sglayer.c"
 
 static void track_open(int fd, const char *path)
 {
@@ -241,10 +242,12 @@ ssize_t write(int fd, const void *buf, size_t n)
         emit(1, fd, buf, (uint32_t)r);
         sglog_on_write(fd);
         errno = e;
-    } else if (r > 0 && fd == spi_fd && (spi_on || mx_cap) && is_owner()) {   /* board link tracer (8.25), look only; Multi Exposure image capture */
+    } else if (r > 0 && fd == spi_fd && (spi_on || mx_cap || lp_en) && is_owner()) {   /* board link tracer (8.25), Multi Exposure, live layer preview */
         int e = errno;
         if (mx_cap)
             sgmx_capture(buf, (size_t)r);
+        if (lp_en)
+            sglayer_capture(buf, (size_t)r);
         if (spi_on)
             sgspi_log(1, buf, (size_t)r);
         errno = e;

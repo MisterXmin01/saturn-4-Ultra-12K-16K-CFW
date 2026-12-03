@@ -524,12 +524,17 @@ proc handle {c method path query host body origin} {
             foreach ln [split [string range $body $i+1 end] \n] {
                 set ln [string trim $ln]
                 if {$ln eq ""} continue
-                if {![regexp {^([0-9]{1,4}) ([0-9]{1,5}) ([0-9]{1,5})$} $ln -> um b n]} { return [err $c 400 "bad row: $ln"] }
-                foreach v {um b n} { set x [string trimleft [set $v] 0]; if {$x eq ""} { set x 0 }; set $v $x }
-                if {$um < 1 || $um > 2000 || $b > 60000 || $n > 60000} { return [err $c 400 "row out of range: $ln"] }
+                if {[regexp {^([0-9]{1,4}) ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,6}) ([0-9]{1,6})$} $ln -> um b n wb wn]} {
+                } elseif {[regexp {^([0-9]{1,4}) ([0-9]{1,5}) ([0-9]{1,5})$} $ln -> um b n]} {
+                    set wb 0; set wn 0
+                } else {
+                    return [err $c 400 "bad row: $ln"]
+                }
+                foreach v {um b n wb wn} { set x [string trimleft [set $v] 0]; if {$x eq ""} { set x 0 }; set $v $x }
+                if {$um < 1 || $um > 2000 || $b > 60000 || $n > 60000 || $wb > 900000 || $wn > 900000} { return [err $c 400 "row out of range: $ln"] }
                 if {$um in $seen} { return [err $c 400 "thickness $um um twice"] }
                 lappend seen $um
-                lappend rows "$um $b $n"
+                lappend rows "$um $b $n $wb $wn"
             }
             if {[llength $rows] < 1 || [llength $rows] > 16} { return [err $c 400 "1 to 16 rows"] }
             file mkdir $csvdir/resins

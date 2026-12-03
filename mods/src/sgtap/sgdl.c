@@ -10,7 +10,7 @@
  *   The whole release is watched (also after the switch): the peak of the layer is what the controller uses.
  *
  * Controller (per layer, from the peak of that layer's release; reset at every job start): start speed = base x f, clamped
- * to DL_MIN_DS .. base (base = the release stage-1 speed set in the Tilt card).
+ * to DL_MIN_DS .. base (base = the release stage-1 speed set in the Tilt card). Starts at DL_MIN_DS (lowest safe speed) and ramps up.
  *   mode raising: peak > LIMIT -> mode reducing, f x (1 - SLOWER); else f x (1 + FASTER) (f never above 1);
  *   mode reducing: peak < LOWER -> mode raising, f x (1 + FASTER); else f x (1 - SLOWER).
  */
@@ -81,7 +81,7 @@ static int dl_det_angle(struct dl_det *d, double deg)
 
 static void dl_ctl_reset(struct dl_ctl *c)
 {
-    c->f = 1.0;
+    c->f = 0.001;             /* start at DL_MIN_DS (safest speed) and ramp up while peel force stays below limit */
     c->mode = 0;
 }
 

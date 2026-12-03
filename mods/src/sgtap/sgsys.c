@@ -18,10 +18,10 @@
  */
 #include <sys/statfs.h>
 
-#define U_LOOP     0x188acu    /* main loop: bl 0xbd980; bl 0x145e8c (LVGL); b -> stub */
-#define U_BACK     0x188b4u
-#define U_STUB     0x2c14b4u   /* patch_cpu.py: movw r0, #us; bl usleep@plt; b U_LOOP */
-#define U_PLT      0x18598u    /* usleep@plt */
+#define U_LOOP     SG_U_LOOP   /* main loop: bl UI update; bl LVGL; b -> stub */
+#define U_BACK     SG_U_BACK
+#define U_STUB     SG_U_STUB   /* patch_cpu.py: movw r0, #us; bl usleep@plt; b U_LOOP */
+#define U_PLT      SG_U_PLT    /* usleep@plt */
 #define U_RET      (U_STUB + 8)
 #define U_MIN      5
 #define U_MAX      500
@@ -197,6 +197,7 @@ static void sgsys_tick(void)
     sgspi_tick();
     sgdisp_tick();
     sgmx_tick();
+    sglayer_tick();
     if (ticks % 4 == 0)
         s_cpu();
     if (ticks % 20 == 0)

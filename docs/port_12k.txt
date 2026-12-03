@@ -40,7 +40,19 @@ three chitu binaries.
     words per target are verified by tools/analysis/check_addrs.py.
 
 - DISPLAY / FPGA:
-  * 12K LCD is 11520x5120 (16K is 15120x6230). sgspi/sgdisp/sgmx stay disabled on 12K (AA=0, sgnoaa.c).
+  * 12K LCD is 11520x5120 (16K is 15120x6230): 10240 half-rows of 5760 px, max run 125 (0x7d),
+    48-byte black half-row (0x80 + 46*125 + 9).
+  * 12K SPI protocol uses 2-byte commands ({0xfe, 0x00/0x10/0x20/0xfd} reset, {0xfe, 0x08} show)
+    and raw stream chunks (no 0x3c prefix, no 0x4c trailer; 4096-byte chunks during print).
+  * Cooling fan is logical PWM ch 2 (SoC PWM1); UV LED is logical PWM ch 3 (Rev A: SoC PWM0,
+    Rev B: FPGA PWM 0). Multi Exposure (sgmx.c) and display control (sgdisp.c) are ported to both
+    12K Rev A and 12K Rev B.
+
+- CPU PATCH & RESIN MIXING:
+  * tools/patch_cpu.py supports all 3 targets (V1.5.9, V1.5.3, V1.5.3B): UI loop sleep (with live
+    SG_UISLEEP dashboard control), camera scan sleep, UDP poll sleep, and low-resin resume fix.
+  * Resin Mixing (sgheat.c Z-axis stirring) is enabled on 12K while vat-heater controls stay hidden
+    ("has_heater":0).
 
 2. HARDWARE DIFFERENCE BETWEEN 12K REV A (V1.5.3) AND 12K REV B (V1.5.3B)
 -------------------------------------------------------------------------

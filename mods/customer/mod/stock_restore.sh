@@ -49,15 +49,15 @@ check() {
     grep -q '"job":{"active":0,' "$live" || { echo 'printer is printing'; return 1; }
     # "xm" (sgtilt.c) = printer state idle, no logger session, tilt homed and not moving.
     grep -q '"xm":{"pos":[-0-9.]*,"idle":1,"busy":0,' "$live" || { echo 'printer is busy or the tilt is not homed'; return 1; }
-    # Nothing may heat while the app is down for the flash: heater state 0 and pre-heat off.
-    # Printers without a built-in vat heater (HAS_HEATER=0, e.g. 12K) report "heat":null.
+    # Nothing may heat or mix while the app is down for the flash: heater state 0, pre-heat off, mix idle.
+    # Printers without a built-in vat heater (HAS_HEATER=0, e.g. 12K) report "has_heater":0 (or "heat":null if sgheat disabled).
     if [ "$has_heater" = 0 ]; then
-        grep -q '"heat":null' "$live" || grep -q '"heat":{[^}]*"state":0,"printing":0,"pre":0,' "$live" || {
-            echo 'switch the resin heating off first'; return 1
+        grep -q '"heat":null' "$live" || grep -q '"heat":{[^}]*"state":0,[^}]*"printing":0,"pre":0,[^}]*"mix":0,' "$live" || {
+            echo 'stop resin mixing first'; return 1
         }
     else
-        grep -q '"heat":{[^}]*"state":0,"printing":0,"pre":0,' "$live" || {
-            echo 'switch the resin heating off first'; return 1
+        grep -q '"heat":{[^}]*"state":0,[^}]*"printing":0,"pre":0,[^}]*"mix":0,' "$live" || {
+            echo 'switch the resin heating and mixing off first'; return 1
         }
     fi
     # USB updates run before sdstar. Refuse while any USB image can take priority.

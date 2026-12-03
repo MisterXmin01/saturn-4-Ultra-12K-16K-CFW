@@ -100,6 +100,8 @@ static void sgdisp_tick(void);
 static void sgmx_cmd(const char *c, char *res, size_t len);
 static void sgmx_tick(void);
 static int sgmx_json(char *buf, size_t len);
+static void sglayer_tick(void);
+static int sglayer_json(char *buf, size_t len);
 static int sgdisp_json(char *buf, size_t len);
 static int u_idle, u_print;
 static volatile int u_ok;
@@ -561,6 +563,8 @@ static void write_live(void)
         len += sgspi_json(buf + len, sizeof buf - (size_t)len);
     if (len < (int)sizeof buf)
         len += sgmx_json(buf + len, sizeof buf - (size_t)len);
+    if (len < (int)sizeof buf)
+        len += sglayer_json(buf + len, sizeof buf - (size_t)len);
     if (len < (int)sizeof buf)
         len += sgdisp_json(buf + len, sizeof buf - (size_t)len);
     if (len < (int)sizeof buf)

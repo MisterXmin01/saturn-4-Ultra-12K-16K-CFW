@@ -62,19 +62,22 @@ static struct {
 } ex;
 
 
-/* ---- RESIN PROFILES: a named table "layer thickness (um) -> bottom / normal exposure (ms)" in
- * <csvdir>/resins/NAME.txt, one line "um bottom_ms normal_ms" each. The selected name is in <csvdir>/RESIN (command "resin NAME|off").
+/* ---- RESIN PROFILES: a named table "layer thickness (um) -> bottom / normal exposure (ms) [max wait bottom / normal (ms)]" in
+ * <csvdir>/resins/NAME.txt, one line "um bottom_ms normal_ms [wait_bot_ms wait_norm_ms]" each (wait = 0 keeps slicer wait).
+ * The selected name is in <csvdir>/RESIN (command "resin NAME|off").
  * In e_latch, when no Manual Exposure override is set, the thickness of the layer (its target Z P+0x220 minus the one of the layer
  * before; the first layer: minus the Z zero) picks the nearest row (within 1 um) and its time is written like a manual override; a layer
- * without a row keeps the file's time and is counted in rp.miss. Variable layer heights are followed layer by layer. Ends with the job. */
-#define RP_ROWS 16
-#define RP_MISS 8
+ * without a row keeps the file's time and is counted in rp.miss. Variable layer heights are followed layer by layer. Ends with the job.
+ * When wait_bot_ms / wait_norm_ms > 0, sgwait.c uses it as the layer's max wait before print (replacing the slicer's wait). */
+#define RP_ROWS    16
+#define RP_MISS    8
+#define RP_WAITMAX 900000              /* 900 s (15 min) max wait before print per resin profile row */
 static int sgmx_active(void);                         /* sgmx.c (stand-in in sgnoaa.c) */
 static int zm_zero_mm(double *zero);                  /* sgzmon.c */
 static struct {
     char name[40];                                    /* selected profile ("" = none) */
     int n, err;                                       /* rows loaded, 1 = file missing / empty */
-    struct { int um; float b, n; } row[RP_ROWS];
+    struct { int um; float b, n, wb, wn; } row[RP_ROWS];
     int cnt[RP_ROWS];                                 /* layers of this job per row */
     struct { int um, cnt; } miss[RP_MISS];
     int nmiss;
@@ -116,14 +119,14 @@ static void rp_load(void)                             /* elock held or at init *
     }
     buf[r] = 0;
     for (const char *q = buf; *q && rp.n < RP_ROWS;) {
-        long v[3] = {0, 0, 0};
+        long v[5] = {0, 0, 0, 0, 0};
         int k = 0;
         while (*q && *q != '\n') {
             if (*q >= '0' && *q <= '9') {
                 long x = 0;
                 while (*q >= '0' && *q <= '9' && x < 10000000)
                     x = x * 10 + (*q++ - '0');
-                if (k < 3)
+                if (k < 5)
                     v[k] = x;
                 k++;
             } else {
@@ -132,10 +135,13 @@ static void rp_load(void)                             /* elock held or at init *
         }
         if (*q == '\n')
             q++;
-        if (k == 3 && v[0] >= 1 && v[0] <= 2000 && v[1] <= (long)E_MAXMS && v[2] <= (long)E_MAXMS) {
+        if ((k == 3 || k == 5) && v[0] >= 1 && v[0] <= 2000 && v[1] <= (long)E_MAXMS && v[2] <= (long)E_MAXMS &&
+            (k == 3 || (v[3] <= RP_WAITMAX && v[4] <= RP_WAITMAX))) {
             rp.row[rp.n].um = (int)v[0];
             rp.row[rp.n].b = (float)v[1];
             rp.row[rp.n].n = (float)v[2];
+            rp.row[rp.n].wb = k == 5 ? (float)v[3] : 0.0f;
+            rp.row[rp.n].wn = k == 5 ? (float)v[4] : 0.0f;
             rp.n++;
         }
     }
@@ -197,6 +203,41 @@ static void rp_pick(void)                             /* rp.th -> rp.rowi, count
         rp.miss[rp.nmiss].cnt = 1;
         rp.nmiss++;
     }
+}
+
+/* max wait before print (ms) from the active resin profile for this layer, or 0 if none */
+static double sgexpo_rp_wait_ms(uintptr_t P, int layer, int fallback_bottom)
+{
+    int best = -1, bd = 2;
+    double w = 0;
+    if (!e_ok || sgmx_active())
+        return 0;
+    pthread_mutex_lock(&elock);
+    if (!rp.name[0]) {
+        pthread_mutex_unlock(&elock);
+        return 0;
+    }
+    if (!estat.job || (layer == 0 && rp.cur_layer > 0))
+        rp_load();
+    if (rp.n > 0) {
+        rp_track(P, layer);
+        if (rp.th > 0) {
+            for (int i = 0; i < rp.n; i++) {
+                int d = rp.row[i].um > rp.th ? rp.row[i].um - rp.th : rp.th - rp.row[i].um;
+                if (d < bd) {
+                    bd = d;
+                    best = i;
+                }
+            }
+        }
+        if (best >= 0) {
+            int bot = HI(P + E_BOT);
+            int is_bot = (bot >= 0 && bot <= 1000) ? (layer < bot) : fallback_bottom;
+            w = is_bot ? (double)rp.row[best].wb : (double)rp.row[best].wn;
+        }
+    }
+    pthread_mutex_unlock(&elock);
+    return w > 0 ? w : 0;
 }
 
 static void e_reset_job(void)                         /* elock held */

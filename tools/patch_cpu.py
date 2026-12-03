@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Pace three verified busy loops in V1.5.9 chitu (customer volume only) and fix the resin-low resume.
+"""Pace three verified busy loops in stock chitu (customer volume only) and fix the resin-low resume.
+
+Supports Saturn 4 Ultra 16K Rev A (V1.5.9), 12K Rev A (V1.5.3), and 12K Rev B (V1.5.3B), auto-selected
+strictly by stock chitu SHA-256. Refuses any unknown or already-patched binary.
 
 Usage: python3 tools/patch_cpu.py [--ui-ms N] STOCK_CHITU OUTPUT_CHITU
-The source must be the exact stock executable unpacked from our V1.5.9 OTA.
---ui-ms: the UI loop's sleep, 1-65 ms (default 50; image 28 used 5, image 29 10). libsgtap (8.22) replaces
-it at run time with the dashboard's value: its usleep() wrapper recognises the call from the UI
-stub by its return address UI_STUB + 8 = 0x2c14bc, so keep this layout.
+--ui-ms: the UI loop's sleep, 1-65 ms (default 50). libsgtap (sgsys.c) replaces it at run time with the
+dashboard's value: its usleep() wrapper recognises the call from the UI stub by its return address
+UI_STUB + 8, so keep this stub layout in sync with sgaddr.h (SG_U_STUB).
 
-Resume after the low-resin pause (build 49): the probe stage stops the job with wait code 11 ("the resin pos is abnormal low").
-The suspend handler (0x783d4) does not know that code, logs "unknown wait b" and resumes into the PRINT state, so "force print"
-skipped the levelling (plate to the stale zero: it hit the screen). The stub RESUME_STUB sends code 11 to the LEVEL state (P+0x5c,
-r7 in that function: the same target as the handler's own "continue level") and leaves every other unknown code on the stock
-target (P+0x8c). One instruction at 0x7889c (mov r1,r4) is replaced by a branch to the stub, which returns to 0x788a0.
+Resume after the low-resin pause: the probe stage stops the job with wait code 11 ("the resin pos is
+abnormal low"). The suspend handler does not know code 11, logs "unknown wait %x" and resumes into
+PRINT instead of LEVEL, skipping levelling. RESUME_STUB redirects wait code 11 to LEVEL (P+0x5c) and
+leaves every other unknown code on the stock PRINT target (P+0x8c).
 """
 import hashlib
 import os
@@ -20,13 +21,57 @@ import sys
 from pathlib import Path
 
 BASE = 0x10000  # executable PT_LOAD maps file offset zero here
-STOCK_SHA256 = "e91bd45a4688c3435235214064d36be2c24e02dd6fd56c2532f0ed772333f318"
-GAP_FILE = 0x2b14b4
-GAP_VADDR = BASE + GAP_FILE
-UI_STUB = GAP_VADDR
-CAMERA_STUB = UI_STUB + 12
-RESUME_STUB = UI_STUB + 24
-NEW_LOAD_SIZE = GAP_FILE + 44
+
+PROFILES = {
+    # Saturn 4 Ultra 16K Rev A (V1.5.9, zhinengpai-3dbs009)
+    "e91bd45a4688c3435235214064d36be2c24e02dd6fd56c2532f0ed772333f318": {
+        "name": "s4u16k_revA V1.5.9",
+        "gap_file": 0x2b14b4,
+        "usleep_plt": 0x18598,
+        "ui_loop": 0x188ac,
+        "ui_back": 0x188b4,
+        "cam_loop": 0xd5468,
+        "cam_back": 0xd5480,
+        "udp_poll": 0xea428,
+        "resume_at": 0x7889c,
+        "resume_old": 0xE1A01004,       # mov r1, r4 (r4 = P+0x8c here)
+        "resume_ldr": 0xE59422E8,       # ldr r2, [r4, #0x2e8] -> P+0x374 wait code
+        "resume_eq":  0x01A01007,       # moveq r1, r7 (LEVEL state P+0x5c)
+        "resume_ne":  0x11A01004,       # movne r1, r4 (stock PRINT target)
+    },
+    # Saturn 4 Ultra 12K Rev A (V1.5.3, zhinengpai-3ds006)
+    "3739edbc588d0cabe34ba29b901ce2fc56b34dec10e51c211d961639363a9c02": {
+        "name": "s4u12k_revA V1.5.3",
+        "gap_file": 0x2a6638,
+        "usleep_plt": 0x18598,
+        "ui_loop": 0x18894,
+        "ui_back": 0x1889c,
+        "cam_loop": 0xcbd48,
+        "cam_back": 0xcbd60,
+        "udp_poll": 0xe09b8,
+        "resume_at": 0x72e3c,
+        "resume_old": 0xE284108C,       # add r1, r4, #0x8c (r4 = P here)
+        "resume_ldr": 0xE5942344,       # ldr r2, [r4, #0x344] -> P+0x344 wait code
+        "resume_eq":  0x01A01009,       # moveq r1, r9 (LEVEL state P+0x5c)
+        "resume_ne":  0x1284108C,       # addne r1, r4, #0x8c (stock PRINT target)
+    },
+    # Saturn 4 Ultra 12K Rev B (V1.5.3B, zhinengpai-3ds006s)
+    "0d2e3425b41689b0eabe49db5cd78999cd57be6e31e6ec1959a52200e6cecdb6": {
+        "name": "s4u12k_revB V1.5.3B",
+        "gap_file": 0x2a6788,
+        "usleep_plt": 0x18598,
+        "ui_loop": 0x18898,
+        "ui_back": 0x188a0,
+        "cam_loop": 0xcbe30,
+        "cam_back": 0xcbe48,
+        "udp_poll": 0xe0aa0,
+        "resume_at": 0x72f24,
+        "resume_old": 0xE284108C,       # add r1, r4, #0x8c (r4 = P here)
+        "resume_ldr": 0xE5942344,       # ldr r2, [r4, #0x344] -> P+0x344 wait code
+        "resume_eq":  0x01A01009,       # moveq r1, r9 (LEVEL state P+0x5c)
+        "resume_ne":  0x1284108C,       # addne r1, r4, #0x8c (stock PRINT target)
+    },
+}
 
 
 def branch(at, target, cond=0xE, link=False):
@@ -53,15 +98,23 @@ def main():
     src, dst = map(Path, args)
     data = bytearray(src.read_bytes())
     digest = hashlib.sha256(data).hexdigest()
-    if digest != STOCK_SHA256:
+    prof = PROFILES.get(digest)
+    if not prof:
         sys.exit(f"unexpected chitu SHA256 {digest}; refusing CPU patch")
-    if data[GAP_FILE:GAP_FILE + 44] != b"\0" * 44:
+
+    gap_file = prof["gap_file"]
+    ui_stub = BASE + gap_file
+    camera_stub = ui_stub + 12
+    resume_stub = ui_stub + 24
+    new_load_size = gap_file + 44
+
+    if data[gap_file:gap_file + 44] != b"\0" * 44:
         sys.exit("executable file gap is not empty")
-    # ELF32 program header 3 is the first R-X PT_LOAD. Extend it by 24 bytes
-    # into its existing zero-filled file gap (44 bytes: UI, camera and resume stubs), still well before the next LOAD.
+    # ELF32 program header 3 is the first R-X PT_LOAD. Extend it by 44 bytes
+    # into its existing zero-filled file gap (UI, camera and resume stubs), well before the next LOAD.
     ph = 52 + 3 * 32
     if struct.unpack_from("<8I", data, ph) != (
-        1, 0, 0x10000, 0x10000, GAP_FILE, GAP_FILE, 5, 0x10000
+        1, 0, 0x10000, 0x10000, gap_file, gap_file, 5, 0x10000
     ):
         sys.exit("unexpected ELF executable program header")
 
@@ -72,38 +125,37 @@ def main():
             sys.exit(f"unexpected instruction at {addr:#x}: {old.hex()}")
         data[off:off + len(words) * 4] = struct.pack("<" + "I" * len(words), *words)
 
-    # Main: UI update; lv_timer_handler; branch back. Route that final branch
-    # through a ui_ms usleep, then return to the top of the loop.
-    put(0x188b4, [0xEAFFFFFC], [branch(0x188b4, UI_STUB)])
-    put(UI_STUB, [0, 0, 0], [
-        movw_r0(ui_ms * 1000), branch(UI_STUB + 4, 0x18598, link=True),
-        branch(UI_STUB + 8, 0x188ac),
+    # Main: UI update; lv_timer_handler; branch back -> route through ui_ms usleep.
+    put(prof["ui_back"], [0xEAFFFFFC], [branch(prof["ui_back"], ui_stub)])
+    put(ui_stub, [0, 0, 0], [
+        movw_r0(ui_ms * 1000),
+        branch(ui_stub + 4, prof["usleep_plt"], link=True),
+        branch(ui_stub + 8, prof["ui_loop"]),
     ])
-    # Camera scan: camera_flags bit 0 makes 0xd5480 jump back to lock/read
-    # immediately. Add a 20 ms sleep only on that branch.
-    put(0xd5480, [0x1AFFFFF8], [branch(0xd5480, CAMERA_STUB, cond=1)])
-    put(CAMERA_STUB, [0, 0, 0], [
-        movw_r0(20000), branch(CAMERA_STUB + 4, 0x18598, link=True),
-        branch(CAMERA_STUB + 8, 0xd5468),
+    # Camera scan: camera_flags bit 0 busy spin -> add 20 ms sleep on that branch.
+    put(prof["cam_back"], [0x1AFFFFF8], [branch(prof["cam_back"], camera_stub, cond=1)])
+    put(camera_stub, [0, 0, 0], [
+        movw_r0(20000),
+        branch(camera_stub + 4, prof["usleep_plt"], link=True),
+        branch(camera_stub + 8, prof["cam_loop"]),
     ])
-    # UDP 12300: poll(two fds, 0 ms) -> poll(two fds, 20 ms). The pipe remains
-    # in the poll set, so queued outgoing work wakes it immediately.
-    put(0xea428, [0xE3A02000], [0xE3A02014])
-    # Resume after the low-resin pause: wait code 11 -> LEVEL state (see the docstring).
-    put(0x7889c, [0xE1A01004], [branch(0x7889c, RESUME_STUB)])
-    put(RESUME_STUB, [0, 0, 0, 0, 0], [
-        0xE59422E8,                      # ldr r2, [r4, #0x2e8]   r4 = P + 0x8c here, so P + 0x374 = the wait code
+    # UDP 12300: poll(two fds, 0 ms) -> poll(two fds, 20 ms).
+    put(prof["udp_poll"], [0xE3A02000], [0xE3A02014])
+    # Resume after the low-resin pause: wait code 11 -> LEVEL state.
+    put(prof["resume_at"], [prof["resume_old"]], [branch(prof["resume_at"], resume_stub)])
+    put(resume_stub, [0, 0, 0, 0, 0], [
+        prof["resume_ldr"],
         0xE352000B,                      # cmp r2, #0xb
-        0x01A01007,                      # moveq r1, r7           LEVEL state (P + 0x5c)
-        0x11A01004,                      # movne r1, r4           stock target
-        branch(RESUME_STUB + 16, 0x788a0),
+        prof["resume_eq"],
+        prof["resume_ne"],
+        branch(resume_stub + 16, prof["resume_at"] + 4),
     ])
-    struct.pack_into("<II", data, ph + 16, NEW_LOAD_SIZE, NEW_LOAD_SIZE)
+    struct.pack_into("<II", data, ph + 16, new_load_size, new_load_size)
 
     mode = src.stat().st_mode & 0o777
     dst.write_bytes(data)
     os.chmod(dst, mode)
-    print(f"CPU patch: {src} -> {dst}, SHA256 {hashlib.sha256(data).hexdigest()}")
+    print(f"CPU patch ({prof['name']}): {src} -> {dst}, SHA256 {hashlib.sha256(data).hexdigest()}")
     print(f"UI {ui_ms} ms; camera scan 20 ms; UDP 12300 poll 20 ms; resume after low resin -> level")
 
 

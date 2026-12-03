@@ -29,15 +29,23 @@
  * live.json "lcd":{"on":0|1,"name":"..","uv":n,"fan":n,"left":s,"pwm0":duty,"pwm3":duty} (pwm0 = UV, pwm3 = sysfs duty_cycle, -1 unknown).
  */
 #define DSP_DIR       "/media/mmcblk0p2/sglcd"
-#define DSP_MUTEX     0x3a1590u         /* the app's transport mutex (pthread_mutex_t) */
-#define DSP_CHAN      0x830acu          /* the app's channel select (0 = the display board), idempotent */
-#define DSP_PERIOD    0x07a1u           /* UV PWM period used by the app (1953) */
-#define DSP_PWM       0x883a8u          /* the app's pwm set(channel, percent): ch0 = UV LED (SoC pwm0), ch3 = fan (link ch1) */
+#define DSP_MUTEX     SG_DSP_MUTEX      /* the app's transport mutex (pthread_mutex_t) */
+#define DSP_CHAN      SG_DSP_CHAN       /* the app's channel select (0 = the display board), idempotent */
+#define DSP_PERIOD    0x07a1u           /* 16K fan PWM period used by the app (1953) */
+#define DSP_PWM       SG_DSP_PWM        /* the app's pwm set(channel, percent) */
 #define DSP_PWM_CODE  0xe3510000u       /* first word of it: cmp r1, #0 */
 #define DSP_MAXPCT    100
 #define DSP_FAN       100
 #define DSP_MAXSECS   30
 #define DSP_RUNON_US  10000000u         /* the fan runs on after a UV run */
+
+static int dsp_sig_ok(void)
+{
+    for (unsigned i = 0; i < sizeof dsp_sig_target / sizeof dsp_sig_target[0]; i++)
+        if (*(volatile uint32_t *)(uintptr_t)dsp_sig_target[i].a != dsp_sig_target[i].w)
+            return 0;
+    return 1;
+}
 
 static volatile int dsp_on;
 static char dsp_name[40];
@@ -54,21 +62,39 @@ static int dsp_frame(const void *p, size_t n)
     return write(spi_fd, p, n) == (ssize_t)n ? 0 : -1;
 }
 
+#ifdef SGTAP_12K
+static int dsp_cmd2(unsigned char c)
+{
+    unsigned char f[2] = {0xfe, c};
+    return dsp_frame(f, 2);
+}
+
+static int dsp_reset_frames(void)
+{
+    return dsp_cmd2(0x00) | dsp_cmd2(0x10) | dsp_cmd2(0x20) | dsp_cmd2(0xfd);
+}
+#else
 static int dsp_cmd4(unsigned char c)
 {
     unsigned char f[4] = {c, 0, 0, 0};
     return dsp_frame(f, 4);
 }
 
-/* the app's channel select (gpio 0x48): 0 = the display board (28/29/2a/2c, 0x3c, 0x4c frames), 1 = the second device that takes the
- * 0xfe frames (UV). Every app function selects its channel before it writes; the call is idempotent. */
+static int dsp_reset_frames(void)
+{
+    return dsp_cmd4(0x28) | dsp_cmd4(0x2a) | dsp_cmd4(0x2c);
+}
+#endif
+
+/* the app's channel select (gpio 0x48): 0 = the display board, 1 = the second device (0xfe frames). Every app function selects its channel before it writes; idempotent. */
 static void dsp_chan(unsigned c)
 {
     if (!dsp_test)
         ((void (*)(unsigned))(uintptr_t)DSP_CHAN)(c);
 }
 
-/* FAN frame on channel 1 (fe 04 01 period duty, duty in counts of the period) + the device's 3-byte answer "fe 00 00", then back to channel 0 */
+#ifndef SGTAP_12K
+/* 16K FAN frame on channel 1 (fe 04 01 period duty, duty in counts of the period) + the device's 3-byte answer "fe 00 00", then back to channel 0 */
 static int dsp_fanframe(unsigned duty)
 {
     unsigned char f[7] = {0xfe, 0x04, 0x01, DSP_PERIOD >> 8, DSP_PERIOD & 255, (unsigned char)(duty >> 8), (unsigned char)(duty & 255)};
@@ -83,7 +109,24 @@ static int dsp_fanframe(unsigned duty)
     return r;
 }
 
-/* UV LED = the SoC's PWM channel 0, through the app's own function (writes sysfs pwm0 duty_cycle); not under the transport lock */
+static int dsp_fancount(int pct)
+{
+    return (int)((unsigned)DSP_PERIOD * (unsigned)pct / 100u);
+}
+#else
+/* 12K FAN = logical ch 2 (SoC PWM1 via DSP_PWM); called outside dsp_lock() */
+static int dsp_fan_pwm(int pct)
+{
+    if (dsp_test)
+        return 0;
+    if (!dsp_sig_ok())
+        return -1;
+    ((int (*)(int, int))(uintptr_t)DSP_PWM)(SG_PWM_FAN_CH, pct);
+    return 0;
+}
+#endif
+
+/* UV LED through the app's own pwm_set(SG_PWM_UV_CH, pct); called outside dsp_lock() (on 12K Rev B it takes DSP_MUTEX internally for FPGA PWM 0) */
 static int dsp_uvpwm(int pct)
 {
     if (dsp_test) {
@@ -94,15 +137,10 @@ static int dsp_uvpwm(int pct)
         }
         return 0;
     }
-    if (*(volatile uint32_t *)(uintptr_t)DSP_PWM != DSP_PWM_CODE)
+    if (!dsp_sig_ok())
         return -1;
-    ((int (*)(int, int))(uintptr_t)DSP_PWM)(0, pct);
+    ((int (*)(int, int))(uintptr_t)DSP_PWM)(SG_PWM_UV_CH, pct);
     return 0;
-}
-
-static int dsp_fancount(int pct)
-{
-    return (int)((unsigned)DSP_PERIOD * (unsigned)pct / 100u);
 }
 
 static void dsp_lock(int on)
@@ -126,9 +164,13 @@ static void dsp_fanoff(void)
     dsp_fan = 0;
     if (spi_fd < 0 || !dsp_idle())      /* a job started: the app owns the fan, never write it then */
         return;
+#ifdef SGTAP_12K
+    dsp_fan_pwm(0);
+#else
     dsp_lock(1);
     dsp_fanframe(0);
     dsp_lock(0);
+#endif
 }
 
 /* UV off first, display off, then the fan: at once, or after the run-on when the UV was on (runon = 1) */
@@ -139,9 +181,7 @@ static void dsp_stop(int runon)
         return;
     dsp_uvpwm(0);
     dsp_lock(1);
-    dsp_cmd4(0x28);
-    dsp_cmd4(0x2a);
-    dsp_cmd4(0x2c);
+    dsp_reset_frames();
     dsp_lock(0);
     dsp_on = 0;
     dsp_duty = 0;
@@ -205,16 +245,34 @@ static unsigned char *dsp_load(const char *path, size_t *n, char *res, size_t rl
     return b;
 }
 
-/* one image to the board under the transport lock: [fan on] [28 2a 2c reset] 0x3c packets, 8 x 0x4c, 0x29 */
+/* one image to the board under the transport lock: 16K: 28/2a/2c + 0x3c/512B + 8x0x4c + 29; 12K: fe 00/10/20/fd + raw 512B + fe 08 */
 static int dsp_stream(const unsigned char *img, size_t sz, int fan_first, int reset)
 {
-    unsigned char pk[513], z[2048];
     int err = 0;
+#ifdef SGTAP_12K
+    unsigned char pk[512];
+    if (fan_first)
+        err |= dsp_fan_pwm(DSP_FAN);            /* fan on (SoC PWM1) before anything is shown */
+    dsp_lock(1);
+    if (reset)
+        err |= dsp_reset_frames();
+    for (size_t off = 48; off < sz && !err; off += 512) {
+        size_t m = sz - off < 512 ? sz - off : 512;
+        memcpy(pk, img + off, m);
+        if (m < 512)
+            memset(pk + m, 0, 512 - m);
+        err |= dsp_frame(pk, sizeof pk);
+    }
+    if (!err)
+        err |= dsp_cmd2(0x08);
+    dsp_lock(0);
+#else
+    unsigned char pk[513], z[2048];
     dsp_lock(1);
     if (fan_first)
         err |= dsp_fanframe((unsigned)dsp_fancount(DSP_FAN));   /* fan on before anything is shown */
     if (reset)
-        err |= dsp_cmd4(0x28) | dsp_cmd4(0x2a) | dsp_cmd4(0x2c);
+        err |= dsp_reset_frames();
     pk[0] = 0x3c;
     for (size_t off = 48; off < sz && !err; off += 512) {
         size_t m = sz - off < 512 ? sz - off : 512;
@@ -230,6 +288,7 @@ static int dsp_stream(const unsigned char *img, size_t sz, int fan_first, int re
     if (!err)
         err |= dsp_cmd4(0x29);
     dsp_lock(0);
+#endif
     return err;
 }
 
@@ -375,8 +434,8 @@ static void sgdisp_seq(const char *c, char *res, size_t len)
         snprintf(res, len, "error: test: UV needs SGDISP_ALLOW");
         return;
     }
-    if (!dsp_test && *(volatile uint32_t *)(uintptr_t)DSP_PWM != DSP_PWM_CODE) {
-        snprintf(res, len, "error: the app's PWM function is not where expected");
+    if (!dsp_test && !dsp_sig_ok()) {
+        snprintf(res, len, "error: the app's display/PWM functions are not where expected");
         return;
     }
     for (int i = 0; i < n; i++) {       /* every file checked BEFORE the first UV on */
@@ -509,8 +568,8 @@ static void sgdisp_cmd(const char *c, char *res, size_t len)
         snprintf(res, len, "error: test: UV needs SGDISP_ALLOW");
         return;
     }
-    if (!dsp_test && *(volatile uint32_t *)(uintptr_t)DSP_PWM != DSP_PWM_CODE) {
-        snprintf(res, len, "error: the app's PWM function is not where expected");
+    if (!dsp_test && !dsp_sig_ok()) {
+        snprintf(res, len, "error: the app's display/PWM functions are not where expected");
         return;
     }
     if (!(img = dsp_load(dsp_path(name, path, sizeof path), &sz, res, len)))
@@ -552,10 +611,21 @@ static int dsp_rdint(const char *path)
     return v;
 }
 
+static int dsp_uv_duty_now(void)
+{
+#ifdef SGTAP_TARGET_S4U12K_REVB
+    if (!dsp_sig_ok())
+        return -1;
+    return ((int (*)(int))(uintptr_t)SG_DSP_PWM_GET)(SG_PWM_UV_CH);
+#else
+    return dsp_rdint("/sys/class/pwm/pwmchip0/pwm0/duty_cycle");
+#endif
+}
+
 static void sgdisp_tick(void)
 {
     if (!dsp_test && in_chitu) {
-        dsp_pwm0 = dsp_rdint("/sys/class/pwm/pwmchip0/pwm0/duty_cycle");
+        dsp_pwm0 = dsp_uv_duty_now();
         dsp_pwm3 = dsp_rdint("/sys/class/pwm/pwmchip0/pwm3/duty_cycle");
     }
     if (dsp_fan_off_us && !dsp_on && now_us() >= dsp_fan_off_us) {

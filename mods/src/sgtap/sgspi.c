@@ -113,16 +113,24 @@ static void sgspi_log(int is_write, const void *buf, size_t n)
         return;
     t = now_us();
     pthread_mutex_lock(&spi_lock);
+#ifdef SGTAP_12K
+    if (is_write && n >= SPI_BURST_MIN) {
+        const unsigned char *pay = b;
+        size_t plen = n;
+#else
     if (is_write && n >= SPI_BURST_MIN && b[0] == SPI_IMG_CMD) {
+        const unsigned char *pay = b + 1;
+        size_t plen = n - 1;
+#endif
         if (!spi_burst.n) {
             spi_burst.t0 = t;
             spi_burst.tid = (uint32_t)syscall(SYS_gettid);
             memcpy(spi_burst.first, b, sizeof spi_burst.first);
         }
         if (spi_dump_on && spi_dbuf && !spi_dover) {
-            if (spi_dlen + (uint32_t)n - 1 <= SPI_DUMP_MAX) {
-                memcpy(spi_dbuf + spi_dlen, b + 1, n - 1);
-                spi_dlen += (uint32_t)n - 1;
+            if (spi_dlen + (uint32_t)plen <= SPI_DUMP_MAX) {
+                memcpy(spi_dbuf + spi_dlen, pay, plen);
+                spi_dlen += (uint32_t)plen;
             } else {
                 spi_dover = 1;
             }
