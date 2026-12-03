@@ -1,49 +1,74 @@
 # saturn-4-Ultra-12K-16K-CFW – open firmware mod for Elegoo Saturn 4 Ultra (12K & 16K)
 
-An unofficial, **customer-volume-only** firmware modification for **Elegoo Saturn 4 Ultra 12K and 16K** printers (SigmaStar SSC011A / SSD202D, Infinity2M, app `chitu`), forked from `saturn4-fw` to support **multiple printer models and board revisions** with **automatic firmware target detection** in the build system.
+An unofficial, **customer-volume-only** firmware modification for **Elegoo Saturn 4 Ultra 12K and 16K** printers (SigmaStar SSC011A / SSD202D, Infinity2M, app `chitu`), forked from `saturn4-fw` to support **multiple printer models and board revisions** with automatic hardware/firmware detection.
 
-It adds a web dashboard served by the printer itself and print-quality tools that the stock firmware does not have. It is installed with the normal **USB firmware update**, and it can be removed the same way.
+It adds a full web dashboard served directly by the printer along with print-quality, monitoring, and safety tools that the stock firmware does not have. Everything runs inside the printer: open `http://<printer-ip>/` from any web browser on your local network (PC, Mac, Linux, Android, iOS).
 
-**Everything runs inside the printer.** There is no app, driver or program to install on a computer, phone or tablet: open the dashboard in an ordinary web browser, from any device on the same network (PC, Mac, Linux, Android, iOS), at `http://<printer-ip>/`.
-
-> **Not affiliated with, endorsed or supported by Elegoo.** This repository contains **no Elegoo firmware**: you provide the official firmware for your exact printer/revision and build the image on your own computer. Use it at your own risk (GPL-3.0-or-later, no warranty). Read [Safety](#safety) first.
+> **Not affiliated with, endorsed or supported by Elegoo.** This repository contains **no Elegoo firmware** — the CFW image is built locally from your own printer's stock firmware. Use at your own risk (GPL-3.0-or-later, no warranty). Read [Safety](#safety) before flashing.
 
 ---
 
-## Quick Start — Windows App (No Linux / WSL Required)
+## Quick Start — Windows App (Recommended, No Linux / WSL Needed)
 
 Download **`Saturn4Ultra-CFW-Builder.exe`** from the [**Latest GitHub Release**](https://github.com/Patrykvel/saturn-4-Ultra-12K-16K-CFW/releases/latest):
 
 ![Saturn 4 Ultra CFW Builder (Windows)](docs/screenshots/windows_builder.jpg)
 
-1. Open `Saturn4Ultra-CFW-Builder.exe` and enter your printer's IP (or click **Auto-Discover LAN**).
-2. The app inspects your board revision, downloads & verifies your printer's own cached stock firmware, and builds a verified customer-only `ChituUpgrade.bin` in seconds.
-3. Click **Copy to USB & Verify MD5** to write to a FAT32 USB stick with automatic read-back MD5 verification.
-4. Flash via USB, unplug the stick, and perform a **full physical power cycle** (power switch OFF, then ON).
-5. Open `http://<printer-ip>/` in your browser (initial password: `saturn4` — change it immediately under **Account → Change password**).
+1. Run **`Saturn4Ultra-CFW-Builder.exe`** and enter your printer's IP address (or click **Auto-Discover LAN**).
+2. Click **Connect & Check** — the app performs a read-only probe of your printer's model, board revision, and stock firmware version.
+3. Click **Download Stock & Build CFW** — it downloads and verifies your printer's own cached stock firmware (saving a backup copy on your PC) and builds a verified, customer-volume-only `ChituUpgrade.bin` in seconds. *(Offline mode is also available via **Local Stock .bin…**.)*
+4. Insert a **FAT32** USB stick, select it in the app, and click **Copy to USB & Verify MD5** — the app writes `ChituUpgrade.bin`, flushes buffers, and reads the file back from the USB stick to guarantee a 100% MD5 match.
+5. Safely eject the USB stick, flash it on the printer, unplug the stick, and perform a **full physical power cycle** (power switch OFF, then ON).
+6. Open `http://<printer-ip>/` in your browser. **Initial password:** `saturn4` — change it immediately under **Account → Change password**.
 
-> **Already on CFW?** Future updates can be installed directly over Wi-Fi via **Settings → Update CFW…** using `cfw_update_<target>.tar.gz` from the release page (no USB stick needed; keeps your password and settings).
->
-> **Have an unsupported revision (e.g. future 16K Rev B)?** Click **Dump Stock Firmware & Report (for Porting)** inside the Windows app and attach the dump to a GitHub Issue.
+*(If a brand-new printer has never run an official Wi-Fi OTA update yet and has no cached stock image on eMMC, run an official OTA update from the printer screen first, or use **Local Stock .bin…** with the official image for your exact revision.)*
+
+### Updating CFW Over Wi-Fi (Already on CFW)
+
+Once CFW is installed, you no longer need a USB stick for updates:
+
+1. Download **`cfw_update_<your_target>.tar.gz`** (~270 KB) from the [**Latest GitHub Release**](https://github.com/Patrykvel/saturn-4-Ultra-12K-16K-CFW/releases/latest).
+2. In the printer WebGUI, open **Settings → Update CFW…** and select the `.tar.gz` file.
+3. The printer verifies idle state, exact target/board/stock-version match (blocks cross-flashing), and every file's MD5, creates an automatic backup, and updates in place while **keeping your password and all settings/profiles**.
 
 ---
 
 ## Supported printers & firmware revisions
 
-All supported printers share the same feature set (only the 16K has a built-in vat heater). The build pipeline (`tools/targets.py`) automatically detects the exact model and board revision from your unpacked stock firmware and rejects unknown or mismatched images.
+All supported printers share the same feature set (only the 16K has a built-in vat heater). Both the Windows app and the Linux build pipeline (`tools/targets.py`) automatically detect the exact model and board revision and reject unknown or mismatched images.
 
 | Printer & Board Revision | Stock FW | `cbd_board_name` | Stock `.bin` MD5 | Status |
 |---|---|---|---|---|
 | **Saturn 4 Ultra 16K (Rev A)** | `V1.5.9` | `zhinengpai-3dbs009` | `2fa5c763a49e565b963ec0cf87704762` | **Supported** (built-in vat heater) |
 | **Saturn 4 Ultra 12K (Rev B)** | `V1.5.3B` | `zhinengpai-3ds006s` | `ebb687338eac8230fda5edb4164245b9` | **Supported** (UV on FPGA PWM 0) |
 | **Saturn 4 Ultra 12K (Rev A)** | `V1.5.3` | `zhinengpai-3ds006` | `4d4c681251e0639aa9abee708ccb9b5c` | **Supported** (UV on SoC PWM0) |
-| **Saturn 4 Ultra 16K (Rev B)** | *(planned)* | *(TBD)* | *(TBD)* | **Planned** — submit a [`board-report/`](board-report/) |
+| **Saturn 4 Ultra 16K (Rev B)** | *(planned)* | *(TBD)* | *(TBD)* | **Planned** — [help add support](#adding-another-board-revision) |
 
 > **Never cross-flash images between models or revisions!** For example, 12K Rev A drives the UV lamp on SoC PWM0 while 12K Rev B drives it on FPGA PWM 0 — flashing the wrong revision leaves the UV lamp off. Always build from **your own printer's** stock firmware.
 
 ---
 
-## Screenshots
+## What it does
+
+All settings are controlled from the web dashboard at `http://<printer-ip>/` (viewing is open; any write requires your printer password).
+
+| Area | Features |
+|---|---|
+| **Live Layer Preview** | Real-time preview of the currently printing layer directly in the Status card (streaming RLE downsampler, zero extra RAM/flash wear), **Layer / 3D** toggle, full-plate zoom modal, and exact lit cross-section area (`cm²` & `%`) |
+| **Force** | Live build-plate force (grams), per-print CSV job logs, calibration wizard, auto-tare, peel peak per layer (`16K` UART `/dev/ttyS1`, `12K` native `/dev/cs1237_device` 40 Hz with spike filter) |
+| **Waits** | *Dynamic wait* (starts exposure as soon as resin settles, configurable down to `0.6 s` min wait before/after, global layer switch), *gauge sync*, *Wait & heat* *(16K only)* |
+| **Exposure & Resin Profiles** | Mid-print-safe *Manual Exposure* override, *Resin Profiles* per layer thickness with optional bottom/normal **max wait before print** (fully decouples wait times from slicer settings; accepts both `.` and `,` decimals), Z monitor, *Multi Exposure* (independent UV times per screen quadrant on both `11520×5120` 12K and `15120×6230` 16K) |
+| **Tilt** | Custom tilt speeds, two-stage release/return fix, *Dynamic lift* (starts safely from the lowest speed `10 °/s` and ramps up while peel force stays below the limit), slow layers per file, tilt-move test tool |
+| **Heating & Mixing** | Z-axis **Resin Mixing** on all models; vat pre-heat & heating during print *(16K only)* |
+| **Camera & Files** | On-demand live view (`sgcam`, RTSP → fragmented MP4, idle by default) and 64-bit **>2 GB** dashboard file upload (`.ctb`/`.goo`) |
+| **Performance & Set-up** | CPU usage patch (`patch_cpu.py`, idle/print UI-loop sleep control + low-resin resume fix), **Flex Plate** (`+3.0 mm`) compensation, machine-settings CRC editor & rolling backups, per-file settings profiles |
+| **Safety & Ops** | Standalone Windows CFW Builder (`.exe`), Wi-Fi **WebGUI CFW updater** (`Settings → Update CFW…`), opt-in **Telnet (port 23)** switch in Developer (OFF by default), print alert pop-ups (foreign matter, resin level, probe/level/home failures), job history, *Return to stock firmware* button, per-module kill switches |
+
+Full documentation of every feature (with screenshots): [`docs/user_manual.html`](docs/user_manual.html).
+
+---
+
+## Dashboard Screenshots
 
 The dashboard in the dark theme (default) and the light theme, during a print with the camera live view on:
 
@@ -53,107 +78,82 @@ The dashboard in the dark theme (default) and the light theme, during a print wi
 
 ---
 
-## What it does
+## Safety
 
-All settings are made in a dashboard at `http://<printer-ip>/` (reading is open, anything that changes the printer needs the printer password).
-
-| Area | Features |
-|---|---|
-| **Live Layer Preview** | Real-time preview of the currently printing layer directly in the Status card (streaming RLE downsampler, zero extra RAM/flash wear), **Layer / 3D** toggle, full-plate zoom modal, and exact lit cross-section area (`cm²` & `%`) |
-| **Force** | Live build-plate force (grams), per-print CSV job logs, calibration wizard, auto-tare, peel peak per layer (`16K` UART `/dev/ttyS1`, `12K` native `/dev/cs1237_device` 40 Hz with spike filter) |
-| **Waits** | *Dynamic wait* (start exposure as soon as resin settles, configurable down to `0.6 s` min wait before/after, global layer switch), *gauge sync*, *Wait & heat* *(16K only)* |
-| **Exposure & Resin Profiles** | Mid-print-safe *Manual Exposure* override, *Resin Profiles* per layer thickness with optional bottom/normal **max wait before print** (fully decouples wait times from slicer settings), Z monitor, *Multi Exposure* (independent UV times per screen quadrant on both `11520×5120` 12K and `15120×6230` 16K) |
-| **Tilt** | Custom tilt speeds, two-stage release/return fix, *Dynamic lift* (starts safely from the lowest speed and ramps up while peel force stays below the limit), slow layers per file, tilt-move test tool |
-| **Heating & Mixing** | Z-axis **Resin Mixing** on all models; vat pre-heat & heating during print *(16K only)* |
-| **Camera & Files** | On-demand live view (`sgcam`, RTSP → fragmented MP4, idle by default) and 64-bit **>2 GB** dashboard file upload (`.ctb`/`.goo`) |
-| **Performance & Set-up** | CPU usage patch (`patch_cpu.py`, idle/print UI-loop sleep control + low-resin resume fix), **Flex Plate** (`+3.0 mm`) compensation, machine-settings CRC editor & backups, per-file settings profiles |
-| **Safety & Ops** | Standalone Windows CFW Builder (`.exe`), Wi-Fi **WebGUI CFW updater** (`Settings → Update CFW…` with target/board/MD5 checks & auto-backups), opt-in **Telnet (port 23)** switch in Developer (OFF by default), automatic read-only stock firmware fetcher (`tools/fetch_stock.py`), password login, print alert pop-ups (foreign matter, resin level, probe/level/home failures), job history, *Return to stock firmware* button, per-module kill switches |
-
-The full documentation of every function (with screenshots) is [`docs/user_manual.html`](docs/user_manual.html).
+* **Customer-volume-only:** Only the `/customer` UBI volume is replaced. Bootloader (CIS, IPL, IPL_CUST, U-Boot), partition layout, kernel, and root filesystem stay stock (`tools/pack.py` and the Windows builder refuse to touch boot-critical chunks).
+* **Never open the printer or touch UART/JTAG/NAND.** The only entry and recovery path is the official USB update. Keep your printer's original stock `ChituUpgrade.bin` backup handy on a USB stick.
+* **Never cross-flash between 12K and 16K or between Rev A and Rev B.**
+* **Always verify MD5 on the USB stick before flashing:** U-Boot's `crccheck` is a no-op, so a corrupt USB copy can break the app volume. The Windows app's **Copy to USB & Verify MD5** button checks this automatically.
+* **Always perform a full physical power cycle after flashing** (power switch OFF, then ON) — a soft reboot after replacing `libsgtap.so` can trigger a false strain-gauge self-check error.
+* **Telnet (port 23) is OFF by default.** You can turn it on or off anytime from the **Developer** card (protected by your printer password). Keep the printer on a trusted LAN (the stock web server on port `3030` serves files read-only without authentication).
+* **Return to stock:** Use **Settings → Return to stock firmware** (verifies the cached stock image on eMMC and arms U-Boot's stock recovery — the only place `fw_setenv EMMCUpgradeEnable` is used), or flash your backed-up stock `ChituUpgrade.bin` from a FAT32 USB stick.
 
 ---
 
-## How it works (short)
+## Adding another board revision
 
-* `mods/src/sgtap/` – **`libsgtap.so`**, an `LD_PRELOAD` library loaded into the stock `chitu` app, plus `sgcam` (camera relay).
-  * `sgaddr.h` holds per-target addresses, offsets, hardware capability flags (`SG_HAS_HEATER`, `SG_GAUGE_CS1237`, `SG_TILT_PORTED`, `SG_UISLEEP`), and code-word signature tables (`*_sig[]`), verified against stock binaries by `tools/analysis/check_addrs.py`.
-  * On **16K**, `sgtap.c` passively taps the strain-gauge UART (`/dev/ttyS1`). On **12K**, it passively taps the kernel CS1237 ADC driver (`/dev/cs1237_device`, 40 Hz, PGA 128) with the same single-sample spike filter (`|delta| > 200000`) used by stock `chitu`.
-  * Every memory-patching module verifies its exact machine-code signature words at startup and disables itself cleanly if anything differs.
-* `mods/customer/` – files merged into the printer's `/customer` volume: start hook (`app0.sh`, `mod/hook.sh`), dashboard page (`mod/www/index.html`), helper service (`sgwebd.tcl`, Jim Tcl), boot guard (`machguard.tcl`), target metadata (`mod/TARGET`), and parameterized `stock_restore.sh`.
-* `tools/` – `targets.py` (strict 5-field auto-detector), `unpack.py` / `pack.py` / `build_volume.py`, cross-build scripts (`build_mod.sh`, `build_sgtap.sh`, `build_sgcam.sh`), `analysis/check_addrs.py`, RE helpers, and telnet runner (`tsh.py`).
+Have a Saturn 4 Ultra that isn't listed yet (for example **16K Rev B**, or a newer stock firmware build)? **Do not flash an image built for a different revision.** Instead, help us add native support:
 
-Only the `customer` UBI volume is replaced. Bootloader, partition layout, kernel, and root filesystem stay stock. More details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/port_12k.txt`](docs/port_12k.txt).
+### Option 1 — Easiest (using the Windows App)
+1. Download and open **`Saturn4Ultra-CFW-Builder.exe`** from the [**Latest GitHub Release**](https://github.com/Patrykvel/saturn-4-Ultra-12K-16K-CFW/releases/latest).
+2. Enter your printer's IP (or click **Auto-Discover LAN**) and click **Connect & Check**.
+3. When the app detects an unsupported revision, click **Dump Stock Firmware & Report (for Porting)**.
+   - This is **100% read-only** — nothing on the printer is modified.
+   - It saves the untouched stock firmware (`ChituUpgrade_<board>_<ver>.bin`), `board_report_<board>_<ver>.txt`, and `CHECKSUMS.txt` to a folder of your choice.
+4. Open a [GitHub Issue](https://github.com/Patrykvel/saturn-4-Ultra-12K-16K-CFW/issues) attaching `board_report_*.txt` (and let us know you have the dumped stock firmware ready for porting).
 
----
-
-## Requirements
-
-* A supported Saturn 4 Ultra 16K or 12K running one of the stock firmwares listed in the table above.
-* **The image must be built from YOUR printer's exact stock firmware.** Check your printer's firmware version and board revision first (use the read-only report in [`board-report/`](board-report/)).
-* Linux or WSL2 (native ext4 filesystem — do not unpack firmware on `/mnt/c` NTFS), with `arm-linux-gnueabihf-gcc`, `fakeroot`, `mtd-utils` (`mkfs.ubifs`), Python 3, and `ubi_reader` (`tools/setup_env.sh` checks/installs dependencies).
-* A FAT32 USB stick.
+### Option 2 — Command line (Linux / macOS / Python)
+Run the read-only survey script in [`board-report/`](board-report/) and open a GitHub Issue with its output (see [`docs/board_compat.txt`](docs/board_compat.txt)).
 
 ---
 
-## Build and flash
+## Building from source (Linux / WSL2 — Developers & Advanced Users)
 
-### 0. Get your printer's exact stock `ChituUpgrade.bin` (read-only, no mods needed)
+### Architecture overview
+* `mods/src/sgtap/` – **`libsgtap.so`** (`LD_PRELOAD` into stock `chitu`) + `sgcam` (camera relay). Per-target addresses, offsets, capability flags (`SG_HAS_HEATER`, `SG_GAUGE_CS1237`, `SG_UISLEEP`), and code signature tables live in `sgaddr.h` and are verified by `tools/analysis/check_addrs.py`.
+* `mods/customer/` – overlay merged into `/customer`: `app0.sh`, `mod/hook.sh`, `mod/www/index.html`, `mod/sgwebd.tcl`, `mod/cfw_update.sh`, `mod/machguard.tcl`, `mod/TARGET`, and `mod/stock_restore.sh`.
+* `tools/` – `targets.py`, `fetch_stock.py`, `unpack.py`, `pack.py`, `build_volume.py`, `build_mod.sh`, `delta.py`, `build_release_patches.py`, and `win_builder/` (Windows GUI + PyInstaller packager).
 
-The stock `chitu` app serves the printer's filesystem read-only on port `3030`. Any printer that has ever installed an official Wi-Fi OTA update already has its exact stock `ChituUpgrade.bin` cached on eMMC at `/media/mmcblk0p1/ChituUpgrade.bin`. You can pull and verify it directly over your LAN with one command (zero changes on the printer):
+More details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/BUILDING.md`](docs/BUILDING.md), and [`docs/port_12k.txt`](docs/port_12k.txt).
+
+### Requirements (Linux / WSL2 on native ext4 — never `/mnt/c` NTFS)
+`arm-linux-gnueabihf-gcc`, `fakeroot`, `mtd-utils` (`mkfs.ubifs`), Python 3, and `ubi_reader` (`tools/setup_env.sh` checks/installs dependencies).
+
+### Build commands
 
 ```bash
+# 0. Pull & verify your printer's exact stock ChituUpgrade.bin over LAN (read-only)
 python3 tools/fetch_stock.py <printer-ip>
-```
 
-*(You can also download it in a web browser at `http://<printer-ip>:3030/media/mmcblk0p1/ChituUpgrade.bin`. If the file is not present yet on a brand-new printer that never ran an OTA update, run an official OTA update from the printer's screen first, or request the official package for your exact revision from Elegoo Support — `fetch_stock.py` will still identify your exact board/firmware from `/customer/resources/chitu`.)*
-
-### 1. Unpack, set password, and build
-
-```bash
-# 1. Unpack your printer's official stock firmware into work/<dir> (native Linux/WSL ext4)
+# 1. Unpack stock firmware into work/<dir> (native Linux/WSL ext4)
 python3 tools/unpack.py work/s4u12k_revB_V1.5.3B.bin work/s4u12k_v153B --extract-fs   # 12K Rev B
-# or:
 python3 tools/unpack.py work/s4u12k_revA_V1.5.3.bin  work/s4u12k_v153  --extract-fs   # 12K Rev A
 python3 tools/unpack.py work/s4u16k_revA_V1.5.9.bin  work/s4u16k_v159  --extract-fs   # 16K Rev A
 
 # 2. Create YOUR root / dashboard password once (stored in git-ignored mods/customer/mod/shadow)
 tools/mkshadow.sh work/s4u12k_v153B   # or work/s4u12k_v153 / work/s4u16k_v159
 
-# 3. Build — tools/build_mod.sh auto-detects the target, flags, C profile, and stock restore metadata
+# 3. Build — outputs BOTH ChituUpgrade.bin (USB) and cfw_update_<target>.tar.gz (WebGUI)
 WORK=work/s4u12k_v153B VARIANT=normal tools/build_mod.sh 1_mod_12k_revB_normal
 WORK=work/s4u12k_v153  VARIANT=normal tools/build_mod.sh 2_mod_12k_revA_normal
 WORK=work/s4u16k_v159  VARIANT=normal tools/build_mod.sh 3_mod_16k_revA_normal
 
-# 4. Note the MD5 checksum of the generated image
+# 4. Verify checksums & signature tables
 cat out/1_mod_12k_revB_normal/MD5SUMS
+python3 tools/targets.py list
+python3 tools/analysis/check_addrs.py
 ```
 
-Optional sanity checks:
-```bash
-python3 tools/targets.py list                 # list all registered printer/revision targets
-python3 tools/analysis/check_addrs.py         # verify all 379 signature words across all unpacked binaries
-```
-
-Copy `out/<build>/ChituUpgrade.bin` to the root of a FAT32 USB stick, **verify the MD5 of the file on the stick** against `MD5SUMS`, power the printer on with the stick inserted, wait for the automatic restart, and remove the stick. Details and troubleshooting: [`docs/BUILDING.md`](docs/BUILDING.md).
-
-The printer does not verify update data (U-Boot's `crccheck` is a no-op), so an unchecked copy error can corrupt the app volume. Always compare MD5 checksums on the USB stick before flashing.
-
----
-
-## Safety
-
-* **Never open the printer or touch UART/JTAG/NAND.** The only entry and recovery path is the official USB update. Keep your printer's original stock `ChituUpgrade.bin` handy on a USB stick.
-* **Never cross-flash between 12K and 16K or between Rev A and Rev B.**
-* The build tools refuse to replace CIS, IPL, IPL_CUST, or U-Boot chunks. Do not weaken `tools/pack.py`.
-* The dashboard's *Return to stock firmware* button uses one `fw_setenv` (`EMMCUpgradeEnable`) and is the only place that may.
-* Telnet (root, port 23) is protected by the password you choose in `tools/mkshadow.sh`. Keep the printer on a trusted LAN (the stock web server on port 3030 serves files read-only without authentication).
-* A soft reboot can raise a false strain-gauge self-check error; after replacing `libsgtap.so`, use the **physical power switch**.
-
----
-
-## Adding another board revision
-
-If your Saturn 4 Ultra (e.g. **16K Rev B** or another 12K/16K firmware build) is not listed in `python3 tools/targets.py list`, run the read-only survey script in [`board-report/`](board-report/) and open an issue with its output (see [`docs/board_compat.txt`](docs/board_compat.txt)). Do not flash an image built for a different revision.
+### Building the Windows `.exe` release
+1. On Linux/WSL (with a generic public password in git-ignored `mods/release/shadow`), generate verified `SGPATCH1` delta patches for all unpacked targets:
+   ```bash
+   python3 tools/build_release_patches.py --release-tag v1.2.0 --release 1 --default-password-hint "saturn4 (change in WebGUI after first login)"
+   ```
+2. On Windows (or via `.github/workflows/build-windows-app.yml`):
+   ```powershell
+   pip install customtkinter pyinstaller
+   python tools/win_builder/build_exe.py --patches build/win_patches --out dist
+   ```
 
 ---
 
