@@ -3,14 +3,21 @@ name: Build Windows CFW Builder (.exe)
 on:
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: "GitHub Release tag (draft or published) containing win_patches.zip"
+        required: false
+        default: ""
       patches_url:
-        description: "Optional URL to a win_patches.zip (containing manifest.json + *.sgpatch) if not committed in tools/win_builder/patches"
+        description: "Optional direct URL to win_patches.zip"
         required: false
         default: ""
       release_name:
         description: "Executable name"
         required: false
         default: "Saturn4Ultra-CFW-Builder"
+
+permissions:
+  contents: write
 
 jobs:
   build-exe:
@@ -26,14 +33,19 @@ jobs:
 
       - name: Prepare delta patches
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ("${{ inputs.patches_url }}" -ne "") {
+          if ("${{ inputs.release_tag }}" -ne "") {
+            gh release download "${{ inputs.release_tag }}" -p "win_patches.zip" -D .
+            Expand-Archive -Path win_patches.zip -DestinationPath build/win_patches -Force
+          } elseif ("${{ inputs.patches_url }}" -ne "") {
             Invoke-WebRequest -Uri "${{ inputs.patches_url }}" -OutFile win_patches.zip
             Expand-Archive -Path win_patches.zip -DestinationPath build/win_patches -Force
           } elseif (Test-Path "tools/win_builder/patches/manifest.json") {
             Copy-Item -Path "tools/win_builder/patches" -Destination "build/win_patches" -Recurse -Force
           } else {
-            Write-Error "No patches found. Place manifest.json + *.sgpatch in tools/win_builder/patches/ or pass patches_url."
+            Write-Error "No patches found. Provide release_tag or patches_url."
             exit 1
           }
 
@@ -54,7 +66,15 @@ jobs:
           Get-Content dist/SHA256SUMS
           Get-Content dist/MD5SUMS
 
-      - name: Upload Windows .exe artifact
+      - name: Upload .exe to GitHub Release (if release_tag set)
+        if: ${{ inputs.release_tag != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${{ inputs.release_tag }}" "dist/${{ inputs.release_name }}.exe" dist/SHA256SUMS dist/MD5SUMS --clobber
+
+      - name: Upload Windows .exe workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.release_name }}-windows
