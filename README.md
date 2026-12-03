@@ -12,16 +12,16 @@ It adds a web dashboard served by the printer itself and print-quality tools tha
 
 ## Supported printers & firmware revisions
 
-The build pipeline (`tools/targets.py`) automatically detects the unpacked stock firmware by cross-checking 5 fields (`resources/chitu` SHA-256, `manifest.json` MD5/size, `cbd_board_name`, and `#upgrade_bin_version`) and compiles the exact address/signature profile and hardware capability flags for that board. Unknown or mismatched firmware trees are rejected automatically.
+All supported printers share the same feature set (only the 16K has a built-in vat heater). The build pipeline (`tools/targets.py`) automatically detects the exact model and board revision from your unpacked stock firmware and rejects unknown or mismatched images.
 
-| Target ID | Printer & Board Revision | Stock FW | `cbd_board_name` | Stock `.bin` MD5 | Status & Hardware Notes |
-|---|---|---|---|---|---|
-| `s4u16k_revA` | **Saturn 4 Ultra 16K (Rev A)** | `V1.5.9` | `zhinengpai-3dbs009` | `2fa5c763a49e565b963ec0cf87704762` | **Full support** — vat heater, UART `/dev/ttyS1` gauge, Dynamic Wait, Wait & Heat, Tilt / Dynamic Lift, Manual & Multi Exposure, Z monitor, CPU patch, camera relay, stock restore |
-| `s4u12k_revB` | **Saturn 4 Ultra 12K (Rev B)** | `V1.5.3B` | `zhinengpai-3ds006s` | `ebb687338eac8230fda5edb4164245b9` | **Full 12K support** — native `/dev/cs1237_device` 40 Hz gauge tap (spike-filtered), live force / calibration / auto-tare, job CSV logs, Dynamic Wait, Tilt Custom Speed & Dynamic Lift, Manual & Multi Exposure (`11520×5120`), Resin Profiles (exposure + max wait), Resin Mixing, Z monitor, CPU patch, live machine settings, camera relay & 64-bit >2 GB upload, stock restore. *No vat heater; UV driven via FPGA PWM 0.* |
-| `s4u12k_revA` | **Saturn 4 Ultra 12K (Rev A)** | `V1.5.3` | `zhinengpai-3ds006` | `4d4c681251e0639aa9abee708ccb9b5c` | **Full 12K support** — same 12K feature set with verified `V1.5.3` address/signature tables and CPU patch. *No vat heater; UV driven via SoC PWM0.* |
-| `s4u16k_revB` | **Saturn 4 Ultra 16K (Rev B)** | *(planned)* | *(TBD)* | *(TBD)* | **Planned** — architecture ready in `tools/targets.py` & `sgaddr.h`; submit a read-only [`board-report/`](board-report/) to help add support |
+| Printer & Board Revision | Stock FW | `cbd_board_name` | Stock `.bin` MD5 | Status |
+|---|---|---|---|---|
+| **Saturn 4 Ultra 16K (Rev A)** | `V1.5.9` | `zhinengpai-3dbs009` | `2fa5c763a49e565b963ec0cf87704762` | **Supported** (built-in vat heater) |
+| **Saturn 4 Ultra 12K (Rev B)** | `V1.5.3B` | `zhinengpai-3ds006s` | `ebb687338eac8230fda5edb4164245b9` | **Supported** (UV on FPGA PWM 0) |
+| **Saturn 4 Ultra 12K (Rev A)** | `V1.5.3` | `zhinengpai-3ds006` | `4d4c681251e0639aa9abee708ccb9b5c` | **Supported** (UV on SoC PWM0) |
+| **Saturn 4 Ultra 16K (Rev B)** | *(planned)* | *(TBD)* | *(TBD)* | **Planned** — submit a [`board-report/`](board-report/) |
 
-> **Never cross-flash images between models or revisions!** For example, 12K Rev A (`zhinengpai-3ds006`) drives the UV lamp on SoC PWM0 while 12K Rev B (`zhinengpai-3ds006s`) drives it on FPGA PWM 0 — flashing the wrong revision leaves the UV lamp off, and wrong `chitu` builds will not match the runtime code-word guards. Always build from **your own printer's** stock firmware.
+> **Never cross-flash images between models or revisions!** For example, 12K Rev A drives the UV lamp on SoC PWM0 while 12K Rev B drives it on FPGA PWM 0 — flashing the wrong revision leaves the UV lamp off. Always build from **your own printer's** stock firmware.
 
 ---
 
@@ -39,16 +39,17 @@ The dashboard in the dark theme (default) and the light theme, during a print wi
 
 All settings are made in a dashboard at `http://<printer-ip>/` (reading is open, anything that changes the printer needs the printer password).
 
-| Area | Features | Model support |
-|---|---|---|
-| **Force** | Live build-plate force (grams), per-print CSV job logs, calibration wizard, auto-tare, peel peak per layer | **16K** (`/dev/ttyS1` ~5 Hz) & **12K** (`/dev/cs1237_device` 40 Hz, spike-filtered) |
-| **Waits** | *Dynamic wait*: start exposure when resin has settled instead of after the slicer's fixed wait; *Wait & heat* (16K only); *gauge sync* | **16K & 12K** (Wait & heat: 16K only) |
-| **Exposure** | Manual exposure override, Resin Profiles (exposure & optional bottom/normal max wait before print per thickness), Z monitor, *Multi Exposure* (quadrant UV times) | **16K & 12K** (`15120×6230` & `11520×5120`) |
-| **Tilt** | Custom tilt speeds, two-stage release/return fix, *Dynamic lift* (adaptive peel speed), slow layers per file, tilt-move test tool | **16K & 12K** |
-| **Heating / Mixing** | Resin pre-heat, heating during print, resin mixing (build-plate stirring) | Heating: **16K only**; Resin Mixing: **16K & 12K** |
-| **Camera & Files** | On-demand live view (`sgcam`, RTSP → fragmented MP4, idle by default) and 64-bit >2 GB dashboard file upload (`.ctb`/`.goo`) | **16K & 12K** |
-| **Printer set-up** | Machine-settings file upload with CRC & backups, settings profiles per print file, Flex-plate compensation (+3.0 mm) | **16K & 12K** |
-| **Safety / ops** | Password login, print alert pop-ups (foreign matter, resin level, probe/level/home failures), job history, *Return to stock firmware* button (auto-configured per target), kill switches for every module | **16K & 12K** |
+| Area | Features |
+|---|---|
+| **Live Layer Preview** | Real-time preview of the currently printing layer directly in the Status card (streaming RLE downsampler, zero extra RAM/flash wear), **Layer / 3D** toggle, full-plate zoom modal, and exact lit cross-section area (`cm²` & `%`) |
+| **Force** | Live build-plate force (grams), per-print CSV job logs, calibration wizard, auto-tare, peel peak per layer (`16K` UART `/dev/ttyS1`, `12K` native `/dev/cs1237_device` 40 Hz with spike filter) |
+| **Waits** | *Dynamic wait* (start exposure as soon as resin settles, configurable down to `0.6 s` min wait before/after, global layer switch), *gauge sync*, *Wait & heat* *(16K only)* |
+| **Exposure & Resin Profiles** | Mid-print-safe *Manual Exposure* override, *Resin Profiles* per layer thickness with optional bottom/normal **max wait before print** (fully decouples wait times from slicer settings), Z monitor, *Multi Exposure* (independent UV times per screen quadrant on both `11520×5120` 12K and `15120×6230` 16K) |
+| **Tilt** | Custom tilt speeds, two-stage release/return fix, *Dynamic lift* (starts safely from the lowest speed and ramps up while peel force stays below the limit), slow layers per file, tilt-move test tool |
+| **Heating & Mixing** | Z-axis **Resin Mixing** on all models; vat pre-heat & heating during print *(16K only)* |
+| **Camera & Files** | On-demand live view (`sgcam`, RTSP → fragmented MP4, idle by default) and 64-bit **>2 GB** dashboard file upload (`.ctb`/`.goo`) |
+| **Performance & Set-up** | CPU usage patch (`patch_cpu.py`, idle/print UI-loop sleep control + low-resin resume fix), **Flex Plate** (`+3.0 mm`) compensation, machine-settings CRC editor & backups, per-file settings profiles |
+| **Safety & Ops** | Automatic read-only stock firmware fetcher (`tools/fetch_stock.py`), password login, print alert pop-ups (foreign matter, resin level, probe/level/home failures), job history, *Return to stock firmware* button, per-module kill switches |
 
 The full documentation of every function (with screenshots) is [`docs/user_manual.html`](docs/user_manual.html).
 
