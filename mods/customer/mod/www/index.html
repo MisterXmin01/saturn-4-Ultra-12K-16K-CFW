@@ -1701,6 +1701,7 @@
  * Writes (tare, auto-tare, calibration k, heating, dynamic wait) go to sgwebd.tcl on port 8080. */
 if (location.port !== "3030") location.replace(`http://${location.hostname}:3030/customer/mod/www/index.html`);
 const $ = id => document.getElementById(id);
+const parseDec = s => { const t = String(s ?? "").trim().replace(",", "."); return /^\d*(?:\.\d+)?$/.test(t) && t !== "" && t !== "." ? Number(t) : NaN; };
 const HELPER = `http://${location.hostname}:8080`, LIVE = "/tmp/sgweb/live.json", LAYER_PGM = "/tmp/sgweb/layer.pgm", SGLOG = "/media/mmcblk0p2/sglog/", TLDIR = "/media/mmcblk0p3/.timelapse/";
 // ---------- live current-layer preview (sglayer.c -> /tmp/sgweb/layer.pgm + live.json "limg") ----------
 const LPV = {mode: (() => { try { return localStorage.getItem("sglpmode") || "layer"; } catch (e) { return "layer"; } })(),
@@ -3841,7 +3842,7 @@ function exStep(which, dir) {
   EX[k] = Math.max(0, Math.min(60, Math.round((cur + dir * 0.1) * 100) / 100)); EX[dk] = true; exRender();
 }
 for (const [id, k, d] of [["exbv", "b", "bd"], ["exnv", "n", "nd"]])
-  $(id).addEventListener("input", () => { const v = parseFloat($(id).value); EX[k] = isNaN(v) ? null : Math.max(0, Math.min(60, v)); EX[d] = true; exRender(); });
+  $(id).addEventListener("input", () => { const v = parseDec($(id).value); EX[k] = isNaN(v) ? null : Math.max(0, Math.min(60, v)); EX[d] = true; exRender(); });
 $("exbm").addEventListener("click", () => exStep("b", -1)); $("exbp").addEventListener("click", () => exStep("b", 1));
 $("exnm").addEventListener("click", () => exStep("n", -1)); $("exnp").addEventListener("click", () => exStep("n", 1));
 $("exapply").addEventListener("click", exApply); $("exrevert").addEventListener("click", exRevert);
@@ -3887,9 +3888,9 @@ function rpCheck() {                                   // -> {err, lines}
   if (!/^[A-Za-z0-9_.-]([A-Za-z0-9 _.-]{0,30}[A-Za-z0-9_.-])?$/.test(name) || /^(off|standard)$/i.test(name)) return {err: "give the resin a name (letters, digits, space, . _ -)"};
   if (!RP.rows.length) return {err: "add a thickness row"};
   for (const r of RP.rows) {
-    const um = Math.round(parseFloat(r.t) * 1000), b = Math.round(parseFloat(r.b) * 1000), n = Math.round(parseFloat(r.n) * 1000);
+    const um = Math.round(parseDec(r.t) * 1000), b = Math.round(parseDec(r.b) * 1000), n = Math.round(parseDec(r.n) * 1000);
     const wbs = (r.wb || "").trim(), wns = (r.wn || "").trim();
-    const wb = wbs === "" ? 0 : Math.round(parseFloat(wbs) * 1000), wn = wns === "" ? 0 : Math.round(parseFloat(wns) * 1000);
+    const wb = wbs === "" ? 0 : Math.round(parseDec(wbs) * 1000), wn = wns === "" ? 0 : Math.round(parseDec(wns) * 1000);
     if (!(um >= 1 && um <= 2000)) return {err: "layer thickness 0.001 to 2 mm"};
     if (![b, n].every(v => v >= 0 && v <= 60000)) return {err: "exposure times 0 to 60 s, both columns"};
     if ((wbs !== "" && !(wb >= 100 && wb <= 900000)) || (wns !== "" && !(wn >= 100 && wn <= 900000))) return {err: "wait times 0.1 to 900 s (or blank for slicer)"};
@@ -3924,7 +3925,7 @@ function rpRender() {
   $("rpcancel").disabled = !RP.dirty && !RP.isnew;
   $("rpdel").disabled = !!(RP.busy || RP.isnew || !RP.name);
   for (const tr of document.querySelectorAll("#rptab tr[data-i]")) {
-    const i = +tr.dataset.i, um = Math.round(parseFloat(RP.rows[i] && RP.rows[i].t) * 1000);
+    const i = +tr.dataset.i, um = Math.round(parseDec(RP.rows[i] && RP.rows[i].t) * 1000);
     tr.classList.toggle("cur", !!(same && job && th && Math.abs(um - th) < 2));
     tr.querySelector("[data-cn]").textContent = same && job && R.cnt[i] != null ? R.cnt[i] + " layers" : "";
   }
@@ -4060,7 +4061,7 @@ $("qmap").addEventListener("click", e => {
   const b = e.target.closest("button.sb"); if (!b || b.disabled) return;
   const i = +b.dataset.i; MX.T[i] = Math.max(0.1, Math.round((MX.T[i] + 0.1 * b.dataset.d) * 10) / 10); MX.dirty = true; mxRender(); mxSendSoon();
 });
-$("qmap").addEventListener("input", e => { const v = parseFloat(e.target.value); if (v > 0 && e.target.dataset.i !== undefined) { MX.T[+e.target.dataset.i] = v; MX.dirty = true; mxRender(); mxSendSoon(); } });
+$("qmap").addEventListener("input", e => { const v = parseDec(e.target.value); if (v > 0 && e.target.dataset.i !== undefined) { MX.T[+e.target.dataset.i] = v; MX.dirty = true; mxRender(); mxSendSoon(); } });
 $("mxclose").addEventListener("click", () => mxOpen(false));
 $("mxmorebar").addEventListener("click", () => {             // hide / show everything below the quadrants (not remembered)
   const open = $("mxmore").hidden; $("mxmore").hidden = !open;
