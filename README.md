@@ -14,6 +14,8 @@ It adds a web dashboard served by the printer itself and print-quality tools tha
 
 Download **`Saturn4Ultra-CFW-Builder.exe`** from the [**Latest GitHub Release**](https://github.com/Patrykvel/saturn-4-Ultra-12K-16K-CFW/releases/latest):
 
+![Saturn 4 Ultra CFW Builder (Windows)](docs/screenshots/windows_builder.jpg)
+
 1. Open `Saturn4Ultra-CFW-Builder.exe` and enter your printer's IP (or click **Auto-Discover LAN**).
 2. The app inspects your board revision, downloads & verifies your printer's own cached stock firmware, and builds a verified customer-only `ChituUpgrade.bin` in seconds.
 3. Click **Copy to USB & Verify MD5** to write to a FAT32 USB stick with automatic read-back MD5 verification.
