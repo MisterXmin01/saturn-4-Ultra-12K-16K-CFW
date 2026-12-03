@@ -44,8 +44,22 @@ refresh_blackholes() {
     done
 }
 
-# 7.B: our own root password for the stock telnetd (port 23)
+# 7.B: our own root password for telnetd (port 23); start telnetd if stock S50telnet did not
+# (stock rootfs omits start-stop-daemon on some builds). Off: touch /customer/mod/telnet_disable
 bind $M/shadow /etc/shadow
+if [ ! -f $M/telnet_disable ] && grep -q " /etc/shadow " /proc/mounts; then
+    if ! pidof telnetd >/dev/null 2>&1; then
+        if [ -x /usr/sbin/telnetd ]; then
+            /usr/sbin/telnetd -l /bin/login </dev/null >/dev/null 2>&1 && log "telnetd started" || log "telnetd start FAIL"
+        elif [ -x /sbin/telnetd ]; then
+            /sbin/telnetd -l /bin/login </dev/null >/dev/null 2>&1 && log "telnetd started" || log "telnetd start FAIL"
+        else
+            busybox telnetd -l /bin/login </dev/null >/dev/null 2>&1 && log "telnetd started (busybox)" || log "telnetd start FAIL"
+        fi
+    else
+        log "telnetd already running"
+    fi
+fi
 # 8.1: block Elegoo/Chitu cloud + OTA names for curl (/etc/hosts -> /config/hosts)
 bind $M/hosts /config/hosts
 # 8.1b: known cloud IPs, before Wi-Fi is up (MQTT connects ~1 s after WAN)

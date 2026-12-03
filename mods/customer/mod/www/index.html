@@ -1695,15 +1695,15 @@ if (location.port !== "3030") location.replace(`http://${location.hostname}:3030
 const $ = id => document.getElementById(id);
 const HELPER = `http://${location.hostname}:8080`, LIVE = "/tmp/sgweb/live.json", LAYER_PGM = "/tmp/sgweb/layer.pgm", SGLOG = "/media/mmcblk0p2/sglog/", TLDIR = "/media/mmcblk0p3/.timelapse/";
 // ---------- live current-layer preview (sglayer.c -> /tmp/sgweb/layer.pgm + live.json "limg") ----------
-const LP = {mode: (() => { try { return localStorage.getItem("sglpmode") || "layer"; } catch (e) { return "layer"; } })(),
-            seq: 0, fetching: false, img: null, w: 320, h: 180};
+const LPV = {mode: (() => { try { return localStorage.getItem("sglpmode") || "layer"; } catch (e) { return "layer"; } })(),
+             seq: 0, fetching: false, img: null, w: 320, h: 180};
 function lpDrawCanvas(cv, drawBorder) {
-  if (!LP.img) return;
+  if (!LPV.img) return;
   const ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-  const iw = LP.w, ih = LP.h;
+  const iw = LPV.w, ih = LPV.h;
   const off = document.createElement("canvas"); off.width = iw; off.height = ih;
-  const octx = off.getContext("2d"), id = octx.createImageData(iw, ih), d = id.data, s = LP.img;
+  const octx = off.getContext("2d"), id = octx.createImageData(iw, ih), d = id.data, s = LPV.img;
   for (let i = 0, j = 0; i < s.length; i++, j += 4) {
     const v = s[i];
     if (v) { d[j] = Math.min(255, v + 8); d[j + 1] = Math.min(255, v + 14); d[j + 2] = 255; d[j + 3] = 255; }
@@ -1719,8 +1719,8 @@ function lpDrawCanvas(cv, drawBorder) {
   if (drawBorder) { ctx.strokeStyle = "rgba(121,216,83,0.3)"; ctx.strokeRect(ox + 0.5, oy + 0.5, dw - 1, dh - 1); }
 }
 async function lpFetch(seq) {
-  if (LP.fetching) return;
-  LP.fetching = true;
+  if (LPV.fetching) return;
+  LPV.fetching = true;
   try {
     const r = await fetch(`${LAYER_PGM}?s=${seq}`, {cache: "no-store"});
     if (!r.ok) return;
@@ -1738,19 +1738,19 @@ async function lpFetch(seq) {
     if (p < buf.length && buf[p] <= 32) p++;
     const w = +tok[1], h = +tok[2];
     if (tok[0] === "P5" && w > 0 && h > 0 && p + w * h <= buf.length) {
-      LP.w = w; LP.h = h; LP.img = buf.subarray(p, p + w * h); LP.seq = seq;
+      LPV.w = w; LPV.h = h; LPV.img = buf.subarray(p, p + w * h); LPV.seq = seq;
       lpDrawCanvas($("jlayer"), true);
       if ($("lpmodal").open) lpDrawCanvas($("lpzoom"), false);
     }
-  } catch (e) {} finally { LP.fetching = false; }
+  } catch (e) {} finally { LPV.fetching = false; }
 }
 function lpRender() {
   const active = curStatus() === 1 || !!(L && L.job && L.job.active);
   const li = L && L.limg && L.limg.seq > 0 ? L.limg : null;
   const has3d = !!$("jthumb").dataset.src && $("jthumb").dataset.err !== "1";
   const canLayer = active && !!li;
-  if (canLayer && li.seq !== LP.seq) lpFetch(li.seq);
-  const showLayer = canLayer && (LP.mode !== "3d" || !has3d);
+  if (canLayer && li.seq !== LPV.seq) lpFetch(li.seq);
+  const showLayer = canLayer && (LPV.mode !== "3d" || !has3d);
   $("jlayer").hidden = !showLayer;
   $("jlbar").hidden = !showLayer;
   $("jthumb").hidden = showLayer || !has3d;
@@ -1770,12 +1770,12 @@ function lpRender() {
 }
 $("jltog").addEventListener("click", e => {
   e.stopPropagation();
-  LP.mode = LP.mode === "3d" ? "layer" : "3d";
-  try { localStorage.setItem("sglpmode", LP.mode); } catch (e) {}
+  LPV.mode = LPV.mode === "3d" ? "layer" : "3d";
+  try { localStorage.setItem("sglpmode", LPV.mode); } catch (e) {}
   lpRender();
 });
 function lpOpenZoom() {
-  if (!LP.img) return;
+  if (!LPV.img) return;
   const dlg = $("lpmodal");
   if (!dlg.open) dlg.showModal();
   lpRender();
