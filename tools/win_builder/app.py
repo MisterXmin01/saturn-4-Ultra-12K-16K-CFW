@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Saturn 4 Ultra CFW Builder — Standalone Windows GUI (English).
+"""Saturn 4 Ultra CFW Builder — Standalone Windows GUI (CFW Dark Rounded Theme).
 
 Connects to an Elegoo Saturn 4 Ultra (12K Rev A / 12K Rev B / 16K Rev A) over LAN,
 probes its hardware revision, downloads & verifies the printer's cached stock
 ChituUpgrade.bin, applies the bundled customer-volume-only binary delta patch in
 pure Python (zero WSL / Linux / external tools needed), and optionally writes
 ChituUpgrade.bin to a FAT32 USB stick with full read-back MD5 verification.
+
+If an unsupported printer/firmware revision is detected (e.g., a future 16K Rev B),
+offers a one-click read-only stock firmware + board report dumper so users can
+share their firmware dump to request porting support.
 """
 
-import ctypes
 import os
 import queue
 import shutil
@@ -17,8 +20,9 @@ import sys
 import tempfile
 import threading
 import time
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox
+
+import customtkinter as ctk
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
@@ -28,40 +32,44 @@ import core  # noqa: E402
 
 APP_TITLE = "Saturn 4 Ultra CFW Builder"
 
-# Dark modern palette matching the printer WebGUI
-BG = "#121417"
-CARD = "#1a1d22"
-CARD_ALT = "#21252c"
-BORDER = "#2d333d"
-INK = "#eef1f5"
-INK2 = "#9aa4b2"
-ACCENT = "#79d853"
-ACCENT_DARK = "#5fb83e"
-WARN = "#f0a943"
-ERR = "#f06565"
-BTN_BG = "#282e37"
-BTN_HOV = "#343c47"
+# Exact color palette sampled from mods/customer/mod/www/index.html
+BG = "#000000"
+CARD = "#1a1a1a"
+CARD2 = "#232323"
+CARD_BD = "#262626"
+LINE = "#2c2c2c"
+INPUT_BG = "#111111"
+INPUT_BD = "#3a3a3a"
+INK = "#ffffff"
+INK2 = "#b4b4b4"
+MUTED = "#8f8f8f"
+GREEN = "#79d853"
+GREEN_HOV = "#8fe36a"
+GREEN_TXT = "#0b1a05"
+ON_BG = "#1f3a17"
+ON_TXT = "#8fe36a"
+BTN_BG = "#2e2e2e"
+BTN_HOV = "#3c3c3c"
+BTN_BD = "#3f3f3f"
+BTN_DIS = "#222222"
+WARN = "#f0b429"
+WARN_HOV = "#f6c653"
+WARN_BG = "#2a2310"
+WARN_TXT = "#1a1200"
+BAD = "#ff5c5c"
+ERR_BG = "#2a1414"
+DOT_OFF = "#4e4e4e"
 
 
-def enable_windows_dpi_awareness() -> None:
-    if sys.platform != "win32":
-        return
-    try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
-        try:
-            ctypes.windll.user32.SetProcessDPIAware()
-        except Exception:
-            pass
-
-
-class CFWBuilderApp(tk.Tk):
+class CFWBuilderApp(ctk.CTk):
     def __init__(self, patches_dir: str | None = None) -> None:
-        super().__init__()
+        ctk.set_appearance_mode("dark")
+        ctk.set_default_color_theme("green")
+        super().__init__(fg_color=BG)
+
         self.title(APP_TITLE)
-        self.configure(bg=BG)
-        self.minsize(720, 680)
-        self.geometry("780x760")
+        self.minsize(780, 740)
+        self.geometry("830x800")
 
         self._q: queue.Queue = queue.Queue()
         self._busy = False
@@ -74,7 +82,6 @@ class CFWBuilderApp(tk.Tk):
         self._work_tmp = tempfile.mkdtemp(prefix="s4u_cfw_builder_")
         self._usb_drives: list[dict] = []
 
-        self._setup_styles()
         self._build_ui()
         self._load_manifest(patches_dir)
         self._refresh_usb_drives()
@@ -96,231 +103,307 @@ class CFWBuilderApp(tk.Tk):
             pass
         self.destroy()
 
-    def _setup_styles(self) -> None:
-        style = ttk.Style(self)
-        try:
-            style.theme_use("clam")
-        except Exception:
-            pass
+    # ---------- Reusable CFW-styled widgets ----------
 
-        style.configure(".", background=BG, foreground=INK, font=("Segoe UI", 10))
-        style.configure("Card.TFrame", background=CARD, relief="flat")
-        style.configure("CardTitle.TLabel", background=CARD, foreground=INK2, font=("Segoe UI", 9, "bold"))
-        style.configure("CardText.TLabel", background=CARD, foreground=INK, font=("Segoe UI", 10))
-        style.configure("Muted.TLabel", background=CARD, foreground=INK2, font=("Segoe UI", 9))
-        style.configure("Ok.TLabel", background=CARD, foreground=ACCENT, font=("Segoe UI", 10, "bold"))
-        style.configure("Warn.TLabel", background=CARD, foreground=WARN, font=("Segoe UI", 10, "bold"))
-        style.configure("Err.TLabel", background=CARD, foreground=ERR, font=("Segoe UI", 10, "bold"))
-        style.configure("Mono.TLabel", background=CARD, foreground=INK, font=("Consolas", 9))
+    def _make_card(self, parent, title: str) -> ctk.CTkFrame:
+        card = ctk.CTkFrame(
+            parent,
+            fg_color=CARD,
+            border_color=CARD_BD,
+            border_width=1,
+            corner_radius=14,
+        )
+        card.pack(fill="x", pady=(0, 10))
+        ctk.CTkLabel(
+            card,
+            text=title.upper(),
+            text_color=MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            anchor="w",
+        ).pack(fill="x", padx=16, pady=(12, 6))
+        return card
 
-        style.configure(
-            "TEntry",
-            fieldbackground=CARD_ALT,
-            foreground=INK,
-            insertcolor=INK,
-            bordercolor=BORDER,
-            lightcolor=BORDER,
-            darkcolor=BORDER,
-            padding=(8, 6),
+    def _pill_btn(
+        self,
+        parent,
+        text: str,
+        command,
+        kind: str = "secondary",
+        state: str = "normal",
+        width: int = 0,
+    ) -> ctk.CTkButton:
+        if kind == "primary":
+            fg, hov, txt, bw, bc = GREEN, GREEN_HOV, GREEN_TXT, 0, GREEN
+        elif kind == "warn":
+            fg, hov, txt, bw, bc = WARN, WARN_HOV, WARN_TXT, 0, WARN
+        else:
+            fg, hov, txt, bw, bc = BTN_BG, BTN_HOV, INK, 1, BTN_BD
+        kw = dict(
+            text=text,
+            command=command,
+            fg_color=fg,
+            hover_color=hov,
+            text_color=txt,
+            text_color_disabled="#666666",
+            border_width=bw,
+            border_color=bc,
+            corner_radius=18,
+            height=36,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            state=state,
         )
-        style.configure(
-            "TCombobox",
-            fieldbackground=CARD_ALT,
-            background=BTN_BG,
-            foreground=INK,
-            arrowcolor=INK,
-            bordercolor=BORDER,
-            padding=(6, 5),
-        )
-        style.map(
-            "TCombobox",
-            fieldbackground=[("readonly", CARD_ALT)],
-            selectbackground=[("readonly", CARD_ALT)],
-            selectforeground=[("readonly", INK)],
-        )
+        if width > 0:
+            kw["width"] = width
+        return ctk.CTkButton(parent, **kw)
 
-        style.configure(
-            "Secondary.TButton",
-            background=BTN_BG,
-            foreground=INK,
-            bordercolor=BORDER,
-            padding=(12, 6),
-            font=("Segoe UI", 9, "bold"),
+    def _status_chip(self, parent, label: str) -> ctk.CTkLabel:
+        chip = ctk.CTkFrame(parent, fg_color="transparent")
+        chip.pack(side="left", padx=(0, 14))
+        dot = ctk.CTkLabel(
+            chip,
+            text="●",
+            text_color=DOT_OFF,
+            font=ctk.CTkFont(size=12),
+            width=14,
         )
-        style.map(
-            "Secondary.TButton",
-            background=[("active", BTN_HOV), ("disabled", CARD_ALT)],
-            foreground=[("disabled", "#66707d")],
-        )
-
-        style.configure(
-            "Primary.TButton",
-            background=ACCENT,
-            foreground="#0e140b",
-            bordercolor=ACCENT_DARK,
-            padding=(14, 7),
-            font=("Segoe UI", 10, "bold"),
-        )
-        style.map(
-            "Primary.TButton",
-            background=[("active", "#8ee26b"), ("disabled", "#2e3b2a")],
-            foreground=[("disabled", "#687863")],
-        )
-
-        style.configure(
-            "Horizontal.TProgressbar",
-            troughcolor=CARD_ALT,
-            background=ACCENT,
-            bordercolor=BORDER,
-            lightcolor=ACCENT,
-            darkcolor=ACCENT,
-            thickness=10,
-        )
-
-    def _card(self, parent, title: str) -> ttk.Frame:
-        outer = tk.Frame(parent, bg=CARD, highlightbackground=BORDER, highlightthickness=1, bd=0)
-        outer.pack(fill="x", pady=(0, 10))
-        inner = ttk.Frame(outer, style="Card.TFrame", padding=(14, 10))
-        inner.pack(fill="x")
-        ttk.Label(inner, text=title.upper(), style="CardTitle.TLabel").pack(anchor="w", pady=(0, 6))
-        return inner
+        dot.pack(side="left")
+        ctk.CTkLabel(
+            chip,
+            text=label,
+            text_color=INK2,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+        ).pack(side="left", padx=(3, 0))
+        return dot
 
     def _build_ui(self) -> None:
-        wrap = tk.Frame(self, bg=BG)
-        wrap.pack(fill="both", expand=True, padx=16, pady=14)
+        wrap = ctk.CTkFrame(self, fg_color=BG)
+        wrap.pack(fill="both", expand=True, padx=18, pady=14)
 
-        # Header
-        hdr = tk.Frame(wrap, bg=BG)
-        hdr.pack(fill="x", pady=(0, 10))
-        tk.Label(
-            hdr, text=APP_TITLE, bg=BG, fg=INK, font=("Segoe UI", 16, "bold")
+        # Header + CFW status chips
+        hdr = ctk.CTkFrame(wrap, fg_color="transparent")
+        hdr.pack(fill="x", pady=(0, 4))
+        ctk.CTkLabel(
+            hdr,
+            text=APP_TITLE,
+            text_color=INK,
+            font=ctk.CTkFont(family="Segoe UI", size=20, weight="bold"),
         ).pack(side="left")
-        self.lbl_release = tk.Label(
-            hdr, text="Loading patches...", bg=CARD, fg=ACCENT,
-            font=("Segoe UI", 9, "bold"), padx=10, pady=4,
-            highlightbackground=BORDER, highlightthickness=1,
-        )
-        self.lbl_release.pack(side="right")
 
-        # Step 1: Connect to Printer / Local Stock File
-        c1 = self._card(wrap, "1. Printer Connection (or Local Stock Firmware)")
-        row1 = ttk.Frame(c1, style="Card.TFrame")
-        row1.pack(fill="x")
-        ttk.Label(row1, text="Printer IP:", style="CardText.TLabel").pack(side="left", padx=(0, 8))
-        self.var_ip = tk.StringVar()
-        self.ent_ip = ttk.Entry(row1, textvariable=self.var_ip, width=20)
+        self.badge_release = ctk.CTkLabel(
+            hdr,
+            text="Loading patches...",
+            fg_color=ON_BG,
+            text_color=ON_TXT,
+            corner_radius=12,
+            padx=12,
+            pady=4,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+        )
+        self.badge_release.pack(side="right")
+
+        chips = ctk.CTkFrame(wrap, fg_color="transparent")
+        chips.pack(fill="x", pady=(0, 10))
+        self.dot_printer = self._status_chip(chips, "Printer")
+        self.dot_patches = self._status_chip(chips, "Patches")
+        self.dot_usb = self._status_chip(chips, "FAT32 USB")
+
+        # ---------- Card 1: Printer Connection ----------
+        c1 = self._make_card(wrap, "1. Printer Connection (or Local Stock Firmware)")
+        r1 = ctk.CTkFrame(c1, fg_color="transparent")
+        r1.pack(fill="x", padx=16, pady=(0, 10))
+
+        ctk.CTkLabel(
+            r1, text="Printer IP", text_color=INK2, font=ctk.CTkFont(family="Segoe UI", size=12)
+        ).pack(side="left", padx=(0, 8))
+
+        self.var_ip = ctk.StringVar()
+        self.ent_ip = ctk.CTkEntry(
+            r1,
+            textvariable=self.var_ip,
+            placeholder_text="192.168.1.42",
+            fg_color=INPUT_BG,
+            border_color=INPUT_BD,
+            border_width=1,
+            text_color=INK,
+            corner_radius=12,
+            height=36,
+            width=165,
+            font=ctk.CTkFont(family="Consolas", size=13),
+        )
         self.ent_ip.pack(side="left", padx=(0, 8))
         self.ent_ip.bind("<Return>", lambda _e: self._on_probe())
 
-        self.btn_check = ttk.Button(row1, text="Connect & Check", style="Primary.TButton", command=self._on_probe)
+        self.btn_check = self._pill_btn(r1, "Connect & Check", self._on_probe, kind="primary")
         self.btn_check.pack(side="left", padx=(0, 6))
-        self.btn_discover = ttk.Button(row1, text="Auto-Discover LAN", style="Secondary.TButton", command=self._on_discover)
+        self.btn_discover = self._pill_btn(r1, "Auto-Discover LAN", self._on_discover)
         self.btn_discover.pack(side="left", padx=(0, 6))
-        self.btn_local = ttk.Button(row1, text="Use Local Stock .bin...", style="Secondary.TButton", command=self._on_pick_local)
+        self.btn_local = self._pill_btn(r1, "Local Stock .bin...", self._on_pick_local)
         self.btn_local.pack(side="right")
 
-        # Detected printer summary
-        info_grid = tk.Frame(c1, bg=CARD_ALT, highlightbackground=BORDER, highlightthickness=1)
-        info_grid.pack(fill="x", pady=(10, 0))
-        ig = tk.Frame(info_grid, bg=CARD_ALT)
-        ig.pack(fill="x", padx=10, pady=8)
+        # Detected printer info box
+        self.info_box = ctk.CTkFrame(
+            c1, fg_color=CARD2, border_color=LINE, border_width=1, corner_radius=12
+        )
+        self.info_box.pack(fill="x", padx=16, pady=(0, 12))
 
-        self.lbl_status = tk.Label(
-            ig,
+        self.lbl_status = ctk.CTkLabel(
+            self.info_box,
             text="Enter your printer's IP address (or click Auto-Discover LAN) to inspect its firmware.",
-            bg=CARD_ALT, fg=INK2, font=("Segoe UI", 10), anchor="w", justify="left",
+            text_color=INK2,
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            anchor="w",
+            justify="left",
+            wraplength=730,
         )
-        self.lbl_status.pack(fill="x")
-        self.lbl_details = tk.Label(
-            ig, text="", bg=CARD_ALT, fg=INK2, font=("Consolas", 9), anchor="w", justify="left"
-        )
-        self.lbl_details.pack(fill="x", pady=(3, 0))
+        self.lbl_status.pack(fill="x", padx=12, pady=(10, 2))
 
-        self.btn_report = ttk.Button(
-            c1, text="Save Read-Only Board Report...", style="Secondary.TButton", command=self._on_board_report
+        self.lbl_details = ctk.CTkLabel(
+            self.info_box,
+            text="",
+            text_color=INK2,
+            font=ctk.CTkFont(family="Consolas", size=11),
+            anchor="w",
+            justify="left",
+            wraplength=730,
         )
-        # Packed only when an unsupported printer is detected
+        self.lbl_details.pack(fill="x", padx=12, pady=(0, 10))
 
-        # Step 2: Download & Build CFW
-        c2 = self._card(wrap, "2. Download Stock Firmware & Build Verified CFW")
-        row2 = ttk.Frame(c2, style="Card.TFrame")
-        row2.pack(fill="x")
-        self.btn_build = ttk.Button(
-            row2,
-            text="Download Stock & Build CFW",
-            style="Primary.TButton",
-            command=self._on_build,
-            state="disabled",
+        # Unsupported revision action bar (shown only when an unknown board/FW is detected)
+        self.unsup_bar = ctk.CTkFrame(c1, fg_color="transparent")
+        self.btn_dump_fw = self._pill_btn(
+            self.unsup_bar,
+            "Dump Stock Firmware & Report (for Porting)",
+            self._on_dump_unsupported,
+            kind="warn",
+        )
+        self.btn_dump_fw.pack(side="left", padx=(0, 8))
+        self.btn_report = self._pill_btn(
+            self.unsup_bar, "Save Report Only...", self._on_board_report, kind="secondary"
+        )
+        self.btn_report.pack(side="left")
+
+        # ---------- Card 2: Download & Build CFW ----------
+        c2 = self._make_card(wrap, "2. Download Stock Firmware & Build Verified CFW")
+        r2 = ctk.CTkFrame(c2, fg_color="transparent")
+        r2.pack(fill="x", padx=16, pady=(0, 10))
+
+        self.btn_build = self._pill_btn(
+            r2, "Download Stock & Build CFW", self._on_build, kind="primary", state="disabled"
         )
         self.btn_build.pack(side="left")
-        self.btn_cancel = ttk.Button(
-            row2, text="Cancel", style="Secondary.TButton", command=self._on_cancel, state="disabled"
+
+        self.btn_cancel = self._pill_btn(
+            r2, "Cancel", self._on_cancel, kind="secondary", state="disabled"
         )
         self.btn_cancel.pack(side="left", padx=(8, 0))
-        self.lbl_prog = ttk.Label(row2, text="Waiting for supported printer...", style="Muted.TLabel")
+
+        self.lbl_prog = ctk.CTkLabel(
+            r2,
+            text="Waiting for supported printer...",
+            text_color=MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+        )
         self.lbl_prog.pack(side="right")
 
-        self.pbar = ttk.Progressbar(c2, mode="determinate", maximum=100.0)
-        self.pbar.pack(fill="x", pady=(10, 0))
-
-        # Step 3: Output & Safe FAT32 USB Copy
-        c3 = self._card(wrap, "3. Save or Flash to FAT32 USB Stick (MD5 Verified)")
-        self.lbl_out = ttk.Label(
-            c3,
-            text="Build a CFW image first. The output replaces ONLY the customer partition (bootloader, kernel & rootfs stay stock).",
-            style="Muted.TLabel",
-            wraplength=700,
+        self.pbar = ctk.CTkProgressBar(
+            c2,
+            fg_color=CARD2,
+            progress_color=GREEN,
+            corner_radius=8,
+            height=10,
         )
-        self.lbl_out.pack(anchor="w", pady=(0, 8))
+        self.pbar.set(0.0)
+        self.pbar.pack(fill="x", padx=16, pady=(0, 14))
 
-        usb_row = ttk.Frame(c3, style="Card.TFrame")
-        usb_row.pack(fill="x", pady=(0, 8))
-        ttk.Label(usb_row, text="USB Drive (FAT32):", style="CardText.TLabel").pack(side="left", padx=(0, 8))
-        self.var_usb = tk.StringVar()
-        self.cmb_usb = ttk.Combobox(usb_row, textvariable=self.var_usb, state="readonly", width=34)
-        self.cmb_usb.pack(side="left", padx=(0, 6))
-        self.btn_usb_ref = ttk.Button(usb_row, text="Refresh", style="Secondary.TButton", command=self._refresh_usb_drives)
-        self.btn_usb_ref.pack(side="left", padx=(0, 6))
-        self.btn_usb_write = ttk.Button(
-            usb_row, text="Copy to USB & Verify MD5", style="Primary.TButton", command=self._on_write_usb, state="disabled"
+        # ---------- Card 3: Output & Safe FAT32 USB Copy ----------
+        c3 = self._make_card(wrap, "3. Save or Flash to FAT32 USB Stick (MD5 Verified)")
+
+        self.lbl_out = ctk.CTkLabel(
+            c3,
+            text="Build a CFW image first. Only the customer volume is modified (bootloader, kernel & rootfs stay stock).",
+            text_color=MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+            anchor="w",
+            justify="left",
+            wraplength=740,
+        )
+        self.lbl_out.pack(fill="x", padx=16, pady=(0, 10))
+
+        usb_row = ctk.CTkFrame(c3, fg_color="transparent")
+        usb_row.pack(fill="x", padx=16, pady=(0, 10))
+
+        ctk.CTkLabel(
+            usb_row, text="USB Drive", text_color=INK2, font=ctk.CTkFont(family="Segoe UI", size=12)
+        ).pack(side="left", padx=(0, 8))
+
+        self.var_usb = ctk.StringVar(value="(No removable USB drives detected)")
+        self.opt_usb = ctk.CTkOptionMenu(
+            usb_row,
+            variable=self.var_usb,
+            values=["(No removable USB drives detected)"],
+            fg_color=INPUT_BG,
+            button_color=BTN_BG,
+            button_hover_color=BTN_HOV,
+            dropdown_fg_color=CARD2,
+            dropdown_hover_color=BTN_HOV,
+            text_color=INK,
+            corner_radius=14,
+            height=36,
+            width=310,
+            font=ctk.CTkFont(family="Segoe UI", size=12),
+        )
+        self.opt_usb.pack(side="left", padx=(0, 8))
+
+        self.btn_usb_ref = self._pill_btn(usb_row, "Refresh", self._refresh_usb_drives)
+        self.btn_usb_ref.pack(side="left", padx=(0, 8))
+
+        self.btn_usb_write = self._pill_btn(
+            usb_row, "Copy to USB & Verify MD5", self._on_write_usb, kind="primary", state="disabled"
         )
         self.btn_usb_write.pack(side="right")
 
-        save_row = ttk.Frame(c3, style="Card.TFrame")
-        save_row.pack(fill="x")
-        self.btn_save_as = ttk.Button(
-            save_row, text="Save ChituUpgrade.bin As...", style="Secondary.TButton", command=self._on_save_as, state="disabled"
+        save_row = ctk.CTkFrame(c3, fg_color="transparent")
+        save_row.pack(fill="x", padx=16, pady=(0, 8))
+
+        self.btn_save_as = self._pill_btn(
+            save_row, "Save ChituUpgrade.bin As...", self._on_save_as, state="disabled"
         )
         self.btn_save_as.pack(side="left", padx=(0, 8))
-        self.btn_copy_md5 = ttk.Button(
-            save_row, text="Copy MD5", style="Secondary.TButton", command=self._on_copy_md5, state="disabled"
+        self.btn_copy_md5 = self._pill_btn(
+            save_row, "Copy MD5", self._on_copy_md5, state="disabled"
         )
         self.btn_copy_md5.pack(side="left", padx=(0, 8))
-        self.btn_open_dir = ttk.Button(
-            save_row, text="Open Output Folder", style="Secondary.TButton", command=self._on_open_dir, state="disabled"
+        self.btn_open_dir = self._pill_btn(
+            save_row, "Open Output Folder", self._on_open_dir, state="disabled"
         )
         self.btn_open_dir.pack(side="left")
 
-        self.lbl_post = ttk.Label(
+        ctk.CTkLabel(
             c3,
-            text="After USB flashing finishes, always perform a full physical power cycle (power switch OFF, then ON). Future CFW updates can be installed directly from WebGUI Settings -> Update CFW.",
-            style="Muted.TLabel",
-            wraplength=700,
-        )
-        self.lbl_post.pack(anchor="w", pady=(8, 0))
+            text="After USB flashing finishes, always perform a full physical power cycle (switch OFF, then ON). Future updates can be installed directly via WebGUI Settings -> Update CFW.",
+            text_color=MUTED,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+            anchor="w",
+            justify="left",
+            wraplength=740,
+        ).pack(fill="x", padx=16, pady=(2, 12))
 
-        # Log panel
-        c4 = self._card(wrap, "Activity Log")
-        log_wrap = tk.Frame(c4, bg=CARD_ALT, highlightbackground=BORDER, highlightthickness=1)
-        log_wrap.pack(fill="both", expand=True)
-        self.txt_log = tk.Text(
-            log_wrap, height=8, bg=CARD_ALT, fg=INK2, insertbackground=INK,
-            font=("Consolas", 9), relief="flat", bd=6, state="disabled", wrap="word",
+        # ---------- Card 4: Activity Log ----------
+        c4 = self._make_card(wrap, "Activity Log")
+        c4.pack(fill="both", expand=True, pady=(0, 0))
+        self.txt_log = ctk.CTkTextbox(
+            c4,
+            fg_color=INPUT_BG,
+            border_color=LINE,
+            border_width=1,
+            text_color=INK2,
+            corner_radius=12,
+            font=ctk.CTkFont(family="Consolas", size=11),
+            height=130,
+            state="disabled",
+            wrap="word",
         )
-        sb = ttk.Scrollbar(log_wrap, orient="vertical", command=self.txt_log.yview)
-        self.txt_log.configure(yscrollcommand=sb.set)
-        sb.pack(side="right", fill="y")
-        self.txt_log.pack(side="left", fill="both", expand=True)
+        self.txt_log.pack(fill="both", expand=True, padx=16, pady=(0, 14))
 
     # ---------- Helpers & queue dispatch ----------
 
@@ -339,6 +422,8 @@ class CFWBuilderApp(tk.Tk):
         self.btn_discover.configure(state=st)
         self.btn_local.configure(state=st)
         self.btn_usb_ref.configure(state=st)
+        self.btn_dump_fw.configure(state=st)
+        self.btn_report.configure(state=st)
         self.btn_cancel.configure(state="normal" if (busy and cancellable) else "disabled")
         if busy:
             self.btn_build.configure(state="disabled")
@@ -364,6 +449,7 @@ class CFWBuilderApp(tk.Tk):
         self.btn_open_dir.configure(state="normal" if has_out else "disabled")
         has_fat32 = any(d["is_fat32"] for d in self._usb_drives)
         self.btn_usb_write.configure(state="normal" if (has_out and has_fat32) else "disabled")
+        self.dot_usb.configure(text_color=GREEN if has_fat32 else DOT_OFF)
 
     def _load_manifest(self, patches_dir: str | None) -> None:
         try:
@@ -371,10 +457,12 @@ class CFWBuilderApp(tk.Tk):
             targets = self._manifest.get("targets", [])
             tag = self._manifest.get("release_tag", "CFW")
             names = ", ".join(t["target_id"] for t in targets)
-            self.lbl_release.configure(text=f"{tag} · {len(targets)} targets")
+            self.badge_release.configure(text=f"{tag} · {len(targets)} targets", fg_color=ON_BG, text_color=ON_TXT)
+            self.dot_patches.configure(text_color=GREEN)
             self._log(f"Loaded patch manifest ({tag}, built {self._manifest.get('built_utc', '')}): {names}")
         except Exception as e:
-            self.lbl_release.configure(text="No patches bundled", fg=ERR)
+            self.badge_release.configure(text="No patches bundled", fg_color=ERR_BG, text_color=BAD)
+            self.dot_patches.configure(text_color=BAD)
             self._log(f"ERROR loading patches: {e}")
             messagebox.showerror(APP_TITLE, f"Could not load CFW patch manifest:\n{e}", parent=self)
 
@@ -386,7 +474,7 @@ class CFWBuilderApp(tk.Tk):
                     self._log(payload)
                 elif kind == "prog":
                     frac, text = payload
-                    self.pbar["value"] = max(0.0, min(100.0, frac * 100.0))
+                    self.pbar.set(max(0.0, min(1.0, frac)))
                     self.lbl_prog.configure(text=text)
                 elif kind == "done":
                     fn, arg = payload
@@ -408,11 +496,22 @@ class CFWBuilderApp(tk.Tk):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _open_folder(self, folder: str) -> None:
+        try:
+            if sys.platform == "win32":
+                os.startfile(folder)  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", folder])
+            else:
+                subprocess.Popen(["xdg-open", folder])
+        except Exception as e:
+            self._log(f"Could not open folder: {e}")
+
     # ---------- Step 1: Discover / Probe / Local Stock ----------
 
     def _on_discover(self) -> None:
         self._log("Scanning local network for Elegoo Saturn 4 Ultra printers (SDCP UDP :3000)...")
-        self.pbar["value"] = 0
+        self.pbar.set(0.0)
         self.lbl_prog.configure(text="Scanning LAN...")
 
         def task():
@@ -446,31 +545,33 @@ class CFWBuilderApp(tk.Tk):
         self._run_bg(task, done)
 
     def _pick_discovered_dialog(self, printers: list[dict]) -> None:
-        dlg = tk.Toplevel(self)
+        dlg = ctk.CTkToplevel(self)
         dlg.title("Select Printer")
-        dlg.configure(bg=BG)
+        dlg.configure(fg_color=BG)
+        dlg.geometry("460x280")
         dlg.transient(self)
         dlg.grab_set()
-        tk.Label(dlg, text="Select a printer found on your network:", bg=BG, fg=INK, font=("Segoe UI", 10, "bold")).pack(
-            padx=14, pady=(12, 8), anchor="w"
-        )
-        lb = tk.Listbox(dlg, bg=CARD_ALT, fg=INK, font=("Consolas", 10), width=52, height=min(8, len(printers)))
+
+        ctk.CTkLabel(
+            dlg,
+            text="Select a printer found on your network:",
+            text_color=INK,
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+        ).pack(padx=16, pady=(14, 10), anchor="w")
+
+        box = ctk.CTkScrollableFrame(dlg, fg_color=CARD, corner_radius=12)
+        box.pack(fill="both", expand=True, padx=16, pady=(0, 12))
+
         for p in printers:
-            lb.insert("end", f"{p['ip']:<16}  {p['name']} ({p['fw'] or 'unknown FW'})")
-        lb.selection_set(0)
-        lb.pack(padx=14, pady=4, fill="both", expand=True)
+            label = f"{p['ip']}   ·   {p['name']} ({p['fw'] or 'unknown FW'})"
+            self._pill_btn(
+                box,
+                label,
+                lambda ip=p["ip"]: (self.var_ip.set(ip), dlg.destroy(), self._on_probe()),
+                kind="secondary",
+            ).pack(fill="x", pady=4, padx=4)
 
-        def choose():
-            sel = lb.curselection()
-            if sel:
-                self.var_ip.set(printers[sel[0]]["ip"])
-                dlg.destroy()
-                self._on_probe()
-
-        bf = tk.Frame(dlg, bg=BG)
-        bf.pack(fill="x", padx=14, pady=12)
-        ttk.Button(bf, text="Select", style="Primary.TButton", command=choose).pack(side="right")
-        ttk.Button(bf, text="Cancel", style="Secondary.TButton", command=dlg.destroy).pack(side="right", padx=(0, 8))
+        self._pill_btn(dlg, "Cancel", dlg.destroy, kind="secondary").pack(pady=(0, 12))
 
     def _on_probe(self) -> None:
         ip = self.var_ip.get().strip()
@@ -479,7 +580,8 @@ class CFWBuilderApp(tk.Tk):
             return
         self._local_stock = None
         self._probe = None
-        self.btn_report.pack_forget()
+        self.unsup_bar.pack_forget()
+        self.dot_printer.configure(text_color=WARN)
         self._log(f"Connecting to {ip}:3030 (read-only probe)...")
         self.lbl_prog.configure(text=f"Probing {ip}...")
 
@@ -491,7 +593,9 @@ class CFWBuilderApp(tk.Tk):
             self._set_busy(False)
             self.lbl_prog.configure(text="Ready")
             if not ok:
-                self.lbl_status.configure(text=f"Connection failed: {data}", fg=ERR)
+                self.dot_printer.configure(text_color=BAD)
+                self.info_box.configure(fg_color=ERR_BG, border_color="#5a2626")
+                self.lbl_status.configure(text=f"Connection failed: {data}", text_color=BAD)
                 self.lbl_details.configure(text="")
                 self._log(f"Probe failed: {data}")
                 return
@@ -502,27 +606,38 @@ class CFWBuilderApp(tk.Tk):
             sz_mb = f"{data['stock_size'] / (1024*1024):.1f} MB" if data["stock_size"] else "unknown"
 
             if t:
+                self.dot_printer.configure(text_color=GREEN)
+                self.info_box.configure(fg_color=ON_BG, border_color="#355e28")
                 self.lbl_status.configure(
-                    text=f"Supported printer detected: {t['label']}", fg=ACCENT
+                    text=f"Supported printer detected: {t['label']}", text_color=ON_TXT
                 )
                 self.lbl_details.configure(
                     text=(
                         f"Target: {t['target_id']}   Board: {data['board']}   Stock FW: {data['stock_version']}\n"
                         f"Status: {cfw_note}   Cached stock image: {sz_mb} (ready to download)"
                     ),
-                    fg=INK,
+                    text_color=INK,
                 )
                 self.btn_build.configure(text=f"Download Stock & Build CFW ({t['target_id']})")
                 self._log(f"Matched supported target {t['target_id']} ({t['label']}); {cfw_note}.")
             else:
+                self.dot_printer.configure(text_color=WARN)
+                self.info_box.configure(fg_color=WARN_BG, border_color="#5e4a18")
                 reason = data["error"] or f"Unsupported board/firmware ({data['board'] or '?'} / {data['stock_version'] or '?'})."
-                self.lbl_status.configure(text=f"Cannot build CFW automatically: {reason}", fg=WARN)
-                self.lbl_details.configure(
-                    text="To request support for this hardware revision, save a read-only board report and attach it to a GitHub issue.",
-                    fg=INK2,
+                self.lbl_status.configure(
+                    text=f"Unsupported revision detected: {reason}", text_color=WARN
                 )
-                self.btn_report.pack(anchor="w", pady=(8, 0))
-                self._log(f"Unsupported or missing stock cache: {reason}")
+                self.lbl_details.configure(
+                    text=(
+                        f"Board: {data['board'] or 'unknown'}   Stock FW: {data['stock_version'] or 'unknown'}   "
+                        f"Cached stock image: {sz_mb}\n"
+                        "Click 'Dump Stock Firmware & Report' below to save the untouched stock image and board report so you can send them for porting support."
+                    ),
+                    text_color=INK2,
+                )
+                self.btn_dump_fw.configure(state="normal" if data.get("has_stock_cache") else "disabled")
+                self.unsup_bar.pack(fill="x", padx=16, pady=(0, 12))
+                self._log(f"Unsupported revision ({data['board'] or '?'} / {data['stock_version'] or '?'}) — ready to dump stock firmware for porting.")
             self._sync_action_buttons()
 
         self._run_bg(task, done)
@@ -539,7 +654,7 @@ class CFWBuilderApp(tk.Tk):
             return
         self._probe = None
         self._local_stock = None
-        self.btn_report.pack_forget()
+        self.unsup_bar.pack_forget()
         self._log(f"Checking local stock image: {path}")
 
         def task():
@@ -550,40 +665,109 @@ class CFWBuilderApp(tk.Tk):
         def done(res):
             ok, data = res
             self._set_busy(False)
-            self.pbar["value"] = 0
+            self.pbar.set(0.0)
             self.lbl_prog.configure(text="Ready")
             if not ok:
-                self.lbl_status.configure(text=f"Invalid stock file: {data}", fg=ERR)
+                self.dot_printer.configure(text_color=BAD)
+                self.info_box.configure(fg_color=ERR_BG, border_color="#5a2626")
+                self.lbl_status.configure(text=f"Invalid stock file: {data}", text_color=BAD)
                 self.lbl_details.configure(text="")
                 self._log(f"Local stock check failed: {data}")
                 return
             self._local_stock = data
             t = data.get("matched_target")
             if t:
-                self.lbl_status.configure(text=f"Verified stock image: {t['label']}", fg=ACCENT)
+                self.dot_printer.configure(text_color=GREEN)
+                self.info_box.configure(fg_color=ON_BG, border_color="#355e28")
+                self.lbl_status.configure(text=f"Verified stock image: {t['label']}", text_color=ON_TXT)
                 self.lbl_details.configure(
                     text=(
                         f"Target: {t['target_id']}   Board: {data['board']}   Stock FW: {data['stock_version']}\n"
                         f"File: {os.path.basename(data['path'])}   MD5: {data['md5']}"
                     ),
-                    fg=INK,
+                    text_color=INK,
                 )
                 self.btn_build.configure(text=f"Build CFW ({t['target_id']})")
                 self._log(f"Verified local stock file for {t['target_id']} (MD5 {data['md5']}).")
             else:
+                self.dot_printer.configure(text_color=WARN)
+                self.info_box.configure(fg_color=WARN_BG, border_color="#5e4a18")
                 self.lbl_status.configure(
                     text=f"Unrecognized stock firmware ({data['board'] or '?'} / {data['stock_version'] or '?'}).",
-                    fg=WARN,
+                    text_color=WARN,
                 )
                 self.lbl_details.configure(
                     text=f"MD5: {data['md5']}   Size: {data['size']:,} bytes\n"
                     "Only verified stock images for supported revisions are accepted.",
-                    fg=INK2,
+                    text_color=INK2,
                 )
                 self._log(f"Local stock image did not match any supported target (MD5 {data['md5']}).")
             self._sync_action_buttons()
 
         self._run_bg(task, done)
+
+    # ---------- Unsupported Printer: Dump Stock Firmware + Board Report ----------
+
+    def _on_dump_unsupported(self) -> None:
+        if not self._probe:
+            return
+        ip = self._probe["ip"]
+        board = self._probe.get("board") or "unknown"
+        ver = self._probe.get("stock_version") or "unknown"
+        dl = os.path.join(os.path.expanduser("~"), "Downloads")
+        base = dl if os.path.isdir(dl) else os.path.expanduser("~")
+        default_dir = os.path.join(base, f"Saturn4Ultra-Dump_{board}_{ver}")
+
+        chosen = filedialog.askdirectory(
+            title="Choose Folder to Save Stock Firmware Dump & Board Report",
+            initialdir=base,
+            parent=self,
+        )
+        out_dir = os.path.join(chosen, f"Saturn4Ultra-Dump_{board}_{ver}") if chosen else default_dir
+        if not chosen:
+            return
+
+        self.pbar.set(0.0)
+        self._log(f"Dumping untouched stock firmware & board report from {ip} ({board} / {ver})...")
+
+        def task():
+            return core.dump_unsupported_firmware(
+                ip,
+                out_dir,
+                board=board,
+                stock_version=ver,
+                progress_cb=lambda f, m: self._q.put(("prog", (f, m))),
+                cancel_check=lambda: self._cancel_flag,
+            )
+
+        def done(res):
+            ok, data = res
+            self._set_busy(False)
+            if not ok:
+                self.pbar.set(0.0)
+                self.lbl_prog.configure(text="Dump failed")
+                self._log(f"Firmware dump failed: {data}")
+                if not isinstance(data, InterruptedError):
+                    messagebox.showerror(APP_TITLE, f"Firmware dump failed:\n\n{data}", parent=self)
+                return
+            self.pbar.set(1.0)
+            self.lbl_prog.configure(text="Stock firmware dumped OK")
+            self._log(
+                f"DUMP COMPLETE: {data['bin_path']} ({data['size']:,} B, MD5 {data['md5']}) + {os.path.basename(data['report_path'])}"
+            )
+            self._open_folder(data["out_dir"])
+            messagebox.showinfo(
+                APP_TITLE,
+                "Untouched stock firmware and board report saved successfully!\n\n"
+                f"Folder: {data['out_dir']}\n"
+                f"Firmware: {data['bin_name']} ({data['size']:,} bytes)\n"
+                f"MD5: {data['md5']}\n"
+                f"Report: {os.path.basename(data['report_path'])}\n\n"
+                "You can share these files with the project maintainer to request CFW support for this printer revision.",
+                parent=self,
+            )
+
+        self._run_bg(task, done, cancellable=True)
 
     def _on_board_report(self) -> None:
         if not self._probe:
@@ -606,7 +790,7 @@ class CFWBuilderApp(tk.Tk):
         def done(res):
             ok, data = res
             self._set_busy(False)
-            self.pbar["value"] = 100 if ok else 0
+            self.pbar.set(1.0 if ok else 0.0)
             if ok:
                 self._log(f"Board report saved to {data}")
                 messagebox.showinfo(APP_TITLE, f"Board report saved to:\n{data}", parent=self)
@@ -641,7 +825,7 @@ class CFWBuilderApp(tk.Tk):
         out_cfw = os.path.join(out_dir, "ChituUpgrade.bin")
         stock_backup = os.path.join(out_dir, f"stock_backup_{tid}_{target['stock_version']}.bin")
 
-        self.pbar["value"] = 0
+        self.pbar.set(0.0)
         self._built = None
         self._log(f"Starting CFW build for {tid} ({target['label']})...")
 
@@ -649,7 +833,6 @@ class CFWBuilderApp(tk.Tk):
             os.makedirs(out_dir, exist_ok=True)
             if from_printer:
                 ip = self._probe["ip"]
-                # Reuse already-verified backup if present on disk!
                 stock_path = stock_backup
                 reuse = False
                 if os.path.isfile(stock_path) and os.path.getsize(stock_path) == target["stock_size"]:
@@ -690,13 +873,11 @@ class CFWBuilderApp(tk.Tk):
                 self._patches_dir,
                 progress_cb=lambda f, m: self._q.put(("prog", (base_frac + (1.0 - base_frac) * f, m))),
             )
-            # Also copy the matching WebGUI update .tar.gz alongside ChituUpgrade.bin if present
             web_name = target.get("webgui_update_file")
             if web_name:
                 web_src = os.path.join(self._patches_dir, web_name)
                 if os.path.isfile(web_src):
                     shutil.copy2(web_src, os.path.join(out_dir, web_name))
-            # Write MD5SUMS next to ChituUpgrade.bin
             with open(os.path.join(out_dir, "MD5SUMS"), "w", encoding="utf-8") as mf:
                 mf.write(f"{res['md5']}  ChituUpgrade.bin\n")
             return res
@@ -705,7 +886,7 @@ class CFWBuilderApp(tk.Tk):
             ok, data = res
             self._set_busy(False)
             if not ok:
-                self.pbar["value"] = 0
+                self.pbar.set(0.0)
                 self.lbl_prog.configure(text="Failed")
                 self._log(f"Build error: {data}")
                 if not isinstance(data, InterruptedError):
@@ -713,7 +894,7 @@ class CFWBuilderApp(tk.Tk):
                 return
 
             self._built = data
-            self.pbar["value"] = 100
+            self.pbar.set(1.0)
             self.lbl_prog.configure(text="Build complete & verified")
             pw_hint = self._manifest.get("default_password_hint", "")
             self.lbl_out.configure(
@@ -722,7 +903,7 @@ class CFWBuilderApp(tk.Tk):
                     f"Target: {data['label']}   Size: {data['size']:,} B   MD5: {data['md5']}"
                     + (f"\nInitial dashboard password: {pw_hint}" if pw_hint else "")
                 ),
-                style="Ok.TLabel",
+                text_color=ON_TXT,
             )
             self._log(f"SUCCESS: {data['path']} ({data['size']:,} B, MD5 {data['md5']})")
             self._refresh_usb_drives()
@@ -740,24 +921,30 @@ class CFWBuilderApp(tk.Tk):
             tag = "FAT32" if d["is_fat32"] else f"{d['fs']} (NOT FAT32!)"
             labels.append(f"{d['root']}  {d['label']}  [{tag}, {gb:.1f} GB free]")
         if not labels:
-            if sys.platform == "win32":
-                self.cmb_usb["values"] = ["(No removable USB drives detected)"]
-            else:
-                self.cmb_usb["values"] = ["(USB auto-detect is Windows-only; use Save As)"]
-            self.cmb_usb.current(0)
+            msg = "(No removable USB drives detected)" if sys.platform == "win32" else "(USB auto-detect is Windows-only)"
+            self.opt_usb.configure(values=[msg])
+            self.var_usb.set(msg)
         else:
-            self.cmb_usb["values"] = labels
+            self.opt_usb.configure(values=labels)
             fat_idx = next((i for i, d in enumerate(self._usb_drives) if d["is_fat32"]), 0)
-            self.cmb_usb.current(fat_idx)
+            self.var_usb.set(labels[fat_idx])
         self._sync_action_buttons()
 
+    def _selected_usb_drive(self) -> dict | None:
+        if not self._usb_drives:
+            return None
+        cur = self.var_usb.get()
+        for d in self._usb_drives:
+            if cur.startswith(d["root"]):
+                return d
+        return self._usb_drives[0]
+
     def _on_write_usb(self) -> None:
-        if not self._built or not self._usb_drives:
+        if not self._built:
             return
-        idx = self.cmb_usb.current()
-        if idx < 0 or idx >= len(self._usb_drives):
+        drv = self._selected_usb_drive()
+        if not drv:
             return
-        drv = self._usb_drives[idx]
         if not drv["is_fat32"]:
             messagebox.showerror(
                 APP_TITLE,
@@ -777,7 +964,7 @@ class CFWBuilderApp(tk.Tk):
                 return
 
         self._log(f"Writing ChituUpgrade.bin to {dest} and verifying MD5...")
-        self.pbar["value"] = 0
+        self.pbar.set(0.0)
 
         def task():
             return core.copy_to_usb_and_verify(
@@ -791,12 +978,12 @@ class CFWBuilderApp(tk.Tk):
             ok, data = res
             self._set_busy(False)
             if not ok:
-                self.pbar["value"] = 0
+                self.pbar.set(0.0)
                 self.lbl_prog.configure(text="USB verification failed")
                 self._log(f"USB write/verify FAILED: {data}")
                 messagebox.showerror(APP_TITLE, str(data), parent=self)
                 return
-            self.pbar["value"] = 100
+            self.pbar.set(1.0)
             self.lbl_prog.configure(text="USB stick verified OK")
             self._log(f"USB VERIFIED OK: {data['dest']} (MD5 {data['md5']})")
             messagebox.showinfo(
@@ -847,20 +1034,10 @@ class CFWBuilderApp(tk.Tk):
     def _on_open_dir(self) -> None:
         if not self._built:
             return
-        folder = os.path.dirname(self._built["path"])
-        try:
-            if sys.platform == "win32":
-                os.startfile(folder)  # type: ignore[attr-defined]
-            elif sys.platform == "darwin":
-                subprocess.Popen(["open", folder])
-            else:
-                subprocess.Popen(["xdg-open", folder])
-        except Exception as e:
-            self._log(f"Could not open folder: {e}")
+        self._open_folder(os.path.dirname(self._built["path"]))
 
 
 def main() -> None:
-    enable_windows_dpi_awareness()
     pdir = sys.argv[1] if len(sys.argv) > 1 else None
     app = CFWBuilderApp(patches_dir=pdir)
     app.mainloop()

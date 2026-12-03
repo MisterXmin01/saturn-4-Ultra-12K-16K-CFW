@@ -49,8 +49,8 @@ jobs:
             exit 1
           }
 
-      - name: Install PyInstaller
-        run: python -m pip install --upgrade pip pyinstaller
+      - name: Install dependencies (CustomTkinter + PyInstaller)
+        run: python -m pip install --upgrade pip customtkinter pyinstaller
 
       - name: Build standalone Windows .exe
         run: python tools/win_builder/build_exe.py --patches build/win_patches --out dist --name "${{ inputs.release_name }}"

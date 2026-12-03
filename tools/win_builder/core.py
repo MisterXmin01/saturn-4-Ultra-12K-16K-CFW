@@ -785,3 +785,61 @@ def save_board_report(ip: str, out_path: str, progress_cb=None) -> str:
     if progress_cb:
         progress_cb(1.0, f"Saved board report to {out_path}")
     return out_path
+
+
+def dump_unsupported_firmware(
+    ip: str,
+    out_dir: str,
+    board: str = "",
+    stock_version: str = "",
+    progress_cb=None,
+    cancel_check=None,
+) -> dict:
+    """Read-only dump of cached stock ChituUpgrade.bin + board report for porting new revisions."""
+    os.makedirs(out_dir, exist_ok=True)
+    safe_board = re.sub(r"[^A-Za-z0-9._-]+", "_", board or "unknown_board")
+    safe_ver = re.sub(r"[^A-Za-z0-9._-]+", "_", stock_version or "unknown_ver")
+    bin_name = f"ChituUpgrade_{safe_board}_{safe_ver}.bin"
+    bin_path = os.path.join(out_dir, bin_name)
+    report_path = os.path.join(out_dir, f"board_report_{safe_board}_{safe_ver}.txt")
+
+    def _dl_cb(frac: float, msg: str):
+        if progress_cb:
+            progress_cb(0.80 * frac, msg)
+
+    dl = fetch_stock_firmware(ip, bin_path, progress_cb=_dl_cb, cancel_check=cancel_check)
+
+    def _rep_cb(frac: float, msg: str):
+        if progress_cb:
+            progress_cb(0.80 + 0.18 * frac, msg)
+
+    save_board_report(ip, report_path, progress_cb=_rep_cb)
+
+    # Append dumped stock firmware checksums to board_report.txt and CHECKSUMS.txt
+    extra = (
+        "\n=== Dumped Stock Firmware Checksums ===\n"
+        f"File:   {bin_name}\n"
+        f"Size:   {dl['size']} bytes\n"
+        f"MD5:    {dl['md5']}\n"
+        f"SHA256: {dl['sha256']}\n"
+    )
+    with open(report_path, "a", encoding="utf-8") as f:
+        f.write(extra)
+
+    checks_path = os.path.join(out_dir, "CHECKSUMS.txt")
+    with open(checks_path, "w", encoding="utf-8") as f:
+        f.write(f"MD5:    {dl['md5']}  {bin_name}\n")
+        f.write(f"SHA256: {dl['sha256']}  {bin_name}\n")
+        f.write(f"Size:   {dl['size']} bytes\n")
+
+    if progress_cb:
+        progress_cb(1.0, f"Firmware dump complete ({dl['size'] / (1024*1024):.1f} MB)")
+    return {
+        "out_dir": out_dir,
+        "bin_path": bin_path,
+        "bin_name": bin_name,
+        "report_path": report_path,
+        "size": dl["size"],
+        "md5": dl["md5"],
+        "sha256": dl["sha256"],
+    }

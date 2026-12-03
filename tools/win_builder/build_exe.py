@@ -2,7 +2,7 @@
 """Package Saturn 4 Ultra CFW Builder into a standalone Windows .exe via PyInstaller.
 
 Prerequisites (on Windows):
-  pip install pyinstaller
+  pip install customtkinter pyinstaller
 
 Usage (from repo root, after generating patches in build/win_patches):
   python tools/win_builder/build_exe.py --patches build/win_patches --out dist
@@ -46,6 +46,7 @@ def main() -> None:
         "--specpath", os.path.join(REPO_ROOT, "build", "pyinstaller_spec"),
         "--paths", os.path.join(REPO_ROOT, "tools"),
         "--paths", BUILDER_DIR,
+        "--collect-all", "customtkinter",
         "--add-data", f"{patches_dir}{sep}patches",
         os.path.join(BUILDER_DIR, "app.py"),
     ]
