@@ -1,0 +1,64 @@
+name: Build Windows CFW Builder (.exe)
+
+on:
+  workflow_dispatch:
+    inputs:
+      patches_url:
+        description: "Optional URL to a win_patches.zip (containing manifest.json + *.sgpatch) if not committed in tools/win_builder/patches"
+        required: false
+        default: ""
+      release_name:
+        description: "Executable name"
+        required: false
+        default: "Saturn4Ultra-CFW-Builder"
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Prepare delta patches
+        shell: pwsh
+        run: |
+          if ("${{ inputs.patches_url }}" -ne "") {
+            Invoke-WebRequest -Uri "${{ inputs.patches_url }}" -OutFile win_patches.zip
+            Expand-Archive -Path win_patches.zip -DestinationPath build/win_patches -Force
+          } elseif (Test-Path "tools/win_builder/patches/manifest.json") {
+            Copy-Item -Path "tools/win_builder/patches" -Destination "build/win_patches" -Recurse -Force
+          } else {
+            Write-Error "No patches found. Place manifest.json + *.sgpatch in tools/win_builder/patches/ or pass patches_url."
+            exit 1
+          }
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build standalone Windows .exe
+        run: python tools/win_builder/build_exe.py --patches build/win_patches --out dist --name "${{ inputs.release_name }}"
+
+      - name: Compute SHA-256 and MD5 checksums
+        shell: pwsh
+        run: |
+          $exe = "dist/${{ inputs.release_name }}.exe"
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $md5 = (Get-FileHash $exe -Algorithm MD5).Hash.ToLower()
+          "$sha  ${{ inputs.release_name }}.exe" | Out-File -Encoding ascii dist/SHA256SUMS
+          "$md5  ${{ inputs.release_name }}.exe" | Out-File -Encoding ascii dist/MD5SUMS
+          Get-Content dist/SHA256SUMS
+          Get-Content dist/MD5SUMS
+
+      - name: Upload Windows .exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.release_name }}-windows
+          path: |
+            dist/${{ inputs.release_name }}.exe
+            dist/SHA256SUMS
+            dist/MD5SUMS
