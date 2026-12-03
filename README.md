@@ -78,12 +78,24 @@ Only the `customer` UBI volume is replaced. Bootloader, partition layout, kernel
 
 ## Build and flash
 
+### 0. Get your printer's exact stock `ChituUpgrade.bin` (read-only, no mods needed)
+
+The stock `chitu` app serves the printer's filesystem read-only on port `3030`. Any printer that has ever installed an official Wi-Fi OTA update already has its exact stock `ChituUpgrade.bin` cached on eMMC at `/media/mmcblk0p1/ChituUpgrade.bin`. You can pull and verify it directly over your LAN with one command (zero changes on the printer):
+
+```bash
+python3 tools/fetch_stock.py <printer-ip>
+```
+
+*(You can also download it in a web browser at `http://<printer-ip>:3030/media/mmcblk0p1/ChituUpgrade.bin`. If the file is not present yet on a brand-new printer that never ran an OTA update, run an official OTA update from the printer's screen first, or request the official package for your exact revision from Elegoo Support — `fetch_stock.py` will still identify your exact board/firmware from `/customer/resources/chitu`.)*
+
+### 1. Unpack, set password, and build
+
 ```bash
 # 1. Unpack your printer's official stock firmware into work/<dir> (native Linux/WSL ext4)
-python3 tools/unpack.py work/s4u12k_v1.5.3B.bin work/s4u12k_v153B --extract-fs   # 12K Rev B
+python3 tools/unpack.py work/s4u12k_revB_V1.5.3B.bin work/s4u12k_v153B --extract-fs   # 12K Rev B
 # or:
-python3 tools/unpack.py work/s4u12k_v1.5.3.bin  work/s4u12k_v153  --extract-fs   # 12K Rev A
-python3 tools/unpack.py work/s4u16k_v1.5.9.bin  work/s4u16k_v159  --extract-fs   # 16K Rev A
+python3 tools/unpack.py work/s4u12k_revA_V1.5.3.bin  work/s4u12k_v153  --extract-fs   # 12K Rev A
+python3 tools/unpack.py work/s4u16k_revA_V1.5.9.bin  work/s4u16k_v159  --extract-fs   # 16K Rev A
 
 # 2. Create YOUR root / dashboard password once (stored in git-ignored mods/customer/mod/shadow)
 tools/mkshadow.sh work/s4u12k_v153B   # or work/s4u12k_v153 / work/s4u16k_v159

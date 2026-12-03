@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""board_report_http.py - READ-ONLY identification of a Saturn 4 Ultra 16K board + firmware, from a PC on the same network.
+"""board_report_http.py - READ-ONLY identification of a Saturn 4 Ultra (12K / 16K) board + firmware, from a PC on the same network.
 
 No telnet, no password, nothing is installed or changed on the printer: it only downloads a few files through the printer's own
 web server (port 3030, the one the Elegoo app and slicer use; it serves the file system read-only without a login, on the stock
@@ -7,7 +7,7 @@ firmware too). Needs only Python 3 (standard library).
 
     python3 board_report_http.py <printer ip> [--no-image] > report.txt
 
---no-image skips the 30 MB check of the stored firmware copy (saves about a minute). The report holds no personal data: MAC
+--no-image skips the ~80 MB check of the stored firmware copy (saves about a minute). The report holds no personal data: MAC
 addresses are masked, there is no serial number, Wi-Fi data, file name or printer ID. Read it before you post it.
 """
 import hashlib, re, socket, sys, urllib.request, urllib.error
@@ -16,8 +16,17 @@ from concurrent.futures import ThreadPoolExecutor
 IP = None
 PORT = 3030
 MAC = re.compile(r"([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")
-STOCK = {"chitu": "116dfee541b33b913a2fd898b0c7c0f4", "ChituUpgrade.bin": "2fa5c763a49e565b963ec0cf87704762",
-         "ChituFPGA.bin": "36ac00b63562d342d7826a352286582d", "gauge": "b6979fd45a811fac2e7a1e74742c9ef9"}
+KNOWN_CHITU = {
+    "116dfee541b33b913a2fd898b0c7c0f4": "16K Rev A V1.5.9 (stock)",
+    "d70383c539c425264a11b979b73bd4d9": "12K Rev A V1.5.3 (stock)",
+    "12e97f3b0a76caca32d73fb6adee11ae": "12K Rev B V1.5.3B (stock)",
+}
+KNOWN_IMG = {
+    "2fa5c763a49e565b963ec0cf87704762": "16K Rev A V1.5.9 (stock)",
+    "4d4c681251e0639aa9abee708ccb9b5c": "12K Rev A V1.5.3 (stock)",
+    "ebb687338eac8230fda5edb4164245b9": "12K Rev B V1.5.3B (stock)",
+}
+STOCK = {"ChituFPGA.bin": "36ac00b63562d342d7826a352286582d", "gauge": "b6979fd45a811fac2e7a1e74742c9ef9"}
 
 
 def url(p):
@@ -93,8 +102,11 @@ def sec(t):
     print("\n== " + t)
 
 
-def tag(name, got, stock):
-    return "%-28s %s %s" % (name, got or "(not readable)", "" if not got else ("= stock" if got == stock else "(not the stock value %s...)" % stock[:8]))
+def tag_map(name, got, known):
+    if not got:
+        return "%-28s (not readable)" % name
+    lbl = known.get(got)
+    return "%-28s %s %s" % (name, got, ("= " + lbl) if lbl else "(unknown / patched)")
 
 
 def main():
@@ -107,7 +119,7 @@ def main():
     if get("/customer/resources/", 2000) is None and get("/media/", 2000) is None:
         sys.exit("cannot reach http://%s:%d/ - is the printer on and on the same network (IP from its Settings screen)?" % (IP, PORT))
 
-    print("BOARD REPORT (over http, read only)  - Saturn 4 Ultra 16K")
+    print("BOARD REPORT (over http, read only)  - Saturn 4 Ultra (12K / 16K)")
     # all the sysfs attributes at once (parallel: each one waits for the quiet time)
     mtds = ["/sys/class/mtd/mtd%d/%s" % (i, k) for i in range(16) for k in ("name", "size")]
     ubis = ["/sys/class/ubi/ubi0_%d/%s" % (i, k) for i in range(8) for k in ("name", "data_bytes")]
@@ -136,23 +148,24 @@ def main():
         print("%s=%s" % (f, A["/sys/block/mmcblk0/device/" + f]))
     print("size_sectors=%s" % A["/sys/block/mmcblk0/size"])
 
-    sec("software checksums (stock V1.5.9 values: chitu %s..., ChituUpgrade.bin %s..., ChituFPGA.bin %s..., gauge board image %s...)"
-        % (STOCK["chitu"][:8], STOCK["ChituUpgrade.bin"][:8], STOCK["ChituFPGA.bin"][:8], STOCK["gauge"][:8]))
-    print(tag("chitu (the app)", md5("/customer/resources/chitu"), STOCK["chitu"]))
+    sec("software checksums (16K Rev A V1.5.9 / 12K Rev A V1.5.3 / 12K Rev B V1.5.3B)")
+    print(tag_map("chitu (the app)", md5("/customer/resources/chitu"), KNOWN_CHITU))
     for n in listing("/customer/resources"):
         if re.match(r"upgrade_cbd_app_lcd_strain_gauge_.*\.bin$", n):
-            print(tag(n, md5("/customer/resources/" + n), STOCK["gauge"]))
-    print(tag("ChituFPGA.bin", md5("/media/mmcblk0p1/ChituFPGA.bin"), STOCK["ChituFPGA.bin"]))
+            got = md5("/customer/resources/" + n)
+            print("%-28s %s %s" % (n, got or "(not readable)", "= 16K stock" if got == STOCK["gauge"] else ""))
+    fpga_md5 = md5("/media/mmcblk0p1/ChituFPGA.bin")
+    print("%-28s %s %s" % ("ChituFPGA.bin", fpga_md5 or "(not readable)", "= 16K stock" if fpga_md5 == STOCK["ChituFPGA.bin"] else ""))
     if skip_image:
         print("ChituUpgrade.bin (stored copy) skipped (--no-image)")
     else:
-        print("(checking the stored firmware copy, about 30 MB ...)", file=sys.stderr)
-        print(tag("ChituUpgrade.bin (stored)", md5("/media/mmcblk0p1/ChituUpgrade.bin"), STOCK["ChituUpgrade.bin"]))
+        print("(checking the stored firmware copy, ~80 MB ...)", file=sys.stderr)
+        print(tag_map("ChituUpgrade.bin (stored)", md5("/media/mmcblk0p1/ChituUpgrade.bin"), KNOWN_IMG))
     app = get("/customer/resources/chitu")
     if app:
-        vs = sorted(set(re.findall(rb"V\d+\.\d+\.\d+", app)))[:5]
-        print("chitu size", len(app), "| versions:", " ".join(v.decode() for v in vs))
-    print("(a printer that runs the saturn4-fw mod shows the patched chitu 629a8c47... here: not the stock value, expected)")
+        vs = sorted(set(re.findall(rb"V\d+\.\d+\.\d+B?", app)))[:6]
+        print("chitu size", len(app), "| sha256:", hashlib.sha256(app).hexdigest(), "| versions:", " ".join(v.decode() for v in vs))
+    print("(a printer already running the CFW with CPU patch will show a patched chitu hash here, which is expected)")
     b = text("/customer/mod/BUILD")
     if b:
         print("-- saturn4-fw mod present:", b.replace("\n", " | "), "|", (text("/customer/mod/VERSION") or "")[:60])
