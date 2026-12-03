@@ -1558,6 +1558,10 @@
       <span id="ffx" hidden><button class="btn" id="fxopen" aria-expanded="false" aria-controls="fxcard" title="Flex plate thickness compensation: the Z positions and the resin volume compensation of the machine settings">Flex Plate…</button></span>
     </div>
     <div class="msrow">
+      <div style="min-width: 0"><div style="font-weight: 500">Update CFW</div><div class="sub" id="cfwinfo">Install a verified <code>cfw_update_*.tar.gz</code> package over Wi-Fi (checks target, board &amp; MD5s; keeps your password and settings).</div></div>
+      <span><input type="file" id="cfwfile" accept=".tar.gz,.tgz,.gz" hidden><button class="btn" id="cfwup">Update CFW…</button></span>
+    </div>
+    <div class="msrow">
       <div style="min-width: 0"><div style="font-weight: 500">Return to stock firmware</div><div class="sub" id="stockinfo">Checks the original stock image stored inside this printer, then restarts to install it. No USB or internet needed. The printer must be idle, homed, with any resin heating off and no USB stick inserted.</div></div>
       <button class="btn danger" id="stockrestore">Return to stock…</button>
     </div>
@@ -1625,6 +1629,10 @@
     <div class="msrow">
       <div style="min-width: 0"><div style="font-weight: 500">Job logging</div><div class="sub">Write a CSV file per print (sglog, Job history card)</div></div>
       <label class="hsw" style="min-height: 0; border: 0; padding: 0"><input type="checkbox" id="jlsw" role="switch" aria-label="Job logging"></label>
+    </div>
+    <div class="msrow">
+      <div style="min-width: 0"><div style="font-weight: 500">Telnet (port 23)</div><div class="sub" id="telsub">Root shell over LAN (off by default · uses the printer password)</div></div>
+      <label class="hsw" style="min-height: 0; border: 0; padding: 0"><input type="checkbox" id="telsw" role="switch" aria-label="Telnet access"></label>
     </div>
   </section>
   <div class="toast" id="toast"></div>
@@ -2335,7 +2343,7 @@ async function authPoll() {
 const WRITE_SEL = ["#tare", "#auto", "label:has(#auto)", "#heatapply", "#dwapply", "#dwm2", "#dwn", "#dwg2", "#dww2", "#dwng", "#uapply", "#setsave", "#setrestore", "#setdef",
   "#dlon", "label:has(#dlon)", "#dlapply", "#dlreset", "#xmminus", "#xmplus", "#xmgo", '[data-xm]:not([data-xm="c"])', "#exapply", "#exrevert", "#exsw", "#rpsw", "label:has(#rpsw)", "#rpsave", "#rpnew", "#rpdel", "#rpadd", "#rpcancel", "label:has(#exsw)", "#mxsw", "label:has(#mxsw)", "#mxfrom", "#mxfromm", "#mxfromp", "#jlsw", "label:has(#jlsw)", "#mxstate", "#qmap input", "#qmap button", "#dwstate", "#hstate", "#gsstate", "#dlstate", "#exstate", "#fxstate", "#tcstate",
   "#fxsw", "#fxoff", "#fxon", "#slapply", "#tapply", "#tcon", "label:has(#tcon)", "#gsapply", "#gssearch", "#slbeep", "label:has(#slbeep)", "#slbtest",
-  "#slsave", "#sldel", "#hdel", "#htldel", "#mapply", "#calopen", "#calapply", "#logall", "#pwchange", "#stockrestore",
+  "#slsave", "#sldel", "#hdel", "#htldel", "#mapply", "#calopen", "#calapply", "#logall", "#pwchange", "#cfwup", "#stockrestore", "#telsw", "label:has(#telsw)",
   "#plist button[data-pa]", "#mbaks button[data-restore]", "#mbaks button[data-delbak]", "#tlsw", "#featlist [data-sw]", "#featlist [data-note]", "#featlist label.fnote"].join(",");
 // The cards made for writing are greyed as a whole while logged out, except their graphs (canvas / svg role="img"): a block of the card
 // that holds no graph is greyed, the graph and the path to it stay. The other controls (Force card, Features list) are greyed one by one.
@@ -2857,6 +2865,140 @@ $("stockrestore").addEventListener("click", async () => {
     toast("Stock update armed; printer restarting");
   } catch (e) { info.textContent = "Return to stock unavailable: " + e.message; toast(info.textContent, true); }
   finally { b.disabled = false; }
+});
+
+// ---------- WebGUI CFW updater (cfw_update_*.tar.gz -> sgwebd /api/cfw/*) ----------
+function bufToB64(ab) {
+  const bytes = new Uint8Array(ab);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+async function cfwLoadInfo() {
+  try {
+    const r = await fetch(HELPER + "/api/cfw/info", {cache: "no-store"});
+    const j = await r.json();
+    if (r.ok && j.ok && j.target) {
+      $("cfwinfo").textContent = `Target: ${j.target} (${j.stock_version}, board ${j.board}). Upload cfw_update_${j.target}.tar.gz — checks target, board & MD5s; keeps your password and settings.`;
+    }
+  } catch (e) {}
+}
+$("cfwup").addEventListener("click", async () => {
+  if (!AUTH.in && !await loginAsk()) return;
+  $("cfwfile").value = "";
+  $("cfwfile").click();
+});
+$("cfwfile").addEventListener("change", async () => {
+  const f = $("cfwfile").files && $("cfwfile").files[0];
+  $("cfwfile").value = "";
+  if (!f) return;
+  const b = $("cfwup"), info = $("cfwinfo");
+  if (/\.bin$/i.test(f.name)) {
+    toast("Pick cfw_update_*.tar.gz for WebGUI updates (full ChituUpgrade.bin images are flashed via USB)", true);
+    return;
+  }
+  if (f.size > 3 * 1024 * 1024) {
+    toast("Update package too large (max 3 MB; select cfw_update_*.tar.gz)", true);
+    return;
+  }
+  b.disabled = true;
+  info.textContent = `Uploading & verifying ${f.name} (${(f.size / 1024).toFixed(0)} KB)…`;
+  let staged = false;
+  try {
+    const b64 = bufToB64(await f.arrayBuffer());
+    const st = await helper("/api/cfw/stage", b64);
+    staged = true;
+    info.textContent = `Verified ${st.build} for ${st.target} (${st.changed} of ${st.total} files changed).`;
+    const fileList = st.files && st.files.length
+      ? `<div class="sub" style="margin-top:8px;max-height:110px;overflow:auto;font-family:monospace">${st.files.map(esc).join("<br>")}</div>`
+      : `<p class="sub">All ${st.total} files already match what is installed on the printer.</p>`;
+    const warnPc = st.need_power_cycle
+      ? `<p style="color:var(--warn)"><b>Power cycle required after update.</b> Native components (<code>libsgtap.so</code> / boot scripts) will be updated — switch the printer off and back on with its physical power switch after installing.</p>`
+      : st.need_sgwebd_restart
+      ? `<p class="sub">The helper service (<code>sgwebd</code>) will restart automatically (~10 s) after installing.</p>`
+      : `<p class="sub">Only web dashboard files changed — takes effect right away after reloading the page.</p>`;
+    if (!await ask({title: "Install CFW update?", ok: st.changed ? "Install update" : "Re-verify & finish",
+      body: `<b>Target verified:</b> ${esc(st.label)} (<code>${esc(st.target)}</code> · <code>${esc(st.board)}</code> · ${esc(st.stock_version)})<br>` +
+        `<b>Build:</b> <code>${esc(st.build)}</code>${st.date ? ` · ${esc(st.date)}` : ""}<br>` +
+        `<b>Files to update:</b> ${st.changed} / ${st.total} (MD5 verified · password &amp; settings kept · automatic backup created)` +
+        fileList + warnPc +
+        pwBox("dpw", "Printer password", "current-password") + `<div class="derr" data-err></div>`,
+      init: () => pwEnter(["dpw"]),
+      check: () => $("dpw").value ? "" : "Enter the printer password"})) {
+      pwTake("dpw");
+      try { await helper("/api/cfw/clear", ""); } catch (e) {}
+      cfwLoadInfo();
+      return;
+    }
+    const pw = pwTake("dpw");
+    info.textContent = `Installing ${st.build}…`;
+    const res = await helper("/api/cfw/apply", withAuth("APPLY CFW " + st.build, pw));
+    staged = false;
+    if (res.need_power_cycle) {
+      info.textContent = `Updated to ${res.build} (${res.applied} files; backup ${res.backup}). Switch the printer OFF and back ON now.`;
+      toast("CFW updated — perform a full physical power cycle now!");
+      await ask({title: "CFW update successful", ok: "OK", cancel: false,
+        body: `<b>Installed build:</b> <code>${esc(res.build)}</code><br>` +
+          `<b>Files updated:</b> ${res.applied} · <b>Backup:</b> <code>${esc(res.backup || "saved")}</code>` +
+          `<p style="color:var(--warn)"><b>Power cycle required:</b> switch the printer OFF and back ON using its physical power switch so the updated native components load cleanly.</p>`});
+    } else if (res.need_sgwebd_restart) {
+      info.textContent = `Updated to ${res.build} (${res.applied} files). Helper restarting (~10 s)…`;
+      toast("CFW updated — helper restarting (~10 s)");
+      await ask({title: "CFW update successful", ok: "Reload dashboard", cancel: false,
+        body: `<b>Installed build:</b> <code>${esc(res.build)}</code><br>` +
+          `<b>Files updated:</b> ${res.applied} · <b>Backup:</b> <code>${esc(res.backup || "saved")}</code>` +
+          `<p class="sub">The helper service (<code>sgwebd</code>) is restarting (~10 s). Wait a few seconds, then click <b>Reload dashboard</b>.</p>`});
+      location.reload();
+    } else {
+      info.textContent = `Updated to ${res.build} (${res.applied} files; backup ${res.backup}).`;
+      toast("CFW updated successfully");
+      await ask({title: "CFW update successful", ok: "Reload dashboard", cancel: false,
+        body: `<b>Installed build:</b> <code>${esc(res.build)}</code><br>` +
+          `<b>Files updated:</b> ${res.applied} · <b>Backup:</b> <code>${esc(res.backup || "saved")}</code>` +
+          `<p class="sub">No printer restart is needed. Click <b>Reload dashboard</b> to load the updated interface.</p>`});
+      location.reload();
+    }
+  } catch (e) {
+    if (staged) { try { await helper("/api/cfw/clear", ""); } catch (e2) {} }
+    info.textContent = "CFW update failed: " + e.message;
+    toast("CFW update: " + e.message, true);
+  } finally { b.disabled = false; }
+});
+
+// ---------- Developer: Telnet (port 23) opt-in toggle ----------
+const TEL = {busy: false, avail: false, on: false};
+async function telnetPoll() {
+  if (TEL.busy) return;
+  try {
+    const r = await fetch(HELPER + "/api/telnet", {cache: "no-store"});
+    if (!r.ok) { $("telsw").disabled = true; return; }
+    const j = await r.json();
+    TEL.avail = true; TEL.on = !!j.on;
+    const sw = $("telsw");
+    sw.disabled = false;
+    if (document.activeElement !== sw) sw.checked = TEL.on;
+    $("telsub").textContent = TEL.on
+      ? (j.boot ? "Running on port 23 (enabled at boot · uses the printer password)" : "Running on port 23 (this boot only)")
+      : "Off (default · root shell over LAN on port 23)";
+  } catch (e) { $("telsw").disabled = true; }
+}
+$("telsw").addEventListener("click", async e => {
+  e.preventDefault();
+  if (TEL.busy || !TEL.avail) return;
+  if (!AUTH.in && !await loginAsk()) return;
+  const want = TEL.on ? 0 : 1;
+  TEL.busy = true; $("telsw").disabled = true;
+  try {
+    const j = await helper("/api/telnet", String(want));
+    TEL.on = !!j.on;
+    $("telsw").checked = TEL.on;
+    $("telsub").textContent = TEL.on
+      ? "Running on port 23 (enabled at boot · uses the printer password)"
+      : "Off (default · root shell over LAN on port 23)";
+    toast(TEL.on ? "Telnet enabled on port 23" : "Telnet disabled");
+  } catch (err) { toast("Telnet: " + err.message, true); }
+  finally { TEL.busy = false; $("telsw").disabled = false; }
 });
 
 // ---------- settings profiles ----------
@@ -4564,11 +4706,12 @@ document.addEventListener("click", e => {
 
 // ---------- confirmation dialog ----------
 const esc = t => String(t).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[c]);
-function ask({title, body = "", checks = [], notes = [], ok = "OK", danger = false, init = null, check = null}) {
+function ask({title, body = "", checks = [], notes = [], ok = "OK", cancel = true, danger = false, init = null, check = null}) {
   const d = $("dlg");
   $("dtitle").textContent = title; $("dbody").innerHTML = body;
   $("dchecks").innerHTML = checks.map((c, i) => `<label><input type="checkbox" data-i="${i}"> ${esc(c)}</label>`).join("") +
     (notes.length ? `<div class="notes">${notes.map(n => `<div>${esc(n)}</div>`).join("")}</div>` : "");
+  $("dcancel").hidden = !cancel;
   $("dok").textContent = ok; $("dok").className = "btn " + (danger ? "danger" : "primary");
   const boxes = [...$("dchecks").querySelectorAll("input")];
   const upd = () => { $("dok").disabled = boxes.some(b => !b.checked); };
@@ -5291,7 +5434,8 @@ $("mbaks").addEventListener("click", async e => {
   } catch (err) { toast("Restore failed: " + err.message, true); }
 });
 
-sdcpConnect(); pollLive(); pingHelper(); loadFiles(); loadMachBaks();
+sdcpConnect(); pollLive(); pingHelper(); loadFiles(); loadMachBaks(); telnetPoll(); cfwLoadInfo();
+setInterval(telnetPoll, 10000);
 if (location.hash === "#calibrate") setTimeout(calOpen, 1500);   // direct link to the wizard
 // ---------- print alerts ----------
 // The printer stopped or refused a job: foreign matter, too much / too little resin, probe / level / calibration / homing failed, "print error".

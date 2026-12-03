@@ -62,8 +62,11 @@ set csvdir  [env SGWEBD_CSVDIR /media/mmcblk0p2/sglog]
 set page    /customer/mod/www/index.html
 set mfile   [env SGWEBD_MACHFILE /media/mmcblk0p1/machine_param_ref.bin]
 set mbakdir $csvdir/machine_backups
-set stockscript [file join [file dirname [info script]] stock_restore.sh]
-set targetfile [file join [file dirname [info script]] TARGET]
+set moddir  [file dirname [info script]]
+set stockscript [file join $moddir stock_restore.sh]
+set cfwscript   [file join $moddir cfw_update.sh]
+set cfwstage    [env SGWEBD_CFWSTAGE /tmp/cfw_stage]
+set targetfile  [file join $moddir TARGET]
 set stock_ver "V1.5.9"
 if {[file exists $targetfile]} {
     catch {
@@ -105,11 +108,80 @@ proc reply {c code body {ctype application/json} {extra {}}} {
 
 proc err {c code msg} { reply $c $code "{\"error\":\"$msg\"}" }
 
+proc json_esc {s} {
+    string map {\\ \\\\ \" \\\" \n { } \r {} \t { }} $s
+}
+
+proc kv_parse {text} {
+    set d {}
+    foreach line [split $text "\n"] {
+        set i [string first "=" $line]
+        if {$i > 0} {
+            dict set d [string range $line 0 $i-1] [string range $line [expr {$i + 1}] end]
+        }
+    }
+    return $d
+}
+
+proc kv_get {d k {def ""}} {
+    if {[dict exists $d $k]} { return [dict get $d $k] }
+    return $def
+}
+
 # the first line of what stock_restore.sh printed, when it is a plain sentence (shown on the page)
 proc stock_msg {result} {
     set line [lindex [split $result "\n"] 0]
     if {[regexp {^[A-Za-z0-9 .,'-]{1,80}$} $line] && ![string match "child process*" $line]} { return $line }
     return "stock restore unavailable"
+}
+
+proc cfw_msg {result} {
+    set line [string trim [lindex [split $result "\n"] 0]]
+    if {$line ne "" && ![string match "child process*" $line]} {
+        return [json_esc [string range $line 0 159]]
+    }
+    return "CFW update check failed"
+}
+
+proc telnet_running {} {
+    expr {![catch {exec pidof telnetd}]}
+}
+
+proc telnet_flag {} {
+    global moddir
+    file exists [file join $moddir telnet_enable]
+}
+
+proc telnet_set {on} {
+    global moddir
+    set flag [file join $moddir telnet_enable]
+    if {$on} {
+        # Never start telnet unless our bound /etc/shadow is active
+        set ok 0
+        catch {
+            set f [open /proc/mounts r]
+            set m [read $f]
+            close $f
+            if {[string first " /etc/shadow " $m] >= 0} { set ok 1 }
+        }
+        if {!$ok} { return "root password shadow not mounted" }
+        set f [open $flag w]
+        close $f
+        if {![telnet_running]} {
+            catch {exec /bin/sh -c {
+                if [ -x /usr/sbin/telnetd ]; then /usr/sbin/telnetd -l /bin/login </dev/null >/dev/null 2>&1
+                elif [ -x /sbin/telnetd ]; then /sbin/telnetd -l /bin/login </dev/null >/dev/null 2>&1
+                else busybox telnetd -l /bin/login </dev/null >/dev/null 2>&1; fi
+            }}
+        }
+        if {![telnet_running]} { return "could not start telnetd" }
+        log "telnet enabled (port 23)"
+    } else {
+        catch {file delete -force $flag}
+        catch {exec killall telnetd}
+        log "telnet disabled"
+    }
+    return ""
 }
 
 # ---- printer password = the root password in mod/shadow ($5$ = SHA-256 crypt, made by busybox mkpasswd) ----
@@ -368,7 +440,7 @@ proc mach_backup {label} {
 }
 
 proc handle {c method path query host body origin} {
-    global csvdir page mfile mbakdir mach_keys livedir stockscript sess sess_ttl req_tok
+    global csvdir page mfile mbakdir mach_keys livedir stockscript cfwscript cfwstage stock_ver sess sess_ttl req_tok
     if {$method eq "OPTIONS"} { return [reply $c 204 ""] }
     # every write needs a login, except the login itself, the logout and the browser clock (only while it is unset)
     if {$method eq "POST" && [lsearch {/api/login /api/logout /api/clock} $path] < 0 && ![sess_left 1]} {
@@ -401,6 +473,80 @@ proc handle {c method path query host body origin} {
             reply $c 302 "" text/plain [list Location "http://$host:3030$page"]
         }
         "GET /api/ping" { reply $c 200 {{"ok":true}} }
+        "GET /api/telnet" {
+            reply $c 200 "{\"on\":[telnet_running],\"boot\":[telnet_flag]}"
+        }
+        "POST /api/telnet" {
+            set v [string trim $body]
+            if {$v ne "0" && $v ne "1"} { return [err $c 400 "expected 0 or 1"] }
+            set m [telnet_set $v]
+            if {$m ne ""} { return [err $c 500 [json_esc $m]] }
+            reply $c 200 "{\"ok\":true,\"on\":[telnet_running],\"boot\":[telnet_flag]}"
+        }
+        "GET /api/cfw/info" {
+            if {[catch {exec /bin/sh $cfwscript info} result]} {
+                return [err $c 400 [cfw_msg $result]]
+            }
+            set d [kv_parse $result]
+            reply $c 200 "{\"ok\":true,\"target\":\"[json_esc [kv_get $d TARGET]]\",\"label\":\"[json_esc [kv_get $d LABEL]]\",\"board\":\"[json_esc [kv_get $d BOARD]]\",\"stock_version\":\"[json_esc [kv_get $d STOCK_VERSION]]\",\"build\":\"[json_esc [kv_get $d BUILD]]\"}"
+        }
+        "POST /api/cfw/stage" {
+            if {$origin ne "http://$host:3030"} { return [err $c 403 "open the printer dashboard to update CFW"] }
+            if {[string length $body] < 16} { return [err $c 400 "empty update package"] }
+            file mkdir $cfwstage
+            set f [open [file join $cfwstage upload.b64] w]
+            $f puts -nonewline $body
+            $f close
+            if {[catch {exec /bin/sh $cfwscript stage} result]} {
+                log "cfw stage failed: $result"
+                return [err $c 400 [cfw_msg $result]]
+            }
+            set d [kv_parse $result]
+            set fjson {}
+            foreach fn [split [kv_get $d FILES] ","] {
+                if {$fn ne ""} { lappend fjson "\"[json_esc $fn]\"" }
+            }
+            set farr "\["
+            append farr [join $fjson ,] "\]"
+            log "cfw staged: [kv_get $d BUILD] ([kv_get $d TARGET], [kv_get $d CHANGED]/[kv_get $d TOTAL] files)"
+            reply $c 200 "{\"ok\":true,\"target\":\"[json_esc [kv_get $d TARGET]]\",\"label\":\"[json_esc [kv_get $d LABEL]]\",\"board\":\"[json_esc [kv_get $d BOARD]]\",\"stock_version\":\"[json_esc [kv_get $d STOCK_VERSION]]\",\"build\":\"[json_esc [kv_get $d BUILD]]\",\"date\":\"[json_esc [kv_get $d DATE]]\",\"variant\":\"[json_esc [kv_get $d VARIANT]]\",\"total\":[kv_get $d TOTAL 0],\"changed\":[kv_get $d CHANGED 0],\"need_power_cycle\":[kv_get $d NEED_POWER_CYCLE 0],\"need_sgwebd_restart\":[kv_get $d NEED_SGWEBD_RESTART 0],\"files\":$farr}"
+        }
+        "POST /api/cfw/apply" {
+            if {$origin ne "http://$host:3030"} { return [err $c 403 "open the printer dashboard to update CFW"] }
+            set pa [take_auth $body]
+            set m [auth_check [lindex $pa 1]]
+            if {$m ne ""} { return [err $c 403 $m] }
+            if {![regexp {^APPLY CFW (.+)$} [lindex $pa 0] -> want_build]} {
+                return [err $c 400 "confirmation required"]
+            }
+            set st_build ""
+            catch {
+                set mf [open [file join $cfwstage pkg MANIFEST] r]
+                set md [kv_parse [read $mf]]
+                close $mf
+                set st_build [kv_get $md BUILD]
+            }
+            if {$st_build eq "" || $st_build ne $want_build} {
+                return [err $c 400 "staged package mismatch; please upload again"]
+            }
+            if {[catch {exec /bin/sh $cfwscript apply} result]} {
+                log "cfw apply failed: $result"
+                return [err $c 400 [cfw_msg $result]]
+            }
+            set d [kv_parse $result]
+            set npc [kv_get $d NEED_POWER_CYCLE 0]
+            set nsr [kv_get $d NEED_SGWEBD_RESTART 0]
+            log "cfw applied: [kv_get $d BUILD] (changed=[kv_get $d APPLIED], power_cycle=$npc, sgwebd_restart=$nsr, backup=[kv_get $d BACKUP])"
+            reply $c 200 "{\"ok\":true,\"applied\":[kv_get $d APPLIED 0],\"build\":\"[json_esc [kv_get $d BUILD]]\",\"need_power_cycle\":$npc,\"need_sgwebd_restart\":$nsr,\"backup\":\"[json_esc [kv_get $d BACKUP]]\"}"
+            if {$nsr} {
+                log "sgwebd updated: exiting for watchdog restart"
+                after 400 {exit 0}
+            }
+        }
+        "POST /api/cfw/clear" {
+            catch {exec /bin/sh $cfwscript clear}
+            reply $c 200 {{"ok":true}}
+        }
         "GET /api/stock/check" {
             if {[catch {exec /bin/sh $stockscript check} result]} {
                 log "stock restore check: $result"
@@ -738,7 +884,7 @@ proc handle {c method path query host body origin} {
             reply $c 200 "{\"ok\":true,\"id\":\"[send_cmd "k $k"]\"}"
         }
         default {
-            if {$path in {/ /index.html /api/ping /api/stock/check /api/stock/restore /api/password /api/cmd /api/calib /api/slow /api/slowdel /api/resin /api/resindel /api/fprof /api/profdel /api/flex /api/machine /api/machine/restore /api/machine/delete /api/logdel /api/tldel /api/clock}} {
+            if {$path in {/ /index.html /api/ping /api/telnet /api/cfw/info /api/cfw/stage /api/cfw/apply /api/cfw/clear /api/stock/check /api/stock/restore /api/password /api/cmd /api/calib /api/slow /api/slowdel /api/resin /api/resindel /api/fprof /api/profdel /api/flex /api/machine /api/machine/restore /api/machine/delete /api/logdel /api/tldel /api/clock}} {
                 err $c 405 "method not allowed"
             } else {
                 err $c 404 "not found"
@@ -750,13 +896,15 @@ proc handle {c method path query host body origin} {
 # non-blocking reads (a browser may open a connection and send nothing for a while);
 # a request is handled once its headers and body are complete, then the connection closes
 proc drop {c} {
-    global buf
+    global buf tmr ext
+    catch {if {[info exists tmr($c)]} { after cancel $tmr($c); unset tmr($c) }}
     catch {$c close}
     catch {unset buf($c)}
+    catch {unset ext($c)}
 }
 
 proc on_read {c} {
-    global buf
+    global buf tmr ext
     if {[catch {$c read} d] || ($d eq "" && [$c eof])} { return [drop $c] }
     append buf($c) $d
     set r $buf($c)
@@ -766,6 +914,11 @@ proc on_read {c} {
         return
     }
     set head [split [string range $r 0 $i-1] \n]
+    set reqline [string trimright [lindex $head 0] \r]
+    set method ""
+    set path ""
+    set query ""
+    set req_ok [regexp {^([A-Z]+) ([^ ?]*)(\?([^ ]*))? HTTP/1\.[01]$} $reqline -> method path - query]
     set len 0
     set host ""
     set origin ""
@@ -777,13 +930,19 @@ proc on_read {c} {
         regexp -nocase {^host: *([^:\r]+)} $h -> host
         regexp -nocase {^origin: *(https?://[^\r ]+)} $h -> origin
     }
-    if {$len <= 8192 && [string length $r] < $i + 4 + $len} { return }
+    set maxlen [expr {$req_ok && $method eq "POST" && $path eq "/api/cfw/stage" ? 4194304 : 8192}]
+    if {$maxlen > 8192 && ![info exists ext($c)]} {
+        set ext($c) 1
+        catch {if {[info exists tmr($c)]} { after cancel $tmr($c) }}
+        set tmr($c) [after 60000 [list drop $c]]
+    }
+    if {$len <= $maxlen && [string length $r] < $i + 4 + $len} { return }
     $c readable {}
     $c ndelay 0
     if {[catch {
-        if {$len > 8192} {
+        if {$len > $maxlen} {
             err $c 413 "body too large"
-        } elseif {![regexp {^([A-Z]+) ([^ ?]*)(\?([^ ]*))? HTTP/1\.[01]$} [string trimright [lindex $head 0] \r] -> method path - query]} {
+        } elseif {!$req_ok} {
             err $c 400 "bad request"
         } else {
             handle $c $method $path $query $host [string range $r $i+4 [expr {$i + 3 + $len}]] $origin
@@ -793,10 +952,11 @@ proc on_read {c} {
 }
 
 proc accept {srv} {
+    global tmr
     if {[catch {$srv accept} c]} { return }
     $c ndelay 1
     $c readable [list on_read $c]
-    after 10000 [list drop $c]
+    set tmr($c) [after 10000 [list drop $c]]
 }
 
 foreach port $ports {

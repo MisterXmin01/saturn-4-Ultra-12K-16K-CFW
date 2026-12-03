@@ -113,6 +113,36 @@ echo; echo "== changes vs stock (expected: app0.sh + mod/, + resources/chitu wit
 tools/compare_fs.sh "$WORK/fs/customer" "$WORK/fs/customer.fakeroot" \
     "$B/verify/fs/customer" "$B/verify/fs/customer.fakeroot" || true
 
-(cd "out/$NAME" && md5sum ChituUpgrade.bin > MD5SUMS)
+# Build lightweight WebGUI CFW update bundle (.tar.gz, mod/* + app0.sh, never includes shadow)
+CFW_PKG="$B/cfw_pkg"
+CFW_OUT="out/$NAME/cfw_update_${TARGET_ID}.tar.gz"
+rm -rf "$CFW_PKG"; mkdir -p "$CFW_PKG/files"
+cp "$B/customer/app0.sh" "$CFW_PKG/files/app0.sh"
+cp -r "$B/customer/mod" "$CFW_PKG/files/mod"
+rm -f "$CFW_PKG/files/mod/shadow" "$CFW_PKG/files/mod/RELEASE" \
+      "$CFW_PKG/files/mod/telnet_enable" "$CFW_PKG/files/mod"/*_disable
+BUILD_DATE="$(sed -n '2p' "$EXTRA/mod/BUILD")"
+cat > "$CFW_PKG/MANIFEST" <<EOF
+FORMAT=1
+TARGET=$TARGET_ID
+LABEL=$TARGET_LABEL
+BOARD=$TARGET_BOARD
+STOCK_VERSION=$TARGET_FW_VERSION
+BUILD=$NAME
+DATE=$BUILD_DATE
+VARIANT=$VARIANT
+EOF
+(cd "$CFW_PKG/files" && find . -type f | sed 's|^\./||' | sort | while IFS= read -r rel; do
+    md5=$(md5sum "$rel" | awk '{print $1}')
+    case "$rel" in
+        app0.sh|mod/*.sh|mod/sgcam) mode=755 ;;
+        *) mode=644 ;;
+    esac
+    printf '%s %s %s\n' "$md5" "$mode" "$rel"
+done) > "$CFW_PKG/FILES.md5"
+tar --format=ustar --owner=0 --group=0 -C "$CFW_PKG" -cf - MANIFEST FILES.md5 files | gzip -9n > "$CFW_OUT"
+echo "WebGUI update bundle: $CFW_OUT ($(wc -c < "$CFW_OUT") bytes)"
+
+(cd "out/$NAME" && md5sum ChituUpgrade.bin "cfw_update_${TARGET_ID}.tar.gz" > MD5SUMS)
 (cd out && md5sum */ChituUpgrade.bin > MD5SUMS)
 echo; cat "out/$NAME/MD5SUMS"

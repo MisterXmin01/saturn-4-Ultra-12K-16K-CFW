@@ -44,10 +44,10 @@ refresh_blackholes() {
     done
 }
 
-# 7.B: our own root password for telnetd (port 23); start telnetd if stock S50telnet did not
-# (stock rootfs omits start-stop-daemon on some builds). Off: touch /customer/mod/telnet_disable
+# 7.B: our own root password for telnetd (port 23).
+# Telnet is OFF by default; enable from WebGUI Developer card (creates /customer/mod/telnet_enable).
 bind $M/shadow /etc/shadow
-if [ ! -f $M/telnet_disable ] && grep -q " /etc/shadow " /proc/mounts; then
+if [ -f $M/telnet_enable ] && grep -q " /etc/shadow " /proc/mounts; then
     if ! pidof telnetd >/dev/null 2>&1; then
         if [ -x /usr/sbin/telnetd ]; then
             /usr/sbin/telnetd -l /bin/login </dev/null >/dev/null 2>&1 && log "telnetd started" || log "telnetd start FAIL"
@@ -59,6 +59,8 @@ if [ ! -f $M/telnet_disable ] && grep -q " /etc/shadow " /proc/mounts; then
     else
         log "telnetd already running"
     fi
+elif pidof telnetd >/dev/null 2>&1; then
+    killall telnetd 2>/dev/null && log "telnetd stopped (opt-in off)" || true
 fi
 # 8.1: block Elegoo/Chitu cloud + OTA names for curl (/etc/hosts -> /config/hosts)
 bind $M/hosts /config/hosts
