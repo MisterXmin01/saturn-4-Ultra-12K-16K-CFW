@@ -10,6 +10,22 @@ It adds a web dashboard served by the printer itself and print-quality tools tha
 
 ---
 
+## Quick Start — Windows App (No Linux / WSL Required)
+
+Download **`Saturn4Ultra-CFW-Builder.exe`** from the [**Latest GitHub Release**](https://github.com/Patrykvel/saturn-4-Ultra-12K-16K-CFW/releases/latest):
+
+1. Open `Saturn4Ultra-CFW-Builder.exe` and enter your printer's IP (or click **Auto-Discover LAN**).
+2. The app inspects your board revision, downloads & verifies your printer's own cached stock firmware, and builds a verified customer-only `ChituUpgrade.bin` in seconds.
+3. Click **Copy to USB & Verify MD5** to write to a FAT32 USB stick with automatic read-back MD5 verification.
+4. Flash via USB, unplug the stick, and perform a **full physical power cycle** (power switch OFF, then ON).
+5. Open `http://<printer-ip>/` in your browser (initial password: `saturn4` — change it immediately under **Account → Change password**).
+
+> **Already on CFW?** Future updates can be installed directly over Wi-Fi via **Settings → Update CFW…** using `cfw_update_<target>.tar.gz` from the release page (no USB stick needed; keeps your password and settings).
+>
+> **Have an unsupported revision (e.g. future 16K Rev B)?** Click **Dump Stock Firmware & Report (for Porting)** inside the Windows app and attach the dump to a GitHub Issue.
+
+---
+
 ## Supported printers & firmware revisions
 
 All supported printers share the same feature set (only the 16K has a built-in vat heater). The build pipeline (`tools/targets.py`) automatically detects the exact model and board revision from your unpacked stock firmware and rejects unknown or mismatched images.
@@ -49,7 +65,7 @@ All settings are made in a dashboard at `http://<printer-ip>/` (reading is open,
 | **Heating & Mixing** | Z-axis **Resin Mixing** on all models; vat pre-heat & heating during print *(16K only)* |
 | **Camera & Files** | On-demand live view (`sgcam`, RTSP → fragmented MP4, idle by default) and 64-bit **>2 GB** dashboard file upload (`.ctb`/`.goo`) |
 | **Performance & Set-up** | CPU usage patch (`patch_cpu.py`, idle/print UI-loop sleep control + low-resin resume fix), **Flex Plate** (`+3.0 mm`) compensation, machine-settings CRC editor & backups, per-file settings profiles |
-| **Safety & Ops** | Automatic read-only stock firmware fetcher (`tools/fetch_stock.py`), password login, print alert pop-ups (foreign matter, resin level, probe/level/home failures), job history, *Return to stock firmware* button, per-module kill switches |
+| **Safety & Ops** | Standalone Windows CFW Builder (`.exe`), Wi-Fi **WebGUI CFW updater** (`Settings → Update CFW…` with target/board/MD5 checks & auto-backups), opt-in **Telnet (port 23)** switch in Developer (OFF by default), automatic read-only stock firmware fetcher (`tools/fetch_stock.py`), password login, print alert pop-ups (foreign matter, resin level, probe/level/home failures), job history, *Return to stock firmware* button, per-module kill switches |
 
 The full documentation of every function (with screenshots) is [`docs/user_manual.html`](docs/user_manual.html).
 
