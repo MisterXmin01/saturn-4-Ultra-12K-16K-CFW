@@ -67,6 +67,11 @@ static void sgtilt_mode_cmd(const char *c, char *res, size_t len);
 static void sgtilt_xmove_cmd(const char *c, char *res, size_t len);
 static void sgwtest_cmd(const char *c, char *res, size_t len);
 static int sgwtest_json(char *buf, size_t len);
+/* sgfan.c */
+static void sgfan_init(void);
+static void sgfan_tick(void);
+static void sgfan_cmd(const char *arg, char *res, size_t rlen);
+static int sgfan_json(char *buf, size_t len);
 static int sgtilt_tc_get(double v[13], int *on);
 static void sgtilt_tc_set(const double v[13], int on);
 static void sgtilt_dl_get(int v[5]);
@@ -179,6 +184,7 @@ static void sgweb_init(void)
     sgheat_init();
     sgwait_init();
     sgtilt_init();
+    sgfan_init();
     w_init = 1;
 }
 
@@ -413,6 +419,8 @@ static void run_cmd(const char *id, char *c)
         sgflex_cmd(c + 5, cmd_res, sizeof cmd_res);
     } else if (strncmp(c, "mset ", 5) == 0) {
         sgmach_cmd(c + 5, cmd_res, sizeof cmd_res);
+    } else if (strncmp(c, "fan ", 4) == 0) {
+        sgfan_cmd(c + 4, cmd_res, sizeof cmd_res);
     } else if (strncmp(c, "lcdshow ", 8) == 0) {
         sgdisp_cmd(c + 8, cmd_res, sizeof cmd_res);
     } else if (strncmp(c, "lcdswap ", 8) == 0) {
@@ -558,6 +566,8 @@ static void write_live(void)
     if (len < (int)sizeof buf)
         len += sgmach_json(buf + len, sizeof buf - (size_t)len);
     if (len < (int)sizeof buf)
+        len += sgfan_json(buf + len, sizeof buf - (size_t)len);
+    if (len < (int)sizeof buf)
         len += sgflex_json(buf + len, sizeof buf - (size_t)len);
     if (len < (int)sizeof buf)
         len += sgspi_json(buf + len, sizeof buf - (size_t)len);
@@ -595,6 +605,7 @@ static void sgweb_tick(void)
     sgwait_tick(ticks % 20 == 0);
     sgtilt_tick(ticks++ % 20 == 0);
     sgsys_tick();
+    sgfan_tick();
     {
         double raw;
         int layer;

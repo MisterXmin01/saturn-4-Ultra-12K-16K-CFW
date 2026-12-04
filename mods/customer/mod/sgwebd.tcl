@@ -625,6 +625,10 @@ proc handle {c method path query host body origin} {
             } elseif {$cmd eq "lcdoff"} {
             } elseif {[regexp {^uisleep ([1-9][0-9]{0,2}) ([1-9][0-9]{0,2})$} $cmd -> ui up]} {
                 if {$ui < 5 || $ui > 500 || $up < 5 || $up > 500} { return [err $c 400 "bad command"] }
+            } elseif {[regexp {^fan set ([01]) ([0-9]{1,3}) ([0-9]{1,3}) ([0-9]{1,2}) ([0-9]{1,2}) ([0-9]{1,2}) ([01])$} $cmd -> fe fmin fmax ftlo fthi fts fcd]} {
+                if {$fmin < 20 || $fmin > 100 || $fmax < $fmin || $fmax > 100 || $ftlo < 20 || $ftlo > 45 || $fthi < ($ftlo + 2) || $fthi > 55 || $fts < $fthi || $fts > 65} { return [err $c 400 "bad command"] }
+            } elseif {[regexp {^fan test ([0-9]{1,3})$} $cmd -> fpct]} {
+                if {$fpct < 0 || $fpct > 100} { return [err $c 400 "bad command"] }
             } elseif {[regexp {^settings (save|restore) (.+)$} $cmd -> - pn]} {
                 if {![valid_profile $pn]} { return [err $c 400 "bad profile name"] }
             } elseif {[regexp {^waitmin2 ([0-9]+\.?[0-9]*) ([0-9]{1,5})( ([0-9]+\.?[0-9]*))?( ([0-9]+\.?[0-9]*))?( ([0-9]{1,5}))?$} $cmd -> m2 m2n - g2 - w2 - ng2]} {

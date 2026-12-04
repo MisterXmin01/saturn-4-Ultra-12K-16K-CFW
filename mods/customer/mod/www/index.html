@@ -799,7 +799,7 @@
       <button class="btn danger" id="pstop">Stop</button>
     </div>
     <div class="temps" id="tempsrow">
-      <div><span class="label">UV LED</span><b id="tuv">–</b></div>
+      <div><span class="label">UV LED</span><b id="tuv">–</b> <span id="tuvfan" class="sub" style="font-weight: 400"></span></div>
       <div id="ttankbox"><span class="label">Resin tank</span><b id="ttank">–</b></div>
       <div><span class="label">Release film</span><b id="film">–</b></div>
     </div>
@@ -1063,6 +1063,60 @@
     <div class="cxf hfoot honly">
       <span class="sub">The print starts when the vat reaches the target temperature · settings saved on the printer</span>
       <button class="btn primary" id="heatapply">Apply</button>
+    </div>
+  </section>
+
+  <section class="card" id="fancard" hidden>
+    <div class="cal-head">
+      <div>
+        <div class="label">Smart UV Fan</div>
+        <div class="status" id="fanstate">Off</div>
+        <div class="phase" id="fansub">Stock 100% fan control</div>
+      </div>
+      <span class="hbtns"><button class="qbtn" data-q="fancard" aria-expanded="false" aria-label="Show or hide the explanations" title="Explanations">?</button><button class="x" id="fanclose" aria-label="Close Smart UV Fan">×</button></span>
+    </div>
+    <div class="tnote qnote" hidden>Temperature-controlled PWM speed for the UV LED cooling fan (OFF by default). While printing, the fan stays at Min PWM below Ramp Start, ramps linearly to Max PWM at Full Speed, and immediately forces 100% if UV LED reaches the Failsafe threshold or if the sensor reading is invalid. Turning Smart UV Fan off immediately restores stock 100% fan speed.</div>
+    <label class="hsw"><span>Enable Smart UV Fan</span><input type="checkbox" id="fanen" role="switch"></label>
+    <div class="hrow">
+      <div class="hbox">
+        <label class="label" for="fanmin">Min PWM (20–100%)</label>
+        <div class="step"><span class="sv"><input id="fanmin" type="number" min="20" max="100" step="1" inputmode="numeric" value="35">%</span></div>
+      </div>
+      <div class="hbox">
+        <label class="label" for="fanmax">Max PWM (Min–100%)</label>
+        <div class="step"><span class="sv"><input id="fanmax" type="number" min="20" max="100" step="1" inputmode="numeric" value="100">%</span></div>
+      </div>
+    </div>
+    <div class="hrow">
+      <div class="hbox">
+        <label class="label" for="fantlo">Ramp start (20–45 °C)</label>
+        <div class="step"><span class="sv"><input id="fantlo" type="number" min="20" max="45" step="1" inputmode="numeric" value="32">°C</span></div>
+      </div>
+      <div class="hbox">
+        <label class="label" for="fanthi">Full speed (°C)</label>
+        <div class="step"><span class="sv"><input id="fanthi" type="number" min="22" max="55" step="1" inputmode="numeric" value="42">°C</span></div>
+      </div>
+      <div class="hbox">
+        <label class="label" for="fantsafe">Failsafe 100% (°C)</label>
+        <div class="step"><span class="sv"><input id="fantsafe" type="number" min="22" max="65" step="1" inputmode="numeric" value="45">°C</span></div>
+      </div>
+    </div>
+    <label class="hsw"><span>Post-print cooldown <span class="sub" style="font-weight: 400">· cool to ramp start − 2 °C</span></span><input type="checkbox" id="fancd" role="switch" checked></label>
+    <div class="fbtns" style="justify-content: flex-end; margin-top: 8px">
+      <button class="btn primary" id="fansave">Apply</button>
+    </div>
+    <div class="sub" id="fanres" style="margin-top: 4px"></div>
+    <div id="fantestrow" style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line)">
+      <div class="label" style="margin-bottom: 6px">Idle noise test (25 kHz, 10 s auto-stop)</div>
+      <div class="fbtns" style="flex-wrap: wrap">
+        <button class="btn" data-fantest="40">Test 40%</button>
+        <button class="btn" data-fantest="45">Test 45%</button>
+        <button class="btn" data-fantest="50">Test 50%</button>
+        <button class="btn" data-fantest="65">Test 65%</button>
+        <button class="btn" data-fantest="100">Test 100%</button>
+        <button class="btn" data-fantest="0">Stop</button>
+      </div>
+      <div class="sub" id="fantestmsg" style="margin-top: 4px"></div>
     </div>
   </section>
 
@@ -2039,6 +2093,7 @@ function render() {
   exRender(); rpRender();
   mxRender();
   fxRender();
+  fanRender();
   lpRender();
   alertsCheck();
   drawChart();
@@ -2348,7 +2403,7 @@ const WRITE_SEL = ["#tare", "#auto", "label:has(#auto)", "#heatapply", "#dwapply
   "#plist button[data-pa]", "#mbaks button[data-restore]", "#mbaks button[data-delbak]", "#tlsw", "#featlist [data-sw]", "#featlist [data-note]", "#featlist label.fnote"].join(",");
 // The cards made for writing are greyed as a whole while logged out, except their graphs (canvas / svg role="img"): a block of the card
 // that holds no graph is greyed, the graph and the path to it stay. The other controls (Force card, Features list) are greyed one by one.
-const WRITE_CARDS = "#xmcard, #wtcard, #excard, #rpcard, #mxcard, #fxcard, #heatcard, #dwcard, #gscard, #dlcard, #tiltcard, #slsetcard, #slowcard, #setcard, #machcard";
+const WRITE_CARDS = "#xmcard, #wtcard, #excard, #rpcard, #mxcard, #fxcard, #heatcard, #fancard, #dwcard, #gscard, #dlcard, #tiltcard, #slsetcard, #slowcard, #setcard, #machcard";
 const GFX = 'canvas, svg[role="img"]', GREY = "opacity: .45; filter: grayscale(.8);";
 document.head.insertAdjacentHTML("beforeend", `<style>
   body.out :is(${WRITE_SEL}):not(:is(${WRITE_CARDS}) *) { opacity: .45; cursor: default; }
@@ -4109,6 +4164,80 @@ function fxOpen(open) {
   if (open) fxRender();
 }
 const FXPILL = [["OFF · standard plate", ""], ["ON · flex plate", " on"], ["CUSTOM · matches neither", " red"]];
+const FANU = {open: false, dirty: false, busy: false};
+function fanOpen(open) {
+  FANU.open = open;
+  $("fancard").hidden = !open;
+  if (open) { FANU.dirty = false; fanRender(); }
+}
+$("fanclose").addEventListener("click", () => fanOpen(false));
+function fanRender() {
+  const F = L && L.fan;
+  const tf = $("tuvfan");
+  if (tf) tf.textContent = F && F.ok && F.pct > 0 ? `· fan ${F.pct}%` : "";
+  if (!F || !F.ok) return;
+  const stMap = {off: "Off", idle: "Idle", auto: "Auto", kick: "Starting", cooldown: "Cooldown", failsafe: "FAILSAFE 100%", test: "Testing"};
+  $("fanstate").textContent = (stMap[F.state] || F.state) + (F.pct > 0 ? ` · ${F.pct}%` : "");
+  $("fansub").textContent = F.en
+    ? `UV ${F.uv.toFixed(1)} °C · curve ${F.min}–${F.max}% (${F.tlo}–${F.thi} °C) · failsafe ${F.tsafe} °C`
+    : `Stock 100% fan control · UV ${F.uv.toFixed(1)} °C` + (F.test > 0 ? ` · test ${F.pct}% (${F.test} s)` : "");
+  if (!FANU.dirty && !FANU.busy) {
+    $("fanen").checked = !!F.en;
+    $("fanmin").value = F.min;
+    $("fanmax").value = F.max;
+    $("fantlo").value = F.tlo;
+    $("fanthi").value = F.thi;
+    $("fantsafe").value = F.tsafe;
+    $("fancd").checked = !!F.cd;
+  }
+  const printing = !!(L && L.job && L.job.active);
+  for (const b of document.querySelectorAll("#fantestrow button[data-fantest]"))
+    b.disabled = FANU.busy || printing;
+  $("fantestmsg").textContent = printing ? "Idle test disabled while printing." : (F.test > 0 ? `Testing at ${F.pct}% (${F.test} s left)…` : "");
+  $("fansave").disabled = FANU.busy;
+}
+for (const id of ["fanen", "fanmin", "fanmax", "fantlo", "fanthi", "fantsafe", "fancd"]) {
+  $(id).addEventListener("input", () => { FANU.dirty = true; });
+  $(id).addEventListener("change", () => { FANU.dirty = true; });
+}
+$("fansave").addEventListener("click", async () => {
+  const en = $("fanen").checked ? 1 : 0;
+  let fmin = Math.max(20, Math.min(100, Math.round(+$("fanmin").value || 35)));
+  let fmax = Math.max(fmin, Math.min(100, Math.round(+$("fanmax").value || 100)));
+  let tlo = Math.max(20, Math.min(45, Math.round(+$("fantlo").value || 32)));
+  let thi = Math.max(tlo + 2, Math.min(55, Math.round(+$("fanthi").value || 42)));
+  let tsafe = Math.max(thi, Math.min(65, Math.round(+$("fantsafe").value || 45)));
+  const cd = $("fancd").checked ? 1 : 0;
+  $("fanmin").value = fmin; $("fanmax").value = fmax;
+  $("fantlo").value = tlo; $("fanthi").value = thi; $("fantsafe").value = tsafe;
+  FANU.busy = true; $("fanres").textContent = "Saving…"; fanRender();
+  try {
+    await cmd(`fan set ${en} ${fmin} ${fmax} ${tlo} ${thi} ${tsafe} ${cd}`);
+    FANU.dirty = false;
+    $("fanres").textContent = en ? `Active: ${fmin}–${fmax}% @ ${tlo}–${thi} °C (failsafe ${tsafe} °C)` : "Smart UV Fan off (stock 100%)";
+    toast(en ? "Smart UV Fan saved" : "Smart UV Fan off");
+  } catch (e) {
+    $("fanres").textContent = "Error: " + e.message;
+    toast("Smart UV Fan: " + e.message, true);
+  } finally {
+    FANU.busy = false; fanRender();
+  }
+});
+for (const b of document.querySelectorAll("#fantestrow button[data-fantest]")) {
+  b.addEventListener("click", async () => {
+    const pct = +b.dataset.fantest;
+    FANU.busy = true; fanRender();
+    try {
+      await cmd(`fan test ${pct}`);
+      toast(pct > 0 ? `Fan test ${pct}% (10 s)` : "Fan test stopped");
+    } catch (e) {
+      toast("Fan test: " + e.message, true);
+    } finally {
+      FANU.busy = false; fanRender();
+    }
+  });
+}
+
 function fxRender() {
   const F = L && L.flex;
   $("ffx").hidden = !F;
@@ -4182,7 +4311,7 @@ const WIDE = {mq: window.matchMedia("(min-width: 900px)"), active: false, cols: 
   WIDE.fc = document.createElement("div"); WIDE.fc.id = "wfc";         // Force card + Camera card (when the live view is on)
   WIDE.full = document.createElement("div"); WIDE.full.id = "wfull";   // the full-width cards (Tilt speed, Slow layers) under the half-width ones
   WIDE.tailParent = $("setcard").parentNode; WIDE.tailNext = $("devcard").nextSibling;   // Settings + Machine settings sit after .layout (outside the columns)
-  const ZT = ["dwcard", "dlcard"], ZW = ["xmcard", "zmcard", "wtcard", "fxcard", "heatcard", "gscard", "calcard", "excard", "mxcard", "tiltcard", "slsetcard"], ZS = ["setcard", "machcard", "devcard"];   // left column = everything else: Status, Files list, Job history, Slow layers list
+  const ZT = ["dwcard", "dlcard"], ZW = ["xmcard", "zmcard", "wtcard", "fxcard", "heatcard", "fancard", "gscard", "calcard", "excard", "mxcard", "tiltcard", "slsetcard"], ZS = ["setcard", "machcard", "devcard"];   // left column = everything else: Status, Files list, Job history, Slow layers list
   WIDE.zoneOf = id => id === "forcecard" ? "f" : id === "camcard" ? "c" : ZT.includes(id) ? "t" : ZW.includes(id) ? "w" : ZS.includes(id) ? "s" : "a";
   // a card opened from a button goes to the top of the work area, right after Dynamic wait + Dynamic lift (the one opened last first); the Tilt cards stay at the bottom
   const openObs = new MutationObserver(ms => { for (const m of ms) { const el = m.target;
@@ -4418,6 +4547,15 @@ function featRows() {
         featSend("Multi Exposure", [M.on ? "mx off" : "mx on"], M.on ? "Multi Exposure off: back to the file" : "Multi Exposure on: from the next print layer"); }});
   }
   if (exrows.length) g.push({t: "Exposure", rows: exrows});
+  const FN = L && L.fan;
+  if (FN && FN.ok) {
+    const fval = FN.en
+      ? `${FN.pct}% · ${FN.min}–${FN.max}% @ ${FN.tlo}–${FN.thi} °C` + (FN.fs ? " · FAILSAFE" : "")
+      : `stock 100%` + (FN.pct > 0 ? ` · now ${FN.pct}%` : "");
+    g.push({t: "Cooling", rows: [{key: "fan", name: "Smart UV Fan", on: !!FN.en, val: fval, open: () => fanOpen(true),
+      go: () => featSend("Smart UV Fan", [`fan set ${FN.en ? 0 : 1} ${FN.min} ${FN.max} ${FN.tlo} ${FN.thi} ${FN.tsafe} ${FN.cd}`],
+                         "Smart UV Fan " + (FN.en ? "off (stock)" : "on"))}]});
+  }
   return g;
 }
 function featRender(force) {
@@ -4458,7 +4596,7 @@ $("featlist").addEventListener("click", e => {
 // a feature clicked in the Features card: the page scrolls to its card and the card takes the green of the "on" switches, fading out in
 // 10 s (CSS animation fselfade; class removed at its end); the card of a feature that is OFF is greyed instead (.fsoff, no fade). The open
 // handlers above run first: this listener sits on the parent.
-const FEAT_CARD = {pre: "heatcard", hp: "heatcard", mix: "heatcard", tcs: "tiltcard", dw: "dwcard", dl: "dlcard", slow: "slowcard", mex: "excard", rpr: "rpcard", mxe: "mxcard", log: "histcard",
+const FEAT_CARD = {pre: "heatcard", hp: "heatcard", mix: "heatcard", fan: "fancard", tcs: "tiltcard", dw: "dwcard", dl: "dlcard", slow: "slowcard", mex: "excard", rpr: "rpcard", mxe: "mxcard", log: "histcard",
                    xmopen: "xmcard", zmopen: "zmcard", fxopen: "fxcard"}, FEAT_KEY = {};
 let FSEL = null;                                           // {id, key}: the card in focus is greyed because its feature is off
 function featFocus(id, key, off) {

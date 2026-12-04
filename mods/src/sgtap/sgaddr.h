@@ -83,10 +83,22 @@
 #define SG_DSP_MUTEX    0x396000u       /* SPI transport pthread_mutex_t */
 #define SG_DSP_CHAN     0x7c9e0u        /* void spi_chan(unsigned ch): 0 display, 1 motor/FPGA PWM */
 #define SG_DSP_PWM      0x81914u        /* int pwm_set(int ch, int pct): ch2 fan (SoC pwm1), ch3 UV (Rev B: FPGA pwm0) */
+#define SG_DSP_PWM_FREQ 0x818f4u        /* int pwm_set_freq(int ch, int hz): SoC pwm1 period in Hz */
 #define SG_DSP_PWM_GET  0x81944u        /* int pwm_get(int ch) */
 #define SG_PWM_UV_CH    3
 #define SG_PWM_FAN_CH   2
+#define SG_MS_FAN_FREQ  0xccu           /* machine: fan PWM frequency Hz (stock 200) */
+#define SG_MS_FAN_PWM   0xe0u           /* machine: fan PWM duty 0..255 (read by fan_ctrl) */
+#define SG_UV_TEMP      0x2f3bbcu       /* float UV LED temp degC (0x2f3ab0 + 0x10c) */
 #define SG_MX_UVON      0x7b724u        /* void uv_ctrl(int mode, int pwm): (2, u8 P+0x238) on, (1, 0) off */
+
+static const struct { uint32_t a, w; } fan_sig_target[] = {
+    {0x818f4, 0xe3510000}, {0x818f8, 0xda000003}, {0x818fc, 0xe30733fc},
+    {0x81914, 0xe3510000}, {0x81918, 0xba000003}, {0x8191c, 0xe30733fc},
+    {0x81944, 0xe30733fc}, {0x81948, 0xe340302d}, {0x8194c, 0xe7930180},
+    {0x83348, 0xe3033ab0}, {0x8334c, 0xe340302f}, {0x83354, 0xed938a43},
+    {0x7b6ec, 0xedd37a38}, {0x7b6f0, 0xe3a00002}, {0x7b710, 0xea00187f},
+};
 
 static const struct { uint32_t a, w; } dsp_sig_target[] = {
     {0x7c9e0, 0xe92d4070}, {0x7c9e4, 0xe30351f0}, {0x7c9e8, 0xe340502f},
@@ -207,10 +219,22 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_DSP_MUTEX    0x395000u       /* SPI transport pthread_mutex_t */
 #define SG_DSP_CHAN     0x7c8f8u        /* void spi_chan(unsigned ch): 0 display, 1 motor/FPGA PWM */
 #define SG_DSP_PWM      0x8182cu        /* int pwm_set(int ch, int pct): ch2 fan (SoC pwm1), ch3 UV (Rev A: SoC pwm0) */
+#define SG_DSP_PWM_FREQ 0x8180cu        /* int pwm_set_freq(int ch, int hz): SoC pwm1 period in Hz */
 #define SG_DSP_PWM_GET  0x8185cu        /* int pwm_get(int ch) */
 #define SG_PWM_UV_CH    3
 #define SG_PWM_FAN_CH   2
+#define SG_MS_FAN_FREQ  0xccu           /* machine: fan PWM frequency Hz (stock 200) */
+#define SG_MS_FAN_PWM   0xe0u           /* machine: fan PWM duty 0..255 (read by fan_ctrl) */
+#define SG_UV_TEMP      0x2f2bbcu       /* float UV LED temp degC (0x2f2ab0 + 0x10c) */
 #define SG_MX_UVON      0x7b63cu        /* void uv_ctrl(int mode, int pwm): (2, u8 P+0x238) on, (1, 0) off */
+
+static const struct { uint32_t a, w; } fan_sig_target[] = {
+    {0x8180c, 0xe3510000}, {0x81810, 0xda000003}, {0x81814, 0xe30633fc},
+    {0x8182c, 0xe3510000}, {0x81830, 0xba000003}, {0x81834, 0xe30633fc},
+    {0x8185c, 0xe30633fc}, {0x81860, 0xe340302d}, {0x81864, 0xe7930180},
+    {0x83260, 0xe3023ab0}, {0x83264, 0xe340302f}, {0x8326c, 0xed938a43},
+    {0x7b604, 0xedd37a38}, {0x7b608, 0xe3a00002}, {0x7b628, 0xea00187f},
+};
 
 static const struct { uint32_t a, w; } dsp_sig_target[] = {
     {0x7c8f8, 0xe92d4070}, {0x7c8fc, 0xe30251f0}, {0x7c900, 0xe340502f},
@@ -331,10 +355,21 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_DSP_MUTEX    0x3a1590u       /* SPI transport pthread_mutex_t */
 #define SG_DSP_CHAN     0x830acu        /* void spi_chan(unsigned ch): 0 display, 1 fan */
 #define SG_DSP_PWM      0x883a8u        /* int pwm_set(int ch, int pct): ch0 UV (SoC pwm0), ch3 fan (link ch1) */
-#define SG_DSP_PWM_GET  0u
+#define SG_DSP_PWM_FREQ 0u              /* 16K fan is FPGA SPI PWM (fixed period) */
+#define SG_DSP_PWM_GET  0x883d8u        /* int pwm_get(int ch) */
 #define SG_PWM_UV_CH    0
 #define SG_PWM_FAN_CH   3
+#define SG_MS_FAN_FREQ  0xccu
+#define SG_MS_FAN_PWM   0xe0u           /* machine: fan PWM duty 0..255 (read by fan_ctrl) */
+#define SG_UV_TEMP      0x2fef84u       /* float UV LED temp degC (0x2fee78 + 0x10c) */
 #define SG_MX_UVON      0x81be4u        /* void uv_ctrl(int mode, int pwm): (2, u8 P+0x248) on, (1, 0) off */
+
+static const struct { uint32_t a, w; } fan_sig_target[] = {
+    {0x883a8, 0xe3510000}, {0x883ac, 0xba000003}, {0x883b0, 0xe30136b0},
+    {0x883d8, 0xe30136b0}, {0x883dc, 0xe340302e}, {0x883e0, 0xe7930180},
+    {0x8ae18, 0xe30e3e78}, {0x8ae1c, 0xe340302f}, {0x8ae24, 0xed938a43},
+    {0x81bb4, 0xedd37a38}, {0x81bb8, 0xe3a00003}, {0x81bd8, 0xea0019f2},
+};
 
 static const struct { uint32_t a, w; } dsp_sig_target[] = {
     {0x830ac, 0xe92d4070}, {0x830b0, 0xe30e5458}, {0x830b4, 0xe340502f},
