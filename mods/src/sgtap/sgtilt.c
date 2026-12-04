@@ -1733,11 +1733,61 @@ static void sl_read_list(void)
     pthread_mutex_unlock(&sl_lock);
 }
 
+static int tp_s2_over;                 /* 1 = redirected Fast-mode print (T_PROF + 0x38) -> T_PROF */
+
+/* When custom tilt speeds or Dynamic Lift are active, redirect Fast-mode prints
+ * (T_PROFPTR == T_PROF + 0x38) to T_PROF so custom speeds apply in every printer
+ * mode (Normal and Fast) without ever modifying stock S2 in machine_param_ref.bin.
+ * Caller must NOT hold sl_lock or t_lock. */
+static void tp_sync_profptr(int in_wait)
+{
+    uint32_t pr;
+    int eff, printing;
+    uintptr_t P;
+    if (!tp_ok || !h_ok || !w_ok)
+        return;
+    printing = HW(H_PSTATE) == 10;
+    if (!printing) {
+        pthread_mutex_lock(&sl_lock);
+        if (tp_s2_over && HW(T_PROFPTR) == T_PROF)
+            HW(T_PROFPTR) = T_PROF + 0x38u;
+        tp_s2_over = 0;
+        pthread_mutex_unlock(&sl_lock);
+        return;
+    }
+    if (!in_wait) {
+        P = HW(W_PPTR);
+        if (!P || (P & 3) || HB(P + W_STATE) != 2)
+            return;                    /* only switch T_PROFPTR while tilt is idle in wait */
+    }
+    pthread_mutex_lock(&t_lock);
+    eff = tc_on || dl_cfg.on;
+    pthread_mutex_unlock(&t_lock);
+    pthread_mutex_lock(&sl_lock);
+    pr = HW(T_PROFPTR);
+    if (eff) {
+        if (pr == T_PROF + 0x38u) {
+            if (sl.active)
+                sl_restore();
+            HW(T_PROFPTR) = T_PROF;
+            tp_s2_over = 1;
+        }
+    } else if (tp_s2_over && pr == T_PROF) {
+        if (sl.active)
+            sl_restore();
+        HW(T_PROFPTR) = T_PROF + 0x38u;
+        tp_s2_over = 0;
+    }
+    pthread_mutex_unlock(&sl_lock);
+}
+
 static void sgtilt_slow_wait(int layer0)
 {
-    uint32_t pr = HW(T_PROFPTR);
+    uint32_t pr;
     if (!tp_ok || !h_ok)
         return;
+    tp_sync_profptr(1);
+    pr = HW(T_PROFPTR);
     sl_read_list();
     pthread_mutex_lock(&sl_lock);
     if (layer0 + 1 <= sl.layer)                   /* a new print */
@@ -2189,8 +2239,10 @@ static void sgtilt_tick(int reload)
     if (!t_ok)
         return;
     xm_tick();
-    if (tp_ok && h_ok && w_ok)
+    if (tp_ok && h_ok && w_ok) {
         tp_apply_due();
+        tp_sync_profptr(0);
+    }
     if (tp_ok && (HW(H_PSTATE) == 10 || s_active)) {   /* a job: its layer list, refreshed every 2 s */
         static unsigned rl;
         if (rl++ % 4 == 0)
@@ -2264,9 +2316,9 @@ static int sgtilt_json(char *buf, size_t len)
     if (n < (int)len) {
         double v[13];
         if (sgtilt_read(v) && h_ok && w_ok) {
-            /* "s2": the print in progress uses the fast-mode profile (these values not used) */
-            n += snprintf(buf + n, len - (size_t)n, ",\"s2\":%d,\"n\":%d,\"prof\":[",
-                          HW(T_PROFPTR) != 0 && HW(T_PROFPTR) != T_PROF, (int)v[0]);
+            /* "s2": fast-mode profile active without custom override; "s2o": fast-mode print overridden to custom profile */
+            n += snprintf(buf + n, len - (size_t)n, ",\"s2\":%d,\"s2o\":%d,\"n\":%d,\"prof\":[",
+                          HW(T_PROFPTR) != 0 && HW(T_PROFPTR) != T_PROF, tp_s2_over, (int)v[0]);
             for (int i = 1; i < 13 && n < (int)len; i++)
                 n += snprintf(buf + n, len - (size_t)n, "%g%s", v[i], i < 12 ? "," : "]");
         } else {

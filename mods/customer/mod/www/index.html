@@ -3274,7 +3274,7 @@ function tiltRender() {
     T.pend ? "Waiting for the next wait after retract…" :
     TL.dirty ? "Changed, not applied" : !T.eff && T.cv ? "Custom speeds are off: these values are stored, the stock speeds are used" :
     (T.res ? T.res[0].toUpperCase() + T.res.slice(1) : "") +
-    (T.s2 ? " · this print uses the fast-mode profile: these values are for normal mode" : "");
+    (T.s2o ? " · overriding Fast mode" : T.s2 ? " · Fast mode (stock speeds)" : "");
 }
 // All six dials use the live card's compact 246 x 136 px coordinate system.
 function tFit() {
