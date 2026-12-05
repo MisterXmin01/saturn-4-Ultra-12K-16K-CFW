@@ -629,6 +629,8 @@ proc handle {c method path query host body origin} {
                 if {$fmin < 20 || $fmin > 100 || $fmax < $fmin || $fmax > 100 || $ftlo < 20 || $ftlo > 45 || $fthi < ($ftlo + 2) || $fthi > 55 || $fts < $fthi || $fts > 65} { return [err $c 400 "bad command"] }
             } elseif {[regexp {^fan test ([0-9]{1,3})$} $cmd -> fpct]} {
                 if {$fpct < 0 || $fpct > 100} { return [err $c 400 "bad command"] }
+            } elseif {[regexp {^peel set ([01]) ([0-9]{2,3}) ([0-9]{2,3}) ([0-9]{1,2}) ([0-9]{1,2}(\.[0-9])?) ([0-9]{1,2}(\.[0-9])?) ([0-9]{1,2}(\.[0-9])?) ([01])$} $cmd -> pon pmin pbase pbl pwin - pgrad - pband - pvis]} {
+                if {$pmin < 40 || $pmin > 130 || $pbase < 60 || $pbase > 140 || $pbase < $pmin || $pbl < 0 || $pbl > 50 || $pwin < 6 || $pwin > 30 || $pgrad < 1 || $pgrad > 30 || $pband < 3 || $pband > 60 || $pband < $pgrad} { return [err $c 400 "bad command"] }
             } elseif {[regexp {^settings (save|restore) (.+)$} $cmd -> - pn]} {
                 if {![valid_profile $pn]} { return [err $c 400 "bad profile name"] }
             } elseif {[regexp {^waitmin2 ([0-9]+\.?[0-9]*) ([0-9]{1,5})( ([0-9]+\.?[0-9]*))?( ([0-9]+\.?[0-9]*))?( ([0-9]{1,5}))?$} $cmd -> m2 m2n - g2 - w2 - ng2]} {

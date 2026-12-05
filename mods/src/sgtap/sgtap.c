@@ -175,6 +175,7 @@ static int matches(const char *path)
 #include "sgexpo.c"
 #include "sgzmon.c"
 #include "sgdl.c"
+#include "sgpeel.c"
 #include "sgtilt.c"
 #include "sgwtest.c"
 #include "sgsys.c"
@@ -271,7 +272,7 @@ static int do_open(int (*fn)(const char *, int, ...), const char *path, int flag
         ensure_thread();
         sglog_on_cs1237_open(fd);
     }
-    if (fd >= 0 && active && is_owner() && path && strncmp(path, spi_match, strlen(spi_match)) == 0)
+    if (fd >= 0 && active && is_owner() && path && spi_match[0] && strncmp(path, spi_match, strlen(spi_match)) == 0)
         spi_fd = fd;                  /* the board link: only remembered, traced only with sgcap/FPGATRACE */
     errno = e;
     return fd;

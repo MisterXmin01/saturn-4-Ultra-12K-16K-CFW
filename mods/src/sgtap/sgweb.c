@@ -65,6 +65,7 @@ static void sgtilt_gsync_get(int *on, int *au, int *off);
 static void sgtilt_dl_cmd(const char *c, char *res, size_t len);
 static void sgtilt_mode_cmd(const char *c, char *res, size_t len);
 static void sgtilt_xmove_cmd(const char *c, char *res, size_t len);
+static void sgtilt_peel_cmd(const char *c, char *res, size_t len);
 static void sgwtest_cmd(const char *c, char *res, size_t len);
 static int sgwtest_json(char *buf, size_t len);
 /* sgfan.c */
@@ -106,6 +107,7 @@ static void sgmx_cmd(const char *c, char *res, size_t len);
 static void sgmx_tick(void);
 static int sgmx_json(char *buf, size_t len);
 static void sglayer_tick(void);
+static int sglayer_geom(unsigned *seq, double *cm2, double *ymin, double *ymax, int *zones);
 static int sglayer_json(char *buf, size_t len);
 static int sgdisp_json(char *buf, size_t len);
 static int u_idle, u_print;
@@ -421,6 +423,8 @@ static void run_cmd(const char *id, char *c)
         sgmach_cmd(c + 5, cmd_res, sizeof cmd_res);
     } else if (strncmp(c, "fan ", 4) == 0) {
         sgfan_cmd(c + 4, cmd_res, sizeof cmd_res);
+    } else if (strncmp(c, "peel ", 5) == 0) {
+        sgtilt_peel_cmd(c + 5, cmd_res, sizeof cmd_res);
     } else if (strncmp(c, "lcdshow ", 8) == 0) {
         sgdisp_cmd(c + 8, cmd_res, sizeof cmd_res);
     } else if (strncmp(c, "lcdswap ", 8) == 0) {

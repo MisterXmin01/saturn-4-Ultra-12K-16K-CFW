@@ -450,6 +450,14 @@
   .slstrip.err { background: var(--errbg); border-color: var(--bad); }
   .col { display: flex; flex-direction: column; }            /* cards opened from the Force card stack below it, last clicked on top (order set by script) */
   #tiltcard { order: 10000000; }
+  .ttabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 10px 0 12px; padding: 4px; border-radius: 12px; background: var(--fill2, rgba(255,255,255,.05)); border: 1px solid var(--line); }
+  .ttabs button { appearance: none; border: 0; background: transparent; color: var(--ink2); font: inherit; font-size: 13px; font-weight: 500; padding: 7px 8px; border-radius: 9px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; transition: background .15s, color .15s; }
+  .ttabs button:hover { color: var(--ink); }
+  .ttabs button.on { background: var(--paper); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.22); }
+  .ttdot { width: 7px; height: 7px; border-radius: 50%; background: var(--line); flex: none; }
+  .ttdot.live { background: var(--gfill); box-shadow: 0 0 6px var(--gfill); }
+  .ttab-pane[hidden] { display: none !important; }
+  .ttab-pane .cal-head { margin-top: 2px; }
   #slsetcard { order: 10000001; }
   .dl2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .wgrid.dwbar { display: flex; align-items: center; gap: 10px; background: var(--card2); border: 1px dashed var(--line); border-radius: 12px; padding: 8px 10px; }
@@ -1340,68 +1348,6 @@
     </div>
   </section>
 
-  <section class="card" id="dlcard" hidden>
-    <div class="cal-head">
-      <div style="min-width: 0"><div class="label">Dynamic lift</div><div class="status" id="dlstate">Off</div><div class="sub">Speed up the release after the separation · ignores the stage angles</div></div>
-      <span class="dlpill" id="dlpill">OFF</span>
-      <span class="hbtns"><button class="qbtn" data-q="dlcard" aria-expanded="false" aria-label="Show or hide the explanation" title="Explanation">?</button><button class="x" id="dlclose" aria-label="Close Dynamic lift">×</button></span>
-    </div>
-      <div class="dlstat" id="dlstat" hidden></div>
-  <label class="cxhide hsw" style="margin-top: 4px; border-top: 0; padding-top: 0"><span>Speed up the release after the separation <span class="sub" style="font-weight:400">· ignores the stage angles</span></span><input type="checkbox" id="dlon" role="switch"></label>
-    <button class="cxbar" type="button" aria-expanded="false"><span>Settings</span><i>▾</i></button>
-      <div class="cx wgrid dl2">
-      <div class="hbox">
-        <label class="label" for="dl-lim">Peak force limit</label>
-        <div class="step">
-          <button class="sb" data-dl="lim" data-d="-1" aria-label="Lower Peak force limit">−</button>
-          <span class="sv g"><input id="dl-lim" type="number" min="100" max="20000" step="100" inputmode="numeric"><small>g</small></span>
-          <button class="sb" data-dl="lim" data-d="1" aria-label="Raise Peak force limit">+</button>
-        </div>
-      </div>
-      <div class="hbox">
-        <label class="label" for="dl-low">Lower level</label>
-        <div class="step">
-          <button class="sb" data-dl="low" data-d="-1" aria-label="Lower Lower level">−</button>
-          <span class="sv g"><input id="dl-low" type="number" min="50" max="19999" step="50" inputmode="numeric"><small>g</small></span>
-          <button class="sb" data-dl="low" data-d="1" aria-label="Raise Lower level">+</button>
-        </div>
-      </div>
-      <div class="hbox">
-        <label class="label" for="dl-sl">Slower step</label>
-        <div class="step">
-          <button class="sb" data-dl="sl" data-d="-1" aria-label="Lower Slower step">−</button>
-          <span class="sv g"><input id="dl-sl" type="number" min="1" max="90" step="5" inputmode="numeric"><small>%</small></span>
-          <button class="sb" data-dl="sl" data-d="1" aria-label="Raise Slower step">+</button>
-        </div>
-      </div>
-      <div class="hbox">
-        <label class="label" for="dl-fa">Faster step</label>
-        <div class="step">
-          <button class="sb" data-dl="fa" data-d="-1" aria-label="Lower Faster step">−</button>
-          <span class="sv g"><input id="dl-fa" type="number" min="1" max="100" step="1" inputmode="numeric"><small>%</small></span>
-          <button class="sb" data-dl="fa" data-d="1" aria-label="Raise Faster step">+</button>
-        </div>
-      </div>
-      <div class="hbox" id="dlsthbox" hidden>
-        <label class="label" for="dl-st">Start at layer</label>
-        <div class="step">
-          <button class="sb" data-dl="st" data-d="-1" aria-label="Start one layer earlier">−</button>
-          <span class="sv g"><input id="dl-st" type="number" min="1" max="100000" step="1" inputmode="numeric"></span>
-          <button class="sb" data-dl="st" data-d="1" aria-label="Start one layer later">+</button>
-        </div>
-        <div class="sub qnote" id="dlstnote" hidden style="margin-top: 6px">Before this layer the release uses the set speeds of the Tilt speed card, unchanged. 1 = from the first layer.</div>
-      </div>
-      </div>
-      <div class="cx tnote qnote" id="dlnote" hidden>For print safety, the release starts at the lowest speed (10 °/s, or the stage-1 speed if lower) and switches to the fast speed (stage 2) two readings after the force peak, when the force is recovering. After each layer: while the peak stays below the limit, the start speed is raised by the faster step up to the stage-1 speed; if the peak exceeds the limit, it is lowered by the slower step, layer by layer, until the peak drops below the lower level. If the force stays below 100 g after 20° there is no peel: fast at once. Layers of a slow-layer list keep the slow set. The stage angles of the release are ignored while it is on.</div>
-      <div class="cx tfoot">
-        <div class="sub" id="dlres"></div>
-        <div class="fbtns">
-          <button class="btn" id="dlreset" title="Reset start speed back to the lowest safe speed (10 °/s)">Reset speed</button>
-          <button class="btn primary" id="dlapply">Apply</button>
-        </div>
-      </div>
-  </section>
-
   <section class="card" id="zmcard" hidden>
     <div class="cal-head">
       <div style="min-width: 0"><div class="label">Z monitor</div><div class="status" id="zmstate">–</div><div class="sub">Print height when the retract is finished · per layer</div></div>
@@ -1453,48 +1399,171 @@
   </section>
 
   <section class="card" id="tiltcard">
-    <div class="cal-head">
-      <div>
-        <div class="label">Tilt speed</div>
-        <div class="status" id="tcstate">Off</div>
-        <div class="sub">Release and return, one or two stages</div>
-      </div>
-      <span class="hbtns"><button class="qbtn" data-q="tiltcard" aria-expanded="false" aria-label="Show or hide the explanations" title="Explanations">?</button></span>
-    </div>
-    <label class="cxhide hsw" style="margin-top: 4px; border-top: 0; padding-top: 0"><span>Custom speeds <span class="sub" style="font-weight:400" id="tcnote"></span></span><input type="checkbox" id="tcon" role="switch"></label>
-    <button class="cxbar" type="button" aria-expanded="false"><span>Settings</span><i>▾</i></button>
-    <div class="cx slstrip" id="slstrip" hidden>
-      <div><div id="slst1"></div><div class="sub" id="slst2"></div></div>
-      <button class="btn" id="slstbtn">Layers</button>
-    </div>
-    <div class="cx tn">
-      <span><b>N</b> · layers switch from slow to fast</span>
-      <div class="step"><button class="sb" data-f="0" data-d="-1" aria-label="N minus 1">−</button><output id="tN">–</output><button class="sb" data-f="0" data-d="1" aria-label="N plus 1">+</button></div>
-    </div>
-    <div class="cx tgrid">
-      <article class="tm-panel lo"><div class="tm-head"><div><b>Release · down</b><div class="tm-route">0° → 140°</div></div><span class="dtag" data-n="lo">N &lt; 50</span></div><div class="dbox" id="dial-r0"></div></article>
-      <article class="tm-panel hi"><div class="tm-head"><div><b>Release · down</b><div class="tm-route">0° → 140°</div></div><span class="dtag" data-n="hi">N ≥ 50</span></div><div class="dbox" id="dial-r1"></div></article>
-      <article class="tm-panel lo"><div class="tm-head"><div><b>Return · up</b><div class="tm-route">140° → 0°</div></div><span class="dtag" data-n="lo">N &lt; 50</span></div><div class="dbox" id="dial-t0"></div></article>
-      <article class="tm-panel hi"><div class="tm-head"><div><b>Return · up</b><div class="tm-route">140° → 0°</div></div><span class="dtag" data-n="hi">N ≥ 50</span></div><div class="dbox" id="dial-t1"></div></article>
-    </div>
-    <div class="cx tleg">
-      <span><b style="color: var(--gtxt)">green</b> stage 1 speed °/s</span>
-      <span><b style="color: var(--cblue)">blue</b> stage 2 speed °/s</span>
-      <span><b style="color: var(--ink)">white</b> stage angle</span>
-    </div>
-    <div class="cx tnote qnote" hidden>The arrows show movement direction. Dynamic lift chooses the release switch angle automatically; its drawn position is illustrative. Angles are those of the tilting motor, not the vat. 0° = vat flat; angle off = one stage.</div>
-    <div class="cx tnote"><b style="color: var(--warn); font-weight: 500">Advice:</b> keep the stage angle equal to or above 60°. Smaller angles are possible (10–120°) but not recommended.</div>
-    <div class="cx tfoot">
-      <div class="desc" style="margin-top: 0">Steps of 2 · speeds 10–144 °/s · angles 10–120°<br><span id="tres"></span></div>
-      <div class="fbtns">
-        <button class="btn" id="tstock" title="Fill the dials with the stock values (not applied until you press Apply)">Stock values</button>
-        <button class="btn" id="treload">Reload</button>
-        <button class="btn primary" id="tapply">Apply</button>
+    <div class="cal-head" style="margin-bottom: 2px">
+      <div style="min-width: 0">
+        <div class="label">Tilt Control</div>
+        <div class="sub" id="tpillsum">Tilt Speed · Dynamic Lift · Dynamic Tilt</div>
       </div>
     </div>
-    <div class="cx msrow" style="margin-top: 14px">
-      <div style="min-width: 0"><div style="font-weight: 500">Slow layers</div><div class="sub">The slow tilt set used on the layers of a slow-layer list</div></div>
-      <button class="btn" id="slsetopen" aria-expanded="false" aria-controls="slsetcard">Slow layers…</button>
+    <div class="ttabs" id="ttabs" role="tablist" aria-label="Tilt Control sections">
+      <button type="button" role="tab" class="on" data-ttab="spd" aria-selected="true"><span class="ttdot" id="tdot-spd"></span>Tilt Speed</button>
+      <button type="button" role="tab" data-ttab="dl" aria-selected="false"><span class="ttdot" id="tdot-dl"></span>Dynamic Lift</button>
+      <button type="button" role="tab" data-ttab="sp" aria-selected="false"><span class="ttdot" id="tdot-sp"></span>Dynamic Tilt</button>
+    </div>
+
+    <div class="ttab-pane" id="tspdpanel">
+      <div class="cal-head">
+        <div>
+          <div class="label">Tilt Speed</div>
+          <div class="status" id="tcstate">Off</div>
+          <div class="sub">Release and return, one or two stages</div>
+        </div>
+        <span class="hbtns"><button class="qbtn" data-q="tiltcard" aria-expanded="false" aria-label="Show or hide the explanations" title="Explanations">?</button></span>
+      </div>
+      <label class="cxhide hsw" style="margin-top: 4px; border-top: 0; padding-top: 0"><span>Custom speeds <span class="sub" style="font-weight:400" id="tcnote"></span></span><input type="checkbox" id="tcon" role="switch"></label>
+      <button class="cxbar" type="button" aria-expanded="false"><span>Settings</span><i>▾</i></button>
+      <div class="cx slstrip" id="slstrip" hidden>
+        <div><div id="slst1"></div><div class="sub" id="slst2"></div></div>
+        <button class="btn" id="slstbtn">Layers</button>
+      </div>
+      <div class="cx tn">
+        <span><b>N</b> · layers switch from slow to fast</span>
+        <div class="step"><button class="sb" data-f="0" data-d="-1" aria-label="N minus 1">−</button><output id="tN">–</output><button class="sb" data-f="0" data-d="1" aria-label="N plus 1">+</button></div>
+      </div>
+      <div class="cx tgrid">
+        <article class="tm-panel lo"><div class="tm-head"><div><b>Release · down</b><div class="tm-route">0° → 140°</div></div><span class="dtag" data-n="lo">N &lt; 50</span></div><div class="dbox" id="dial-r0"></div></article>
+        <article class="tm-panel hi"><div class="tm-head"><div><b>Release · down</b><div class="tm-route">0° → 140°</div></div><span class="dtag" data-n="hi">N ≥ 50</span></div><div class="dbox" id="dial-r1"></div></article>
+        <article class="tm-panel lo"><div class="tm-head"><div><b>Return · up</b><div class="tm-route">140° → 0°</div></div><span class="dtag" data-n="lo">N &lt; 50</span></div><div class="dbox" id="dial-t0"></div></article>
+        <article class="tm-panel hi"><div class="tm-head"><div><b>Return · up</b><div class="tm-route">140° → 0°</div></div><span class="dtag" data-n="hi">N ≥ 50</span></div><div class="dbox" id="dial-t1"></div></article>
+      </div>
+      <div class="cx tleg">
+        <span><b style="color: var(--gtxt)">green</b> stage 1 speed °/s</span>
+        <span><b style="color: var(--cblue)">blue</b> stage 2 speed °/s</span>
+        <span><b style="color: var(--ink)">white</b> stage angle</span>
+      </div>
+      <div class="cx tnote qnote" hidden>The arrows show movement direction. Dynamic lift chooses the release switch angle automatically; its drawn position is illustrative. Angles are those of the tilting motor, not the vat. 0° = vat flat; angle off = one stage.</div>
+      <div class="cx tnote"><b style="color: var(--warn); font-weight: 500">Advice:</b> keep the stage angle equal to or above 60°. Smaller angles are possible (10–120°) but not recommended.</div>
+      <div class="cx tfoot">
+        <div class="desc" style="margin-top: 0">Steps of 2 · speeds 10–144 °/s · angles 10–120°<br><span id="tres"></span></div>
+        <div class="fbtns">
+          <button class="btn" id="tstock" title="Fill the dials with the stock values (not applied until you press Apply)">Stock values</button>
+          <button class="btn" id="treload">Reload</button>
+          <button class="btn primary" id="tapply">Apply</button>
+        </div>
+      </div>
+      <div class="cx msrow" style="margin-top: 14px">
+        <div style="min-width: 0"><div style="font-weight: 500">Slow layers</div><div class="sub">The slow tilt set used on the layers of a slow-layer list</div></div>
+        <button class="btn" id="slsetopen" aria-expanded="false" aria-controls="slsetcard">Slow layers…</button>
+      </div>
+    </div>
+
+    <div class="ttab-pane" id="dlcard" hidden>
+      <div class="cal-head">
+        <div style="min-width: 0"><div class="label">Dynamic Lift</div><div class="status" id="dlstate">Off</div><div class="sub">Speed up the release after the separation · ignores the stage angles</div></div>
+        <span class="dlpill" id="dlpill">OFF</span>
+        <span class="hbtns"><button class="qbtn" data-q="dlcard" aria-expanded="false" aria-label="Show or hide the explanation" title="Explanation">?</button><button class="x" id="dlclose" aria-label="Close Dynamic lift" hidden>×</button></span>
+      </div>
+      <div class="dlstat" id="dlstat" hidden></div>
+      <label class="cxhide hsw" style="margin-top: 4px; border-top: 0; padding-top: 0"><span>Speed up the release after the separation <span class="sub" style="font-weight:400">· ignores the stage angles</span></span><input type="checkbox" id="dlon" role="switch"></label>
+      <button class="cxbar" type="button" aria-expanded="false"><span>Settings</span><i>▾</i></button>
+      <div class="cx wgrid dl2">
+        <div class="hbox">
+          <label class="label" for="dl-lim">Peak force limit</label>
+          <div class="step">
+            <button class="sb" data-dl="lim" data-d="-1" aria-label="Lower Peak force limit">−</button>
+            <span class="sv g"><input id="dl-lim" type="number" min="100" max="20000" step="100" inputmode="numeric"><small>g</small></span>
+            <button class="sb" data-dl="lim" data-d="1" aria-label="Raise Peak force limit">+</button>
+          </div>
+        </div>
+        <div class="hbox">
+          <label class="label" for="dl-low">Lower level</label>
+          <div class="step">
+            <button class="sb" data-dl="low" data-d="-1" aria-label="Lower Lower level">−</button>
+            <span class="sv g"><input id="dl-low" type="number" min="50" max="19999" step="50" inputmode="numeric"><small>g</small></span>
+            <button class="sb" data-dl="low" data-d="1" aria-label="Raise Lower level">+</button>
+          </div>
+        </div>
+        <div class="hbox">
+          <label class="label" for="dl-sl">Slower step</label>
+          <div class="step">
+            <button class="sb" data-dl="sl" data-d="-1" aria-label="Lower Slower step">−</button>
+            <span class="sv g"><input id="dl-sl" type="number" min="1" max="90" step="5" inputmode="numeric"><small>%</small></span>
+            <button class="sb" data-dl="sl" data-d="1" aria-label="Raise Slower step">+</button>
+          </div>
+        </div>
+        <div class="hbox">
+          <label class="label" for="dl-fa">Faster step</label>
+          <div class="step">
+            <button class="sb" data-dl="fa" data-d="-1" aria-label="Lower Faster step">−</button>
+            <span class="sv g"><input id="dl-fa" type="number" min="1" max="100" step="1" inputmode="numeric"><small>%</small></span>
+            <button class="sb" data-dl="fa" data-d="1" aria-label="Raise Faster step">+</button>
+          </div>
+        </div>
+        <div class="hbox" id="dlsthbox" hidden>
+          <label class="label" for="dl-st">Start at layer</label>
+          <div class="step">
+            <button class="sb" data-dl="st" data-d="-1" aria-label="Start one layer earlier">−</button>
+            <span class="sv g"><input id="dl-st" type="number" min="1" max="100000" step="1" inputmode="numeric"></span>
+            <button class="sb" data-dl="st" data-d="1" aria-label="Start one layer later">+</button>
+          </div>
+          <div class="sub qnote" id="dlstnote" hidden style="margin-top: 6px">Before this layer the release uses the set speeds of the Tilt Speed tab, unchanged. 1 = from the first layer.</div>
+        </div>
+      </div>
+      <div class="cx tnote qnote" id="dlnote" hidden>For print safety, the release starts at the lowest speed (10 °/s, or the stage-1 speed if lower) and switches to the fast speed (stage 2) two readings after the force peak, when the force is recovering. After each layer: while the peak stays below the limit, the start speed is raised by the faster step up to the stage-1 speed; if the peak exceeds the limit, it is lowered by the slower step, layer by layer, until the peak drops below the lower level. If the force stays below 100 g after 20° there is no peel: fast at once. Layers of a slow-layer list keep the slow set. The stage angles of the release are ignored while it is on.</div>
+      <div class="cx tfoot">
+        <div class="sub" id="dlres"></div>
+        <div class="fbtns">
+          <button class="btn" id="dlreset" title="Reset start speed back to the lowest safe speed (10 °/s)">Reset speed</button>
+          <button class="btn primary" id="dlapply">Apply</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="ttab-pane" id="spcard" hidden>
+      <div class="cal-head">
+        <div>
+          <div class="label">Dynamic Tilt <span class="sub" style="font-weight: 400">(Proof of Concept)</span></div>
+          <div class="status" id="spstate">Off (observe only)</div>
+          <div class="phase" id="spsub">Stock 140° tilt stroke</div>
+        </div>
+        <span class="hbtns"><button class="qbtn" data-q="spcard" aria-expanded="false" aria-label="Show or hide the explanations" title="Explanations">?</button><button class="x" id="spclose" aria-label="Close Dynamic Tilt" hidden>×</button></span>
+      </div>
+      <div class="tnote qnote" hidden>Dynamically shortens the vat tilt stroke from 140° by combining the live layer image (rear-most lit pixel near the vat hinge + cross-section area) with a sliding-window force stability check (least-squares slope + spread, immune to resin buoyancy offset). Never stops before the peel wave passes all lit parts toward the hinge, and smoothly decelerates with exact symmetric return to 0°. Works alongside Dynamic Lift. OFF by default (when OFF, it passively logs what angle it would have chosen).</div>
+      <label class="hsw"><span>Enable Dynamic Tilt (active tilt shortening)</span><input type="checkbox" id="spon" role="switch"></label>
+      <label class="hsw"><span>Use layer image geometry gate <span class="sub" style="font-weight: 400">· multi-part hinge protection</span></span><input type="checkbox" id="spvis" role="switch" checked></label>
+      <div class="hrow">
+        <div class="hbox">
+          <label class="label" for="spmin">Min angle (40–130°)</label>
+          <div class="step"><span class="sv"><input id="spmin" type="number" min="40" max="130" step="1" inputmode="numeric" value="50">°</span></div>
+        </div>
+        <div class="hbox">
+          <label class="label" for="spbase">Base angle (60–140°)</label>
+          <div class="step"><span class="sv"><input id="spbase" type="number" min="60" max="140" step="1" inputmode="numeric" value="110">°</span></div>
+        </div>
+        <div class="hbox">
+          <label class="label" for="spbl">Base layers (0–50)</label>
+          <div class="step"><span class="sv"><input id="spbl" type="number" min="0" max="50" step="1" inputmode="numeric" value="10"></span></div>
+        </div>
+      </div>
+      <div class="hrow">
+        <div class="hbox">
+          <label class="label" for="spwin">Follow-through window (6–30°)</label>
+          <div class="step"><span class="sv"><input id="spwin" type="number" min="6" max="30" step="1" inputmode="decimal" value="12">°</span></div>
+        </div>
+        <div class="hbox">
+          <label class="label" for="spgrad">Max ΔF slope (1–30 g)</label>
+          <div class="step"><span class="sv"><input id="spgrad" type="number" min="1" max="30" step="0.5" inputmode="decimal" value="6">g</span></div>
+        </div>
+        <div class="hbox">
+          <label class="label" for="spband">Max spread (3–60 g)</label>
+          <div class="step"><span class="sv"><input id="spband" type="number" min="3" max="60" step="1" inputmode="decimal" value="12">g</span></div>
+        </div>
+      </div>
+      <div class="fbtns" style="justify-content: flex-end; margin-top: 8px">
+        <button class="btn primary" id="spsave">Apply</button>
+      </div>
+      <div class="sub" id="spres" style="margin-top: 4px"></div>
+      <div id="sphist" class="sub" style="margin-top: 10px; font-family: var(--f-mono); font-size: 12px; line-height: 1.5; white-space: pre-wrap"></div>
     </div>
   </section>
   <section class="card" id="slsetcard" hidden>
@@ -2094,6 +2163,8 @@ function render() {
   mxRender();
   fxRender();
   fanRender();
+  spRender();
+  tiltTabsSync();
   lpRender();
   alertsCheck();
   drawChart();
@@ -2403,7 +2474,7 @@ const WRITE_SEL = ["#tare", "#auto", "label:has(#auto)", "#heatapply", "#dwapply
   "#plist button[data-pa]", "#mbaks button[data-restore]", "#mbaks button[data-delbak]", "#tlsw", "#featlist [data-sw]", "#featlist [data-note]", "#featlist label.fnote"].join(",");
 // The cards made for writing are greyed as a whole while logged out, except their graphs (canvas / svg role="img"): a block of the card
 // that holds no graph is greyed, the graph and the path to it stay. The other controls (Force card, Features list) are greyed one by one.
-const WRITE_CARDS = "#xmcard, #wtcard, #excard, #rpcard, #mxcard, #fxcard, #heatcard, #fancard, #dwcard, #gscard, #dlcard, #tiltcard, #slsetcard, #slowcard, #setcard, #machcard";
+const WRITE_CARDS = "#xmcard, #wtcard, #excard, #rpcard, #mxcard, #fxcard, #heatcard, #fancard, #dwcard, #gscard, #dlcard, #spcard, #tiltcard, #slsetcard, #slowcard, #setcard, #machcard";
 const GFX = 'canvas, svg[role="img"]', GREY = "opacity: .45; filter: grayscale(.8);";
 document.head.insertAdjacentHTML("beforeend", `<style>
   body.out :is(${WRITE_SEL}):not(:is(${WRITE_CARDS}) *) { opacity: .45; cursor: default; }
@@ -3438,8 +3509,9 @@ $("dlapply").addEventListener("click", async () => {
 $("dlreset").addEventListener("click", () => dlSend("dynlift reset", "Start speed reset to the lowest safe speed"));
 function dlOpen(open) {
   if (open && !(L && L.dl)) return toast("Dynamic lift is not available (an older library)", true);
-  DLS.open = open; $("dlcard").hidden = !open; $("dlopen").setAttribute("aria-expanded", open);
-  if (open) { DLS.d = null; DLS.dirty = false; DLS.html = ""; dlRender(); }
+  DLS.open = open;
+  if (open) tiltTab("dl", true);
+  $("dlopen").setAttribute("aria-expanded", open);
 }
 $("dlopen").addEventListener("click", () => dlOpen(!DLS.open));
 $("dlclose").addEventListener("click", () => dlOpen(false));
@@ -4238,6 +4310,104 @@ for (const b of document.querySelectorAll("#fantestrow button[data-fantest]")) {
   });
 }
 
+const TTAB = {cur: "spd"};
+function tiltTab(tab, scroll) {
+  TTAB.cur = tab;
+  $("tspdpanel").hidden = tab !== "spd";
+  $("dlcard").hidden = tab !== "dl";
+  $("spcard").hidden = tab !== "sp";
+  for (const b of document.querySelectorAll("#ttabs button[data-ttab]")) {
+    const on = b.dataset.ttab === tab;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  }
+  if (tab === "dl") { DLS.open = true; DLS.d = null; DLS.dirty = false; DLS.html = ""; dlRender(); }
+  if (tab === "sp") { SPU.open = true; SPU.dirty = false; spRender(); }
+  if (scroll) $("tiltcard").scrollIntoView({behavior: "smooth", block: "nearest"});
+}
+for (const b of document.querySelectorAll("#ttabs button[data-ttab]"))
+  b.addEventListener("click", () => tiltTab(b.dataset.ttab));
+function tiltTabsSync() {
+  const T = L && L.tilt, D = L && L.dl, P = L && L.peel;
+  $("tdot-spd").classList.toggle("live", !!(T && T.cust));
+  $("tdot-dl").classList.toggle("live", !!(D && D.on));
+  $("tdot-sp").classList.toggle("live", !!(P && P.on));
+  const parts = [];
+  parts.push(T && T.cust ? "Tilt Speed: Custom" : "Tilt Speed: Stock");
+  parts.push(D && D.on ? `Dynamic Lift: ON (${D.start.toFixed(0)} °/s)` : "Dynamic Lift: Off");
+  const lastP = P && P.h && P.h.length ? P.h[P.h.length - 1] : null;
+  parts.push(P && P.on ? (lastP ? `Dynamic Tilt: ON (${lastP[5].toFixed(0)}°)` : "Dynamic Tilt: ON") : "Dynamic Tilt: Off");
+  $("tpillsum").textContent = parts.join(" · ");
+}
+
+const SPU = {open: false, dirty: false, busy: false};
+function spOpen(open) {
+  SPU.open = open;
+  if (open) tiltTab("sp", true);
+}
+$("spclose").addEventListener("click", () => spOpen(false));
+function spRender() {
+  const P = L && L.peel;
+  if (!P || !P.ok) return;
+  const last = P.h && P.h.length ? P.h[P.h.length - 1] : null;
+  $("spstate").textContent = P.on
+    ? (last ? `On · last ${last[5].toFixed(0)}° (saved ${(140 - last[5]).toFixed(0)}°)` : "On · waiting for print")
+    : (last ? `Off (observe) · would stop ~${last[5].toFixed(0)}°` : "Off (observe only)");
+  $("spsub").textContent = P.on
+    ? `min ${P.min}° · base ${P.base}° (L1–${P.bl}) · win ${P.win}° / ${P.grad} g` + (P.sn > 0 ? ` · avg saved ${P.sav.toFixed(1)}° (${P.sn} layers)` : "")
+    : `Stock 140° · vision ${P.vis ? "on" : "off"} · win ${P.win}° / ${P.grad} g`;
+  if (!SPU.dirty && !SPU.busy) {
+    $("spon").checked = !!P.on;
+    $("spvis").checked = !!P.vis;
+    $("spmin").value = P.min;
+    $("spbase").value = P.base;
+    $("spbl").value = P.bl;
+    $("spwin").value = P.win;
+    $("spgrad").value = P.grad;
+    $("spband").value = P.band;
+  }
+  $("spsave").disabled = SPU.busy;
+  if (P.h && P.h.length) {
+    const lines = ["Layer   Area   HingeY  Zones  Geom°  Gate°  Stop°"];
+    for (let i = P.h.length - 1; i >= 0; i--) {
+      const r = P.h[i]; // [layer, active, shortened, geom, gate, stop, cm2, ymax, zones]
+      const tag = r[2] ? "*" : (r[1] ? " " : "~");
+      lines.push(`L${String(r[0]).padEnd(5)} ${r[6].toFixed(1).padStart(5)}c  ${(r[7]*100).toFixed(0).padStart(4)}%    ${r[8]}    ${r[3].toFixed(0).padStart(4)}°  ${r[4].toFixed(0).padStart(4)}°  ${r[5].toFixed(0).padStart(4)}° ${tag}`);
+    }
+    $("sphist").textContent = lines.join("\n") + "\n(* shortened, ~ observe-only prediction)";
+  } else {
+    $("sphist").textContent = "Recent layers will appear here during printing.";
+  }
+}
+for (const id of ["spon", "spvis", "spmin", "spbase", "spbl", "spwin", "spgrad", "spband"]) {
+  $(id).addEventListener("input", () => { SPU.dirty = true; });
+  $(id).addEventListener("change", () => { SPU.dirty = true; });
+}
+$("spsave").addEventListener("click", async () => {
+  const on = $("spon").checked ? 1 : 0;
+  const vis = $("spvis").checked ? 1 : 0;
+  let mn = Math.max(40, Math.min(130, Math.round(+$("spmin").value || 50)));
+  let bs = Math.max(mn, Math.min(140, Math.round(+$("spbase").value || 110)));
+  let bl = Math.max(0, Math.min(50, Math.round(+$("spbl").value || 10)));
+  let wn = Math.max(6, Math.min(30, Math.round((parseDec($("spwin").value) || 12) * 10) / 10));
+  let gr = Math.max(1, Math.min(30, Math.round((parseDec($("spgrad").value) || 6) * 10) / 10));
+  let bd = Math.max(gr, Math.min(60, Math.round((parseDec($("spband").value) || 12) * 10) / 10));
+  $("spmin").value = mn; $("spbase").value = bs; $("spbl").value = bl;
+  $("spwin").value = wn; $("spgrad").value = gr; $("spband").value = bd;
+  SPU.busy = true; $("spres").textContent = "Saving…"; spRender();
+  try {
+    await cmd(`peel set ${on} ${mn} ${bs} ${bl} ${wn} ${gr} ${bd} ${vis}`);
+    SPU.dirty = false;
+    $("spres").textContent = on ? `Active: min ${mn}°, base ${bs}° (L1–${bl}), win ${wn}° / ${gr} g` : "Dynamic Tilt off (observe-only, stock 140°)";
+    toast(on ? "Dynamic Tilt enabled" : "Dynamic Tilt off");
+  } catch (e) {
+    $("spres").textContent = "Error: " + e.message;
+    toast("Dynamic Tilt: " + e.message, true);
+  } finally {
+    SPU.busy = false; spRender();
+  }
+});
+
 function fxRender() {
   const F = L && L.flex;
   $("ffx").hidden = !F;
@@ -4311,11 +4481,11 @@ const WIDE = {mq: window.matchMedia("(min-width: 900px)"), active: false, cols: 
   WIDE.fc = document.createElement("div"); WIDE.fc.id = "wfc";         // Force card + Camera card (when the live view is on)
   WIDE.full = document.createElement("div"); WIDE.full.id = "wfull";   // the full-width cards (Tilt speed, Slow layers) under the half-width ones
   WIDE.tailParent = $("setcard").parentNode; WIDE.tailNext = $("devcard").nextSibling;   // Settings + Machine settings sit after .layout (outside the columns)
-  const ZT = ["dwcard", "dlcard"], ZW = ["xmcard", "zmcard", "wtcard", "fxcard", "heatcard", "fancard", "gscard", "calcard", "excard", "mxcard", "tiltcard", "slsetcard"], ZS = ["setcard", "machcard", "devcard"];   // left column = everything else: Status, Files list, Job history, Slow layers list
+  const ZT = ["dwcard", "tiltcard"], ZW = ["xmcard", "zmcard", "wtcard", "fxcard", "heatcard", "fancard", "gscard", "calcard", "excard", "mxcard", "slsetcard"], ZS = ["setcard", "machcard", "devcard"];   // left column = everything else: Status, Files list, Job history, Slow layers list
   WIDE.zoneOf = id => id === "forcecard" ? "f" : id === "camcard" ? "c" : ZT.includes(id) ? "t" : ZW.includes(id) ? "w" : ZS.includes(id) ? "s" : "a";
-  // a card opened from a button goes to the top of the work area, right after Dynamic wait + Dynamic lift (the one opened last first); the Tilt cards stay at the bottom
+  // a card opened from a button goes to the top of the work area, right after Dynamic wait + Tilt & Peel
   const openObs = new MutationObserver(ms => { for (const m of ms) { const el = m.target;
-    if (!el.hidden && WIDE.active && el.parentNode === WIDE.work) WIDE.work.insertBefore(el, $("dlcard").nextSibling); } });   // after Dynamic wait + Dynamic lift, which stay first
+    if (!el.hidden && WIDE.active && el.parentNode === WIDE.work) WIDE.work.insertBefore(el, $("tiltcard").nextSibling); } });   // after Dynamic wait + Tilt & Peel, which stay first
   for (const id of ZW) if (id !== "tiltcard" && id !== "slsetcard") openObs.observe($(id), {attributes: true, attributeFilter: ["hidden"]});
   // masonry: the row span of every card follows its height (4 px rows, 12 px gap under a card)
   const masSpan = el => {
@@ -4491,7 +4661,7 @@ function featRows() {
     g.push({t: "Resin", rows: heating});
   }
   const tilt = [];
-  const tcard = () => $("tiltcard").scrollIntoView({behavior: "smooth", block: "nearest"});
+  const tcard = () => tiltTab("spd", true);
   if (T && T.cv && !T.cnone) {       // custom speeds: ON = the values of the Tilt speed card (or Dynamic lift on), OFF = stock
     const cv = T.cv;
     tilt.push({key: "tcs", name: "Tilt Custom Speed", on: !!T.cust, val: `N ${cv[0]} · ${cv[1]}/${cv[2]} · ${cv[3]}/${cv[4]} deg/s`, open: tcard,
@@ -4504,9 +4674,18 @@ function featRows() {
       go: () => featSend("Dynamic wait", [wl(W.dw ? 0 : 1, W.wh)], "Dynamic wait " + (W.dw ? "off" : "on"))});
   }
   const DLv = L && L.dl;
-  if (DLv) tilt.push({key: "dl", name: "Dynamic lift", on: !!DLv.on, val: `${DLv.lim} g · ${DLv.low} g · −${DLv.sl} % / +${DLv.fa} %` + (DLv.st > 1 ? ` · from layer ${DLv.st}` : ""), open: () => { dlOpen(true); $("dlcard").scrollIntoView({behavior: "smooth", block: "nearest"}); },
+  if (DLv) tilt.push({key: "dl", name: "Dynamic lift", on: !!DLv.on, val: `${DLv.lim} g · ${DLv.low} g · −${DLv.sl} % / +${DLv.fa} %` + (DLv.st > 1 ? ` · from layer ${DLv.st}` : ""), open: () => tiltTab("dl", true),
     dis: !DLv.on && !DLv.fix ? "Needs the two-stage fix" : "",
     go: () => featSend("Dynamic lift", [dlLine(!DLv.on, DLv)], "Dynamic lift " + (DLv.on ? "off" : "on"))});
+  const SPv = L && L.peel;
+  if (SPv && SPv.ok) {
+    const spval = SPv.on
+      ? `min ${SPv.min}° · base ${SPv.base}° · win ${SPv.win}° / ${SPv.grad} g` + (SPv.sn > 0 ? ` · −${SPv.sav.toFixed(0)}° avg` : "")
+      : `stock 140° · vision ${SPv.vis ? "on" : "off"} (observe)`;
+    tilt.push({key: "sp", name: "Dynamic Tilt", on: !!SPv.on, val: spval, open: () => spOpen(true),
+      go: () => featSend("Dynamic Tilt", [`peel set ${SPv.on ? 0 : 1} ${SPv.min} ${SPv.base} ${SPv.bl} ${SPv.win} ${SPv.grad} ${SPv.band} ${SPv.vis}`],
+                         "Dynamic Tilt " + (SPv.on ? "off (stock 140°)" : "on"))});
+  }
   if (S) tilt.push({key: "slow", name: "Slow layers", on: !!S.en, idle: !S.file, open: () => slowOpen(S.file || null),
     val: S.err ? "layer list error" : !S.file ? "no print file yet" : S.nl ? `${S.file}: ${S.nl} layer${S.nl === 1 ? "" : "s"}` + (S.next ? ` · next ${S.next}` : "") : "no list for this file",
     note: S.beep !== undefined ? {label: "Beep before slow layers", on: !!S.beep, dis: S.en ? "" : "Switch slow layers on to change this",
@@ -4596,7 +4775,7 @@ $("featlist").addEventListener("click", e => {
 // a feature clicked in the Features card: the page scrolls to its card and the card takes the green of the "on" switches, fading out in
 // 10 s (CSS animation fselfade; class removed at its end); the card of a feature that is OFF is greyed instead (.fsoff, no fade). The open
 // handlers above run first: this listener sits on the parent.
-const FEAT_CARD = {pre: "heatcard", hp: "heatcard", mix: "heatcard", fan: "fancard", tcs: "tiltcard", dw: "dwcard", dl: "dlcard", slow: "slowcard", mex: "excard", rpr: "rpcard", mxe: "mxcard", log: "histcard",
+const FEAT_CARD = {pre: "heatcard", hp: "heatcard", mix: "heatcard", fan: "fancard", sp: "tiltcard", tcs: "tiltcard", dw: "dwcard", dl: "tiltcard", slow: "slowcard", mex: "excard", rpr: "rpcard", mxe: "mxcard", log: "histcard",
                    xmopen: "xmcard", zmopen: "zmcard", fxopen: "fxcard"}, FEAT_KEY = {};
 let FSEL = null;                                           // {id, key}: the card in focus is greyed because its feature is off
 function featFocus(id, key, off) {
@@ -5640,7 +5819,7 @@ const CXD = {
                featSend("Resin heating", [`heat ${any ? 0 : H.pre} ${H.tpre} ${any ? 0 : 1} ${H.tprint}` + z]
                  .concat(any && H.hp && W && W.wh ? [waitLine(W.dw, 0, W.grad, W.win, W.min, W.db, W.wt)] : []), any ? "Resin heating off" : "Heating during print on"); }},
   fxcard:   {fn: [() => !!(L && L.flex && L.flex.st !== 0)], status: "fxstate", tog: () => $("fxsw").click(), dis: () => $("fxsw").disabled, word: on => on ? (L.flex.st === 2 ? "Custom" : "On") : "Off"},
-  tiltcard: {fn: [() => !!(L && L.tilt && L.tilt.cust)], status: "tcstate", tog: () => $("tcon").click(), dis: () => $("tcon").disabled},
+  tiltcard: {fn: [() => !!(L && L.tilt && L.tilt.cust)], sel: ["#tspdpanel > .cx"], status: "tcstate", tog: () => $("tcon").click(), dis: () => $("tcon").disabled},
 };
 for (const [id, c] of Object.entries(CXD)) {
   const card = $(id);
@@ -5689,7 +5868,7 @@ $("jlsw").addEventListener("click", e => { e.preventDefault(); const J = L && L.
   featSend("Job logging", ["joblog " + (J.log ? 0 : 1)], "Job logging " + (J.log ? "off" : "on")); });
 $("exsw").addEventListener("click", e => { e.preventDefault(); const r = featRows().flatMap(x => x.rows).find(x => x.key === "mex"); if (r && !r.dis) r.go(); });
 // Dynamic wait and Dynamic lift: shown as soon as the logger data has them (the old open / close buttons are hidden)
-function dwdlOpen() { try { if (!DW.open && wait()) waitOpen(true); if (!DLS.open && L && L.dl) dlOpen(true); } catch (e) {} }
+function dwdlOpen() { try { if (!DW.open && wait()) waitOpen(true); } catch (e) {} }
 setInterval(() => { dwdlOpen(); cxTick(); }, 500); dwdlOpen(); cxTick();
 
 // ---------- theme: dark (default) / light; the header button, kept in this browser (localStorage sgtheme) ----------

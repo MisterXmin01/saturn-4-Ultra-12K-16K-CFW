@@ -896,6 +896,331 @@ static void dl_finish(const struct dl_fin *f)     /* no SPI lock held */
     pthread_mutex_unlock(&t_lock);
 }
 
+/* ---- Smart Peel (Vision + Force dynamic tilt angle, sgpeel.c) ---- */
+#define SP_FILE "SMARTPEEL"
+#define SP_DIS  "/customer/mod/sgpeel_disable"
+#define SP_HIST 14
+
+static uint32_t xm_axis(double *dps);
+static struct sp_cfg sp_cfg = {0, 50, 110, 10, 12.0, 6.0, 12.0, 1};
+static struct sp_geom sp_cur_geom;
+static unsigned sp_geom_seq;
+static volatile int sp_short_pend;
+static volatile int32_t sp_short_steps;
+
+static struct {
+    int armed, active, braking, brake_still, layer;
+    uint32_t gen, vmax_restore;
+    int32_t x0, target, brake_x;
+    uint64_t brake_t0, deadline_us;
+    unsigned pos0;
+    struct sp_det det;
+    struct sp_geom geom;
+} sp;
+
+struct sp_fin {
+    int on, layer, active, shortened, zones;
+    double geom_deg, gate_deg, stop_deg, saved_deg, cm2, ymax;
+};
+
+static struct {
+    int layer, active, shortened, zones;
+    double geom_deg, gate_deg, stop_deg, saved_deg, cm2, ymax;
+} sp_hist[SP_HIST];
+static int sp_nh, sp_saved_n, sp_idle = 1;
+static double sp_saved_sum;
+
+static void sp_latch_geom(int force)
+{
+    unsigned seq = 0;
+    double cm2 = 0, ymin = 0, ymax = 0;
+    int zones = 0;
+    if (!sglayer_geom(&seq, &cm2, &ymin, &ymax, &zones))
+        return;
+    if (force || seq != sp_geom_seq || !sp_cur_geom.valid) {
+        sp_cur_geom.valid = 1;
+        sp_cur_geom.cm2 = cm2;
+        sp_cur_geom.ymin = ymin;
+        sp_cur_geom.ymax = ymax;
+        sp_cur_geom.zones = zones;
+        sp_geom_seq = seq;
+    }
+}
+
+static void sp_load(void)
+{
+    char path[160], buf[128];
+    double v[8];
+    struct sp_cfg c;
+    sp_cfg_defaults(&c);
+    snprintf(path, sizeof path, "%s/%s", sg_csvdir, SP_FILE);
+    if (read_small(path, buf, sizeof buf) >= 0 && parse_nums(buf, v, 8) == 8) {
+        c.on = (int)v[0];
+        c.min_deg = (int)v[1];
+        c.base_deg = (int)v[2];
+        c.base_layers = (int)v[3];
+        c.win_deg = v[4];
+        c.grad_g = v[5];
+        c.band_g = v[6];
+        c.use_vision = (int)v[7];
+        sp_cfg_clamp(&c);
+    }
+    pthread_mutex_lock(&t_lock);
+    sp_cfg = c;
+    pthread_mutex_unlock(&t_lock);
+}
+
+static void sp_save(const struct sp_cfg *c)
+{
+    char path[160], tmp[168], line[128];
+    int fd, n;
+    snprintf(path, sizeof path, "%s/%s", sg_csvdir, SP_FILE);
+    snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    mkdir(sg_csvdir, 0755);
+    n = snprintf(line, sizeof line, "%d %d %d %d %.1f %.1f %.1f %d\n",
+                 c->on, c->min_deg, c->base_deg, c->base_layers,
+                 c->win_deg, c->grad_g, c->band_g, c->use_vision);
+    fd = real_open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return;
+    if (real_write(fd, line, (size_t)n) != n)
+        n = -1;
+    fsync(fd);
+    real_close(fd);
+    if (n > 0)
+        rename(tmp, path);
+}
+
+static void sp_arm(int32_t x0, int32_t target, uint32_t vmax_restore)   /* T_MUTEX held */
+{
+    struct sp_cfg cfg;
+    struct sp_geom gm;
+    double span, v;
+    pthread_mutex_lock(&t_lock);
+    if (sp_idle) {
+        sp_idle = 0;
+        sp_nh = 0;
+        sp_saved_n = 0;
+        sp_saved_sum = 0.0;
+    }
+    cfg = sp_cfg;
+    pthread_mutex_unlock(&t_lock);
+    sp_latch_geom(0);
+    gm = sp_cur_geom;
+    sp.armed = 1;
+    sp.braking = 0;
+    sp.brake_still = 0;
+    sp.gen = t_tgen;
+    sp.x0 = x0;
+    sp.target = target;
+    sp.vmax_restore = vmax_restore ? vmax_restore : (uint32_t)(36.0 / T_DEG);
+    sp.layer = dl_app_layer() + 1;
+    sp.pos0 = dl.pos0;
+    sp.geom = gm;
+    sp.active = cfg.on && !SG_READONLY && !sl.active && access(SP_DIS, F_OK) != 0;
+    span = (double)(target >= x0 ? target - x0 : x0 - target) * T_DEG;
+    v = dl.start_ds > 1.0 ? dl.start_ds : 10.0;
+    sp.deadline_us = raw_us() + (uint64_t)((span / v * 1.5 + 2.0) * 1e6);
+    sp_det_start(&sp.det, &cfg, &gm, sp.layer, dl.base_raw, s_k);
+}
+
+static int sp_poll(struct sp_fin *f)   /* T_MUTEX held */
+{
+    int32_t raw[8], x;
+    int n;
+    double deg;
+    uint64_t now;
+    struct sp_cfg cfg;
+
+    if (!sp.armed)
+        return 0;
+    now = raw_us();
+    x = t_read(R_XACTUAL);
+    deg = (double)(x - sp.x0) * T_DEG;
+    if (t_tgen != sp.gen || now > sp.deadline_us) {
+        if (sp.braking) {
+            t_write(R_VMAX, (int32_t)sp.vmax_restore);
+            sp.braking = 0;
+        }
+        sp.armed = 0;
+        return 0;
+    }
+
+    if (sp.braking) {
+        if (x == sp.brake_x)
+            sp.brake_still++;
+        else {
+            sp.brake_x = x;
+            sp.brake_still = 0;
+        }
+        if (sp.brake_still >= 2 || now - sp.brake_t0 > 400000u) {
+            double dps = 0;
+            uint32_t ax = xm_axis(&dps);
+            int32_t actual = x - sp.x0;
+            if (actual < 0) actual = 0;
+            if (actual > 19911) actual = 19911;
+            t_write(R_XTARGET, x);
+            t_write(R_VMAX, (int32_t)sp.vmax_restore);
+            if (dl.armed && dl.gen == sp.gen)
+                dl.target = x;         /* let dl_poll finish cleanly at the shortened stop position */
+            if (ax) {
+                *(volatile int32_t *)(uintptr_t)(ax + 0x50u) = actual;
+                sp_short_steps = actual;
+                sp_short_pend = 1;
+            }
+            t_row("SPS", x, sp.target, (long)actual);
+            f->on = 1;
+            f->layer = sp.layer;
+            f->active = 1;
+            f->shortened = 1;
+            f->zones = sp.geom.valid ? sp.geom.zones : 0;
+            f->geom_deg = sp.det.geom_deg;
+            f->gate_deg = sp.det.gate_deg;
+            f->stop_deg = (double)actual * T_DEG;
+            f->saved_deg = SP_MAX_DEG - f->stop_deg;
+            if (f->saved_deg < 0.0) f->saved_deg = 0.0;
+            f->cm2 = sp.geom.valid ? sp.geom.cm2 : 0.0;
+            f->ymax = sp.geom.valid ? sp.geom.ymax : 1.0;
+            sp.braking = 0;
+            sp.armed = 0;
+            return 0;
+        }
+        return 1;
+    }
+
+    pthread_mutex_lock(&t_lock);
+    if (sp_idle) {
+        sp_idle = 0;
+        sp_nh = 0;
+        sp_saved_n = 0;
+        sp_saved_sum = 0.0;
+    }
+    cfg = sp_cfg;
+    pthread_mutex_unlock(&t_lock);
+
+    n = sg_hist_since(&sp.pos0, raw, 8);
+    for (int i = 0; i < n; i++) {
+        if (sp_det_feed(&sp.det, &cfg, (double)raw[i], deg)) {
+            if (sp.active && deg < SP_MAX_DEG - 6.0 && t_read(R_XTARGET) == sp.target) {
+                t_sw.pending = 0;      /* cancel any pending stage-2 speed switch */
+                dl.switched = 1;       /* prevent Dynamic Lift from writing VMAX while braking */
+                t_write(R_VMAX, 0);    /* smooth hardware ramp deceleration */
+                sp.braking = 1;
+                sp.brake_x = x;
+                sp.brake_still = 0;
+                sp.brake_t0 = now;
+                t_row("SPB", x, sp.target, (long)(deg * 10.0));
+                return 1;
+            }
+        }
+    }
+
+    if (x == sp.target) {
+        f->on = 1;
+        f->layer = sp.layer;
+        f->active = sp.active;
+        f->shortened = 0;
+        f->zones = sp.geom.valid ? sp.geom.zones : 0;
+        f->geom_deg = sp.det.geom_deg;
+        f->gate_deg = sp.det.gate_deg;
+        f->stop_deg = sp.det.triggered ? sp.det.trig_deg : SP_MAX_DEG;
+        f->saved_deg = sp.det.triggered ? (SP_MAX_DEG - sp.det.trig_deg) : 0.0;
+        if (f->saved_deg < 0.0) f->saved_deg = 0.0;
+        f->cm2 = sp.geom.valid ? sp.geom.cm2 : 0.0;
+        f->ymax = sp.geom.valid ? sp.geom.ymax : 1.0;
+        sp.armed = 0;
+        return 0;
+    }
+    return 1;
+}
+
+static void sp_finish(const struct sp_fin *f)   /* no SPI lock held */
+{
+    pthread_mutex_lock(&t_lock);
+    if (sp_nh == SP_HIST) {
+        memmove(sp_hist, sp_hist + 1, (SP_HIST - 1) * sizeof sp_hist[0]);
+        sp_nh = SP_HIST - 1;
+    }
+    sp_hist[sp_nh].layer = f->layer;
+    sp_hist[sp_nh].active = f->active;
+    sp_hist[sp_nh].shortened = f->shortened;
+    sp_hist[sp_nh].zones = f->zones;
+    sp_hist[sp_nh].geom_deg = f->geom_deg;
+    sp_hist[sp_nh].gate_deg = f->gate_deg;
+    sp_hist[sp_nh].stop_deg = f->stop_deg;
+    sp_hist[sp_nh].saved_deg = f->saved_deg;
+    sp_hist[sp_nh].cm2 = f->cm2;
+    sp_hist[sp_nh].ymax = f->ymax;
+    sp_nh++;
+    if (f->shortened) {
+        sp_saved_sum += f->saved_deg;
+        sp_saved_n++;
+    }
+    pthread_mutex_unlock(&t_lock);
+}
+
+static void sgtilt_peel_cmd(const char *c, char *res, size_t len)
+{
+    double v[8];
+    struct sp_cfg nc;
+    if (!t_ok || !h_ok || access(SP_DIS, F_OK) == 0) {
+        snprintf(res, len, "error: Smart Peel unavailable");
+        return;
+    }
+    if (strncmp(c, "set ", 4) == 0) {
+        if (parse_nums(c + 4, v, 8) != 8) {
+            snprintf(res, len, "error: peel set needs 8 values");
+            return;
+        }
+        nc.on = (int)v[0];
+        nc.min_deg = (int)v[1];
+        nc.base_deg = (int)v[2];
+        nc.base_layers = (int)v[3];
+        nc.win_deg = v[4];
+        nc.grad_g = v[5];
+        nc.band_g = v[6];
+        nc.use_vision = (int)v[7];
+        sp_cfg_clamp(&nc);
+        pthread_mutex_lock(&t_lock);
+        sp_cfg = nc;
+        pthread_mutex_unlock(&t_lock);
+        sp_save(&nc);
+        snprintf(res, len, "ok: Smart Peel %s (min %d, base %d x%d, win %.0f deg, grad %.1f g, vis %d)",
+                 nc.on ? "on" : "off", nc.min_deg, nc.base_deg, nc.base_layers,
+                 nc.win_deg, nc.grad_g, nc.use_vision);
+    } else {
+        snprintf(res, len, "error: unknown peel command");
+    }
+}
+
+static int sgtilt_peel_json(char *buf, size_t len)
+{
+    int n, nh, ok = t_ok && h_ok && access(SP_DIS, F_OK) != 0;
+    struct sp_cfg c;
+    int sn;
+    double ssum;
+    pthread_mutex_lock(&t_lock);
+    c = sp_cfg;
+    nh = sp_nh;
+    sn = sp_saved_n;
+    ssum = sp_saved_sum;
+    n = snprintf(buf, len,
+                 ",\"peel\":{\"ok\":%d,\"on\":%d,\"min\":%d,\"base\":%d,\"bl\":%d,"
+                 "\"win\":%.1f,\"grad\":%.1f,\"band\":%.1f,\"vis\":%d,\"sn\":%d,\"sav\":%.1f,\"h\":[",
+                 ok, c.on, c.min_deg, c.base_deg, c.base_layers,
+                 c.win_deg, c.grad_g, c.band_g, c.use_vision, sn, sn > 0 ? ssum / sn : 0.0);
+    for (int i = 0; i < nh && n < (int)len - 80; i++) {
+        n += snprintf(buf + n, len - (size_t)n, "%s[%d,%d,%d,%.1f,%.1f,%.1f,%.2f,%.2f,%d]",
+                      i ? "," : "", sp_hist[i].layer, sp_hist[i].active, sp_hist[i].shortened,
+                      sp_hist[i].geom_deg, sp_hist[i].gate_deg, sp_hist[i].stop_deg,
+                      sp_hist[i].cm2, sp_hist[i].ymax, sp_hist[i].zones);
+    }
+    pthread_mutex_unlock(&t_lock);
+    if (n < (int)len)
+        n += snprintf(buf + n, len - (size_t)n, "]}");
+    return n;
+}
+
 /* the stock move op for every move, except the stage 2 after a stage 1 */
 static int t_move(int idx, int32_t step, uint32_t speed, int wait)
 {
@@ -919,6 +1244,24 @@ static int t_move(int idx, int32_t step, uint32_t speed, int wait)
         t_unlock_spi();
         return ((t_move_fn)(uintptr_t)T_MOVE)(idx, step, speed, wait);
     }
+    /* Guard 2-stage return after a shortened Smart Peel release: if return stage angle > actual stop angle,
+     * chitu sends wait=1 with step > 0 (dipping back down); skip stage 1 completely so stage 2 returns straight to 0 deg. */
+    if (sp_short_pend) {
+        if (wait && step > 0) {
+            double dps = 0;
+            uint32_t ax = xm_axis(&dps);
+            if (ax)
+                *(volatile int32_t *)(uintptr_t)(ax + 0x50u) = sp_short_steps;
+            t_lock_spi();
+            t_gen++;
+            t_sw.pending = 0;
+            t_st1.armed = 0;
+            t_unlock_spi();
+            return 0;
+        } else if (!wait && step < 0) {
+            sp_short_pend = 0;
+        }
+    }
     t_tgen++;
     if (dl_ready()) {
         int stage2 = !wait && t_st1.armed && ms - t_st1.ms <= T_ARM_MS;
@@ -935,7 +1278,8 @@ static int t_move(int idx, int32_t step, uint32_t speed, int wait)
             dlc = 0;
         if (dlc == 3)                  /* the stage-2 speed is the fast one, unless the start speed is not lower */
             dl_vfast = dl.start_ds + 0.01 < speed * T_DEG ? speed : 0;
-    } else if (dl_watch_ok()) {
+    }
+    if (!dlc && dl_watch_ok()) {
         int stage2 = !wait && t_st1.armed && ms - t_st1.ms <= T_ARM_MS;
         double tot = (double)HF(DL_MACH + 0x58) / T_DEG;
         if (tot < 5000 || tot > 40000)
@@ -958,10 +1302,13 @@ static int t_move(int idx, int32_t step, uint32_t speed, int wait)
         int32_t lead = (int32_t)(t_lead_deg / T_DEG);
         t_write(R_XTARGET, t2);        /* VMAX stays stage 1's for now */
         t_write(R_TZEROW, T_TZW_STOCK);
-        if (dlo == 3)                  /* only watched: the stock two-stage handling below stays as it is */
+        if (dlo == 3) {                /* only watched: the stock two-stage handling below stays as it is */
             dl_arm(t_st1.x0, t2, 0);
+            sp_arm(t_st1.x0, t2, speed);
+        }
         if (dlc == 3) {                /* Dynamic lift: the switch comes from the separation, not from the angle */
             dl_arm(t_st1.x0, t2, dl_vfast);
+            sp_arm(t_st1.x0, t2, dl_vfast ? dl_vfast : speed);
             t_row("DL2", x, t2, (long)dl_vfast);
         } else if (step == 0 || (step > 0 ? 1 : -1) != dir ||
             (x - (t_st1.t1 - dir * lead)) * dir >= 0) {
@@ -996,10 +1343,13 @@ static int t_move(int idx, int32_t step, uint32_t speed, int wait)
             t_st1.v1 = speed ? speed : 1;
             t_st1.ms = ms;
         }
-        if (dlc == 2)
+        if (dlc == 2) {
             dl_arm(tg - step, tg, dl_vfast);
-        else if (dlo == 2)
+            sp_arm(tg - step, tg, dl_vfast ? dl_vfast : speed);
+        } else if (dlo == 2) {
             dl_arm(tg - step, tg, 0);
+            sp_arm(tg - step, tg, speed);
+        }
         t_row(wait ? "S1" : "M", tg - step, tg, (long)speed);
         t_tr.target = tg;
     }
@@ -1053,6 +1403,7 @@ static int t_poll(void)
     int busy = 0, done = 0, give = 0, cancel = 0;
     double sw_deg = 0, late_ms = 0;
     struct dl_fin dlf = {0};
+    struct sp_fin spf = {0};
     uint64_t now;
     t_lock_spi();
     now = raw_us();
@@ -1095,9 +1446,12 @@ static int t_poll(void)
         busy |= t_tr.active;
     }
     busy |= dl_poll(&dlf);
+    busy |= sp_poll(&spf);
     t_unlock_spi();
     if (dlf.on)
         dl_finish(&dlf);
+    if (spf.on)
+        sp_finish(&spf);
     if (done || give || cancel) {
         pthread_mutex_lock(&t_lock);
         t_stat.nsw += done;
@@ -2259,12 +2613,19 @@ static void sgtilt_tick(int reload)
         sl.layer = sl.next = 0;
         pthread_mutex_unlock(&sl_lock);
     }
-    if (tp_ok && h_ok && HW(H_PSTATE) != 10)
+    if (tp_ok && h_ok && HW(H_PSTATE) != 10) {
         dl_idle = 1;
+        sp_idle = 1;
+        sp_cur_geom.valid = 0;
+        sp_short_pend = 0;
+    } else if (tp_ok && h_ok && HW(H_PSTATE) == 10 && s_active && strcmp(s_phase, "exposure") == 0) {
+        sp_latch_geom(1);              /* latch exact cured layer image while UV is exposing */
+    }
     gs_tick();
     if (reload) {
         gs_load();
         dl_load();
+        sp_load();
         tc_load();
         sl_load_set();
         char path[160], buf[32];
@@ -2342,6 +2703,8 @@ static int sgtilt_json(char *buf, size_t len)
         n += sgtilt_gsync_json(buf + n, len - (size_t)n);
     if (n < (int)len && tp_ok && h_ok)
         n += sgtilt_dl_json(buf + n, len - (size_t)n);
+    if (n < (int)len && h_ok)
+        n += sgtilt_peel_json(buf + n, len - (size_t)n);
     if (n < (int)len && h_ok)
         n += sgtilt_xm_json(buf + n, len - (size_t)n);
     return n;

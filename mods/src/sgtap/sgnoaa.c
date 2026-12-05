@@ -3,7 +3,7 @@
  * "normal" build variant (no -DSGTAP_AA). The AA variant ("anti-aliasing", display / fan / UV experiments) compiles the real modules.
  * The normal build never remembers the board's SPI fd, never traces it and answers the lcd commands with an error.
  */
-static char spi_match[64] = "";
+static char spi_match[64] = "/dev/spidev";
 static volatile int spi_fd = -1;
 #define spi_on 0
 
