@@ -116,8 +116,8 @@ static double wait_min_for(int layer0)
 {
     return layer0 + 1 > wm2.n ? wm2.min2 : wset.min;   /* user: layers 1 .. N (1-based) use wset.min, layers after N use min2; N = 0: min2 for the whole print */
 }
-typedef struct { int have, dw, wh, db, wt, au, hp, tpre, tprint, tilt, slow, ui, ui_i, ui_p, ext, gs_on, gs_au, gs_off, ov, beep, ext2, zo, t2, sen, jl, ext3, dl[5], ext4, tcon, ext5, fan[7];
-                double grad, win, min, tv[13], sv[6], peel[8]; long t; } wsnap_t;
+typedef struct { int have, dw, wh, db, wt, au, hp, tpre, tprint, tilt, slow, ui, ui_i, ui_p, ext, gs_on, gs_au, gs_off, ov, beep, ext2, zo, t2, sen, jl, ext3, dl[5], ext4, tcon, ext5, fan[7], ext6, min2n, ng;
+                double grad, win, min, tv[13], sv[6], peel[8], min2, grad2, win2; long t; } wsnap_t;
 static wsnap_t wsaved;                 /* the Standard snapshot <csvdir>/SETTINGS (live.json "snap"); named profiles are read when used */
 
 /* the wait in progress (wait thread only, except the copy in wstat) */
@@ -224,15 +224,15 @@ static int write_small(const char *path, const char *line, int n)
     return rename(tmp, path) == 0;
 }
 
-/* a snapshot file (one line, 12-63 numbers) into *o; o->have = 0 if it is missing or not valid */
+/* a snapshot file (one line, 12-68 numbers) into *o; o->have = 0 if it is missing or not valid */
 static void load_snap(const char *path, wsnap_t *o)
 {
     char buf[512];
-    double v[63];
+    double v[68];
     int n;
     o->have = 0;
     if (read_small(path, buf, sizeof buf) <= 0 ||
-        ((n = parse_nums(buf, v, 63)) != 12 && n != 25 && n != 33 && n != 38 && n != 42 && n != 47 && n != 48 && n != 63) ||
+        ((n = parse_nums(buf, v, 68)) != 12 && n != 25 && n != 33 && n != 38 && n != 42 && n != 47 && n != 48 && n != 63 && n != 68) ||
         !is01(v[0]) || !is01(v[1]) || !is01(v[5]) || !is01(v[6]) || !is01(v[7]) ||
         !valid_wait(v[2], v[3], v[4]))
         return;
@@ -279,12 +279,22 @@ static void load_snap(const char *path, wsnap_t *o)
             o->dl[i] = (int)v[42 + i];
     o->ext4 = o->ext3 && n >= 48 && is01(v[47]);       /* + custom tilt speeds switch (the tilt values are the custom profile) */
     o->tcon = o->ext4 ? (int)v[47] : 0;
-    o->ext5 = o->ext4 && n == 63 && is01(v[48]) && is01(v[55]);  /* + Smart UV Fan (7) + Dynamic Tilt (8) */
+    o->ext5 = o->ext4 && n >= 63 && is01(v[48]) && is01(v[55]);  /* + Smart UV Fan (7) + Dynamic Tilt (8) */
     if (o->ext5) {
         for (int i = 0; i < 7; i++)
             o->fan[i] = (int)v[48 + i];
         for (int i = 0; i < 8; i++)
             o->peel[i] = v[55 + i];
+    }
+    o->ext6 = o->ext5 && n == 68 && v[63] >= 0.6 && v[64] >= 0 && v[64] <= 99999 && v[64] == (double)(int)v[64] &&
+              v[65] >= 0.05 && v[65] <= 20.0 && v[66] >= 0.6 && v[66] <= 600.0 &&
+              v[67] >= 0 && v[67] <= 99999 && v[67] == (double)(int)v[67];  /* + WAIT2 (min2, n2, grad2, win2, ng) */
+    if (o->ext6) {
+        o->min2 = v[63];
+        o->min2n = (int)v[64];
+        o->grad2 = v[65];
+        o->win2 = v[66];
+        o->ng = (int)v[67];
     }
     o->have = 1;
 }
@@ -481,8 +491,8 @@ static void sgset_cmd(const char *c, char *res, size_t len)
     wsnap_t ws;
     int n, dw, wh, db, wt, au, hp, tpre, tprint, tilt, slow, ui, ui_i, ui_p;
     int ext, gs_on = 0, gs_au = 1, gs_off = 0, ov, beep, ext2, zo = 0, t2 = 0, sen = 1, jl = 1, ext3 = 0, dlv[5] = {0, 2000, 1500, 20, 5}, tcon = 0, ext4_defaults = 0;
-    int ext5 = 0, fanv[7] = {0, 40, 100, 32, 42, 45, 1};
-    double g, w, m, tv[13], sv[6], peelv[8] = {0, 50, 110, 10, 12.0, 6.0, 12.0, 1};
+    int ext5 = 0, fanv[7] = {0, 40, 100, 32, 42, 45, 1}, ext6 = 0, min2n = 0, ng = 0;
+    double g, w, m, tv[13], sv[6], peelv[8] = {0, 50, 110, 10, 12.0, 6.0, 12.0, 1}, min2 = 1.0, grad2 = 1.0, win2 = 1.0;
     if (!w_ok) {
         snprintf(res, len, "error: settings not available (unknown app version or disabled)");
         return;
@@ -523,10 +533,15 @@ static void sgset_cmd(const char *c, char *res, size_t len)
             sgfan_get(fanv);                                /* + Smart UV Fan (7) + Dynamic Tilt (8) */
             sgtilt_peel_get(peelv);
             n += snprintf(line + n, sizeof line - (size_t)n,
-                          " %d %d %d %d %d %d %d %d %d %d %d %.1f %.1f %.1f %d\n",
+                          " %d %d %d %d %d %d %d %d %d %d %d %.1f %.1f %.1f %d",
                           fanv[0], fanv[1], fanv[2], fanv[3], fanv[4], fanv[5], fanv[6],
                           (int)peelv[0], (int)peelv[1], (int)peelv[2], (int)peelv[3],
                           peelv[4], peelv[5], peelv[6], (int)peelv[7]);
+            pthread_mutex_lock(&wlock);                     /* + WAIT2 (5) */
+            min2 = wm2.min2; min2n = wm2.n; grad2 = wm2.grad2; win2 = wm2.win2; ng = wm2.ng;
+            pthread_mutex_unlock(&wlock);
+            n += snprintf(line + n, sizeof line - (size_t)n, " %.2f %d %.2f %.2f %d\n",
+                          min2, min2n, grad2, win2, ng);
         }
         if (!write_small(path, line, n))
             snprintf(res, len, "error: saving %s failed", path);
@@ -567,6 +582,10 @@ static void sgset_cmd(const char *c, char *res, size_t len)
             memcpy(fanv, ws.fan, sizeof fanv);
             memcpy(peelv, ws.peel, sizeof peelv);
         }
+        ext6 = ws.ext6;
+        if (ext6) {
+            min2 = ws.min2; min2n = ws.min2n; grad2 = ws.grad2; win2 = ws.win2; ng = ws.ng;
+        }
         if (!ws.ext4 && ws.tilt) {          /* an older snapshot: custom speeds on when the saved profile is not the stock one */
             double st[13];
             sgtilt_stock(st);
@@ -590,6 +609,7 @@ static void sgset_cmd(const char *c, char *res, size_t len)
         tcon = 0;                                                       /* custom tilt speeds off: the stock profile applies */
         ext4_defaults = 1;
         ext5 = 1;                                                       /* Smart UV Fan off + Dynamic Tilt off (defaults) */
+        ext6 = 1;                                                       /* WAIT2 defaults: min2=1.0, n2=0, grad2=1.0, win2=1.0, ng=0 */
     } else {
         snprintf(res, len, "error: bad settings command");
         return;
@@ -651,6 +671,11 @@ static void sgset_cmd(const char *c, char *res, size_t len)
                  (int)peelv[0], (int)peelv[1], (int)peelv[2], (int)peelv[3],
                  peelv[4], peelv[5], peelv[6], (int)peelv[7]);
         sgtilt_peel_cmd(b, tmpres, sizeof tmpres);
+    }
+    if (ext6) {                        /* Dynamic wait after retract (WAIT2) */
+        char b[64], tmpres[96];
+        snprintf(b, sizeof b, "%.2f %d %.2f %.2f %d", min2, min2n, grad2, win2, ng);
+        sgwait_min2_cmd(b, tmpres, sizeof tmpres);
     }
 }
 
@@ -1388,6 +1413,9 @@ static int sgwait_json(char *buf, size_t len)
                           wsaved.fan[4], wsaved.fan[5], wsaved.fan[6],
                           (int)wsaved.peel[0], (int)wsaved.peel[1], (int)wsaved.peel[2], (int)wsaved.peel[3],
                           wsaved.peel[4], wsaved.peel[5], wsaved.peel[6], (int)wsaved.peel[7]);
+        if (n < (int)len && wsaved.ext6)
+            n += snprintf(buf + n, len - (size_t)n, ",\"w2\":[%.2f,%d,%.2f,%.2f,%d]",
+                          wsaved.min2, wsaved.min2n, wsaved.grad2, wsaved.win2, wsaved.ng);
         if (n < (int)len)
             n += snprintf(buf + n, len - (size_t)n, "}");
     } else if (n < (int)len)

@@ -1144,9 +1144,10 @@
       <div class="stat"><span class="label">Job min</span><b id="min">–</b></div>
       <div class="stat"><span class="label">Phase</span><b id="ph">–</b></div>
     </div>
-    <div class="stats" style="grid-template-columns:repeat(2,1fr);margin-top:8px">
+    <div class="stats" style="grid-template-columns:repeat(3,1fr);margin-top:8px">
       <div class="stat"><span class="label" id="lmxl">Layer max</span><b id="lmx">–</b></div>
       <div class="stat"><span class="label" id="lmnl">Layer min</span><b id="lmn">–</b></div>
+      <div class="stat" title="Full layer period: exposure start to next exposure start"><span class="label" id="lcycl">Layer cycle</span><b id="lcyc">–</b></div>
     </div>
     <div class="wbox" id="dwbox" hidden>
       <div class="wrow"><span><span class="wtag">DYNAMIC WAIT</span><b id="dwnow">–</b></span><span id="dwmax"></span></div>
@@ -2113,6 +2114,9 @@ function render() {
     const ok = e && L && L.ref;
     $("lmx").textContent = ok ? fmtG(grams(e.mx[2])) + " g" : "–"; $("lmn").textContent = ok ? fmtG(grams(e.mn[2])) + " g" : "–";
     $("lmxl").textContent = ok ? `Layer ${e.layer} max` : "Layer max"; $("lmnl").textContent = ok ? `Layer ${e.layer} min` : "Layer min"; }
+  { const lt = layerTimings(), lc = lt.last;
+    $("lcyc").textContent = lc ? lc.sec.toFixed(1) + " s" : "–";
+    $("lcycl").textContent = lc ? `Layer ${lc.layer} cycle` : "Layer cycle"; }
   const job = L && L.job;
   $("ph").textContent = job && job.active ? (PHASE[job.phase] || job.phase) + (job.layer >= 0 ? " " + job.layer : "") : "–";
   const r = L && L.ref, k = L ? L.k : "";
@@ -2170,6 +2174,31 @@ let STG_ON = (() => { try { return localStorage.getItem("sgStages") === "1"; } c
 const STAGES = [["Lift", "st0", "LIFT"], ["Retract", "st1", "RETRACT"], ["Wait before exposure", "st2", "WAIT"],
                 ["Exposure", "st3", "EXPOSURE"], ["Wait after exposure", "st4", "REST"]];
 const STAGE_OF = {lift: 0, drop: 1, settle: 1, layer: 2, exposure: 3, rest: 4};
+// Exposure segment spans and exposure-to-exposure layer cycle durations computed from readings
+function layerTimings() {
+  const expSpan = new Map(), cycles = new Map();
+  let last = null, prevCsv = null, prevLayer = null, prevExpStart = null;
+  for (let i = 0; i < readings.length; i++) {
+    const r = readings[i];
+    if (r[3] !== "exposure" || !r[5] || r[4] === "") continue;
+    const key = r[5] + "|" + r[4];
+    let sp = expSpan.get(key);
+    if (!sp) {
+      sp = {t0: r[1], t1: r[1]};
+      expSpan.set(key, sp);
+      const ln = +r[4];
+      if (prevCsv === r[5] && prevExpStart != null && ln === prevLayer + 1 && r[1] > prevExpStart) {
+        const sec = r[1] - prevExpStart;
+        cycles.set(key, sec);
+        last = {layer: ln, sec};
+      }
+      prevCsv = r[5]; prevLayer = ln; prevExpStart = r[1];
+    } else if (r[1] > sp.t1) {
+      sp.t1 = r[1];
+    }
+  }
+  return {expSpan, cycles, last};
+}
 function drawChart() {
   const cv = $("chart"), box = $("chartbox"), dpr = window.devicePixelRatio || 1;
   const W = box.clientWidth, H = box.clientHeight;
@@ -2272,7 +2301,29 @@ function drawChart() {
     tip.innerHTML = `<b class="ok-txt">${fmtG(best[1])} g</b>` + (tc ? ` · <b class="warm">${tc[1].toFixed(1)} °C</b>` : "") +
       `<br>${clock(best[0])}` +
       (r[3] ? `<br>${STG_ON && STAGE_OF[r[3]] !== undefined ? STAGES[STAGE_OF[r[3]]][0] : PHASE[r[3]] || r[3]}${r[4] !== "" ? " · layer " + r[4] : ""}` : "") +
-      (() => { const e = r[5] && r[4] !== "" ? layerExt().get(r[5] + "|" + r[4]) : null; return e ? `<br>layer max <b>${fmtG(grams(e.mx[2]))}</b> · min <b>${fmtG(grams(e.mn[2]))}</b> g` : ""; })();
+      (() => {
+        const key = r[5] && r[4] !== "" ? r[5] + "|" + r[4] : null;
+        const lt = key ? layerTimings() : null;
+        let extra = "";
+        if (r[3] === "exposure" && key) {
+          const ln = +r[4], E = L && L.expo;
+          const run = E && E.runs ? E.runs.find(x => ln >= x[0] && ln <= x[1]) : null;
+          if (run && run[4] > 0) {
+            const meas = (run[4] / 1000).toFixed(2) + " s";
+            const plan = run[3] >= 0 ? `set ${(run[3] / 1000).toFixed(2)} s` : run[2] >= 0 ? `file ${(run[2] / 1000).toFixed(2)} s` : "";
+            extra += `<br>exposure <b>${meas}</b>${plan ? ` (${plan})` : ""}`;
+          } else {
+            const sp = lt.expSpan.get(key);
+            if (sp && sp.t1 > sp.t0) extra += `<br>exposure <b>${(sp.t1 - sp.t0).toFixed(1)} s</b>`;
+          }
+        }
+        const cyc = lt ? lt.cycles.get(key) : null;
+        const e = key ? layerExt().get(key) : null;
+        if (e || cyc != null)
+          extra += `<br>` + (e ? `layer max <b>${fmtG(grams(e.mx[2]))}</b> · min <b>${fmtG(grams(e.mn[2]))}</b> g` : "") +
+            (cyc != null ? `${e ? " · " : ""}cycle <b>${cyc.toFixed(1)} s</b>` : "");
+        return extra;
+      })();
     tip.style.display = "block";
     tip.style.left = Math.min(Math.max(x + 10, 0), W - tip.offsetWidth) + "px";
     tip.style.top = Math.max(0, y - tip.offsetHeight - 8) + "px";
@@ -2847,7 +2898,7 @@ $("dwapply").addEventListener("click", async () => {
 const SET_DEF = {dw: 0, wh: 0, grad: 1, win: 1, min: 1, db: 1, wt: 0, auto: 1, hp: 1, tpre: 30, tprint: 40,
   slow: [18, 18, 18, 18, 0, 0], ui: [50, 200],
   gs: [1, 1, 0], ov: 0, beep: 0, zo: 0, tcs: 0, sen: 1, jl: 1, dl: [0, 2000, 1500, 20, 5],
-  fan: [0, 60, 60, 32, 42, 45, 0], peel: [0, 50, 110, 10, 12, 6, 12, 1]};
+  fan: [0, 60, 60, 32, 42, 45, 0], peel: [0, 50, 110, 10, 12, 6, 12, 1], w2: [1, 0, 1, 1, 0]};
 // tilt [N, A..Y] in one line: release angle stage1/stage2 | after N, return the same (one stage: the speed)
 const fmtTilt = t => { const rel = (a, s1, s2) => a > 0 ? `${a}° ${s1}/${s2}` : `${s2}`, ret = (a, s1, s2) => a > 0 ? `${a}° ${s1}/${s2}` : `${s1}`;
   return `N ${t[0]} · release ${rel(t[6], t[3], t[4])} | ${rel(t[12], t[9], t[10])} · return ${ret(t[5], t[1], t[2])} | ${ret(t[11], t[7], t[8])}`; };
@@ -2867,7 +2918,8 @@ function setRows(x) {
     .concat(x.jl !== undefined && x.jl !== null ? [["Job logging", onoff(x.jl)]] : [])
     .concat(x.dl ? [["Dynamic lift", `${onoff(x.dl[0])} · ${x.dl[1]} g · ${x.dl[2]} g · −${x.dl[3]} % / +${x.dl[4]} %`]] : [])
     .concat(x.fan ? [["Cooling Fan", `${onoff(x.fan[0])} · ${x.fan[1]} %`]] : [])
-    .concat(x.peel ? [["Dynamic Tilt", `${onoff(x.peel[0])} · min ${x.peel[1]}° · base ${x.peel[2]}° (${x.peel[3]}L) · win ${(+x.peel[4]).toFixed(0)}° · vis ${onoff(x.peel[7])}`]] : []);
+    .concat(x.peel ? [["Dynamic Tilt", `${onoff(x.peel[0])} · min ${x.peel[1]}° · base ${x.peel[2]}° (${x.peel[3]}L) · win ${(+x.peel[4]).toFixed(0)}° · vis ${onoff(x.peel[7])}`]] : [])
+    .concat(x.w2 ? [["Dynamic wait (after N)", `min ${(+x.w2[0]).toFixed(1)} s (after L${x.w2[1]}) · < ${(+x.w2[2]).toFixed(2)} g over ${(+x.w2[3]).toFixed(1)} s (after L${x.w2[4]})`]] : []);
 }
 function setNow() {
   const W = wait(), H = heat();
@@ -2878,7 +2930,8 @@ function setNow() {
     zo: H && H.zopt !== undefined ? H.zopt : null, tcs: L.tilt && L.tilt.cust !== undefined ? L.tilt.cust : null, sen: L.slow ? L.slow.en : null, jl: L.job ? L.job.log : null,
     dl: L.dl ? [L.dl.on, L.dl.lim, L.dl.low, L.dl.sl, L.dl.fa] : null,
     fan: L.fan && L.fan.ok ? [L.fan.en, L.fan.speed, L.fan.speed, 32, 42, 45, 0] : null,
-    peel: L.peel && L.peel.ok ? [L.peel.on, L.peel.min, L.peel.bdeg, L.peel.bl, L.peel.win, L.peel.grad, L.peel.band, L.peel.vis] : null};
+    peel: L.peel && L.peel.ok ? [L.peel.on, L.peel.min, L.peel.bdeg, L.peel.bl, L.peel.win, L.peel.grad, L.peel.band, L.peel.vis] : null,
+    w2: W && W.min2 !== undefined ? [W.min2, W.min2n, W.grad2, W.win2, W.ng] : null};
 }
 const setList = x => "<ul>" + setRows(x).map(r => `<li>${r[0]}: <b>${r[1]}</b></li>`).join("") + "</ul>";
 
@@ -3126,7 +3179,7 @@ const PF = {list: [], links: {}, sel: STD};
 const pfOn = () => { const W = wait(); return !!(W && W.pf); };
 function snapParse(text) {                               // the order of sgwait.c load_snap; null = not a valid snapshot
   const v = text.trim().split(/\s+/).map(Number), n = v.length;
-  if (![12, 25, 33, 38, 42, 47, 48, 63].includes(n) || v.some(x => !isFinite(x))) return null;
+  if (![12, 25, 33, 38, 42, 47, 48, 63, 68].includes(n) || v.some(x => !isFinite(x))) return null;
   const x = {dw: v[0], wh: v[1], grad: v[2], win: v[3], min: v[4], db: v[5], wt: v[6], auto: v[7], hp: v[8], tpre: v[9], tprint: v[10], t: v[11]};
   if (n >= 25) x.tilt = v.slice(12, 25);
   if (n >= 33) { x.slow = v.slice(25, 31); x.ui = [v[31], v[32]]; }
@@ -3134,7 +3187,8 @@ function snapParse(text) {                               // the order of sgwait.
   if (n >= 42) { x.zo = v[38]; x.t2 = v[39]; x.sen = v[40]; x.jl = v[41]; }
   if (n >= 47) x.dl = v.slice(42, 47);
   if (n >= 48) x.tcs = v[47];
-  if (n === 63) { x.fan = v.slice(48, 55); x.peel = v.slice(55, 63); }
+  if (n >= 63) { x.fan = v.slice(48, 55); x.peel = v.slice(55, 63); }
+  if (n === 68) x.w2 = v.slice(63, 68);
   return x;
 }
 const profAll = () => { const W = wait(); return (W && W.snap ? [{name: STD, snap: W.snap}] : []).concat(PF.list); };
