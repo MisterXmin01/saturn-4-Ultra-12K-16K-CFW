@@ -4334,7 +4334,8 @@ function tiltTabsSync() {
   $("tdot-sp").classList.toggle("live", !!(P && P.on));
   const parts = [];
   parts.push(T && T.cust ? "Tilt Speed: Custom" : "Tilt Speed: Stock");
-  parts.push(D && D.on ? `Dynamic Lift: ON (${D.start.toFixed(0)} °/s)` : "Dynamic Lift: Off");
+  const lastD = D && D.h && D.h.length ? D.h[D.h.length - 1] : null;
+  parts.push(D && D.on ? (lastD ? `Dynamic Lift: ON (${lastD[2].toFixed(0)} °/s)` : "Dynamic Lift: ON") : "Dynamic Lift: Off");
   const lastP = P && P.h && P.h.length ? P.h[P.h.length - 1] : null;
   parts.push(P && P.on ? (lastP ? `Dynamic Tilt: ON (${lastP[5].toFixed(0)}°)` : "Dynamic Tilt: ON") : "Dynamic Tilt: Off");
   $("tpillsum").textContent = parts.join(" · ");
