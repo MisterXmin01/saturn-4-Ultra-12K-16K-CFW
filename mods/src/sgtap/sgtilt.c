@@ -832,6 +832,8 @@ static void dl_arm(int32_t x0, int32_t target, uint32_t vfast)    /* T_MUTEX hel
     tcsv_dl(1, 0, 0, 0, 0);
 }
 
+static int sp_owns_vfast(uint32_t gen);
+
 /* one poll of the watched release (T_MUTEX held): 1 = still watching, 0 = over (*f says what to feed the controller) */
 static int dl_poll(struct dl_fin *f)
 {
@@ -853,12 +855,17 @@ static int dl_poll(struct dl_fin *f)
         if (dl_det_angle(&dl.det, deg))
             fire = 1;
         if (fire && !dl.switched && dl.vfast && !fin) {
-            if (t_read(R_XTARGET) == dl.target) {
-                t_write(R_VMAX, (int32_t)dl.vfast);
-                dl.switched = 1;
-                t_row("DL", x, dl.target, (long)dl.vfast);
-            } else {
-                fin = 1;               /* the app retargeted */
+            /* When unified vision-gated detector (sp.armed && vfast_gate > 0) is active,
+             * sp_poll() triggers the vfast switch once past geom_deg so multi-part prints
+             * do not accelerate prematurely after only the front part peels. */
+            if (!sp_owns_vfast(dl.gen)) {
+                if (t_read(R_XTARGET) == dl.target) {
+                    t_write(R_VMAX, (int32_t)dl.vfast);
+                    dl.switched = 1;
+                    t_row("DL", x, dl.target, (long)dl.vfast);
+                } else {
+                    fin = 1;           /* the app retargeted */
+                }
             }
         }
     }
@@ -917,6 +924,11 @@ static struct {
     struct sp_det det;
     struct sp_geom geom;
 } sp;
+
+static int sp_owns_vfast(uint32_t gen)
+{
+    return sp.armed && sp.gen == gen && sp.det.vfast_gate > 0.0;
+}
 
 struct sp_fin {
     int on, layer, active, shortened, zones;
@@ -1100,17 +1112,24 @@ static int sp_poll(struct sp_fin *f)   /* T_MUTEX held */
 
     n = sg_hist_since(&sp.pos0, raw, 8);
     for (int i = 0; i < n; i++) {
-        if (sp_det_feed(&sp.det, &cfg, (double)raw[i], deg)) {
-            if (sp.active && deg < SP_MAX_DEG - 6.0 && t_read(R_XTARGET) == sp.target) {
-                t_sw.pending = 0;      /* cancel any pending stage-2 speed switch */
-                dl.switched = 1;       /* prevent Dynamic Lift from writing VMAX while braking */
-                t_write(R_VMAX, 0);    /* smooth hardware ramp deceleration */
-                sp.braking = 1;
-                sp.brake_x = x;
-                sp.brake_still = 0;
-                sp.brake_t0 = now;
-                t_row("SPB", x, sp.target, (long)(deg * 10.0));
-                return 1;
+        int ev = sp_det_feed(&sp.det, &cfg, (double)raw[i], deg);
+        if ((ev & 1) && sp.active && deg < SP_MAX_DEG - 6.0 && t_read(R_XTARGET) == sp.target) {
+            t_sw.pending = 0;          /* cancel any pending stage-2 speed switch */
+            dl.switched = 1;           /* prevent Dynamic Lift from writing VMAX while braking */
+            t_write(R_VMAX, 0);        /* smooth hardware ramp deceleration */
+            sp.braking = 1;
+            sp.brake_x = x;
+            sp.brake_still = 0;
+            sp.brake_t0 = now;
+            t_row("SPB", x, sp.target, (long)(deg * 10.0));
+            return 1;
+        }
+        if ((ev & 2) && dl.armed && dl.gen == sp.gen && !dl.switched && dl.vfast && !sp.braking) {
+            if (t_read(R_XTARGET) == dl.target) {
+                t_write(R_VMAX, (int32_t)dl.vfast);
+                dl.switched = 1;
+                dl.det.sep_deg = deg;
+                t_row("DLU", x, dl.target, (long)dl.vfast);
             }
         }
     }
@@ -1191,6 +1210,20 @@ static void sgtilt_peel_cmd(const char *c, char *res, size_t len)
     } else {
         snprintf(res, len, "error: unknown peel command");
     }
+}
+
+static void sgtilt_peel_get(double v[8])
+{
+    pthread_mutex_lock(&t_lock);
+    v[0] = sp_cfg.on;
+    v[1] = sp_cfg.min_deg;
+    v[2] = sp_cfg.base_deg;
+    v[3] = sp_cfg.base_layers;
+    v[4] = sp_cfg.win_deg;
+    v[5] = sp_cfg.grad_g;
+    v[6] = sp_cfg.band_g;
+    v[7] = sp_cfg.use_vision;
+    pthread_mutex_unlock(&t_lock);
 }
 
 static int sgtilt_peel_json(char *buf, size_t len)

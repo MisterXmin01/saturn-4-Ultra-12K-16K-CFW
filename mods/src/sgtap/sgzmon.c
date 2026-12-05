@@ -124,7 +124,7 @@ static void sgzmon_step(uintptr_t P, uint64_t now_ms)
     if (!ok)
         return;
     double zt = HF(P + SG_PO_ZT), lh = 0;                     /* this layer's target Z (mm) from the app's layer block */
-    int ztok = zt > 0 && zt - z < 0.5 && z - zt < 0.5;
+    int ztok = zt > -20.0 && zt < 500.0 && zt - z < 0.5 && z - zt < 0.5;
     float lhf = HF(P + SG_PO_THK);                            /* fallback: the file's general layer height (mm) */
     if (lhf > 0.004f && lhf < 1.0f)
         lh = lhf * 1000.0;

@@ -1077,51 +1077,35 @@
   <section class="card" id="fancard" hidden>
     <div class="cal-head">
       <div>
-        <div class="label">Smart UV Fan</div>
+        <div class="label">Cooling Fan</div>
         <div class="status" id="fanstate">Off</div>
         <div class="phase" id="fansub">Stock 100% fan control</div>
       </div>
-      <span class="hbtns"><button class="qbtn" data-q="fancard" aria-expanded="false" aria-label="Show or hide the explanations" title="Explanations">?</button><button class="x" id="fanclose" aria-label="Close Smart UV Fan">×</button></span>
+      <span class="hbtns"><button class="qbtn" data-q="fancard" aria-expanded="false" aria-label="Show or hide the explanations" title="Explanations">?</button><button class="x" id="fanclose" aria-label="Close Cooling Fan">×</button></span>
     </div>
-    <div class="tnote qnote" hidden>Temperature-controlled PWM speed for the UV LED cooling fan (OFF by default). While printing, the fan stays at Min PWM below Ramp Start, ramps linearly to Max PWM at Full Speed, and immediately forces 100% if UV LED reaches the Failsafe threshold or if the sensor reading is invalid. Turning Smart UV Fan off immediately restores stock 100% fan speed.</div>
-    <label class="hsw"><span>Enable Smart UV Fan</span><input type="checkbox" id="fanen" role="switch"></label>
+    <div class="tnote qnote" hidden>Manual PWM speed for the cooling fan (OFF by default). When enabled, the fan runs at the selected speed (20–100%) using 25 kHz ultrasonic PWM while printing, and stops when idle. Turning manual mode off immediately restores the original stock fan mode.</div>
+    <label class="hsw"><span>Manual fan speed</span><input type="checkbox" id="fanen" role="switch"></label>
     <div class="hrow">
-      <div class="hbox">
-        <label class="label" for="fanmin">Min PWM (20–100%)</label>
-        <div class="step"><span class="sv"><input id="fanmin" type="number" min="20" max="100" step="1" inputmode="numeric" value="35">%</span></div>
-      </div>
-      <div class="hbox">
-        <label class="label" for="fanmax">Max PWM (Min–100%)</label>
-        <div class="step"><span class="sv"><input id="fanmax" type="number" min="20" max="100" step="1" inputmode="numeric" value="100">%</span></div>
-      </div>
-    </div>
-    <div class="hrow">
-      <div class="hbox">
-        <label class="label" for="fantlo">Ramp start (20–45 °C)</label>
-        <div class="step"><span class="sv"><input id="fantlo" type="number" min="20" max="45" step="1" inputmode="numeric" value="32">°C</span></div>
-      </div>
-      <div class="hbox">
-        <label class="label" for="fanthi">Full speed (°C)</label>
-        <div class="step"><span class="sv"><input id="fanthi" type="number" min="22" max="55" step="1" inputmode="numeric" value="42">°C</span></div>
-      </div>
-      <div class="hbox">
-        <label class="label" for="fantsafe">Failsafe 100% (°C)</label>
-        <div class="step"><span class="sv"><input id="fantsafe" type="number" min="22" max="65" step="1" inputmode="numeric" value="45">°C</span></div>
+      <div class="hbox" style="flex: 1">
+        <label class="label" for="fanspeed">Speed (20–100%)</label>
+        <div style="display: flex; align-items: center; gap: 10px">
+          <input id="fanspeedrange" type="range" min="20" max="100" step="1" value="60" style="flex: 1; accent-color: var(--accent)">
+          <div class="step"><span class="sv"><input id="fanspeed" type="number" min="20" max="100" step="1" inputmode="numeric" value="60">%</span></div>
+        </div>
       </div>
     </div>
-    <label class="hsw"><span>Post-print cooldown <span class="sub" style="font-weight: 400">· cool to ramp start − 2 °C</span></span><input type="checkbox" id="fancd" role="switch" checked></label>
     <div class="fbtns" style="justify-content: flex-end; margin-top: 8px">
       <button class="btn primary" id="fansave">Apply</button>
     </div>
     <div class="sub" id="fanres" style="margin-top: 4px"></div>
     <div id="fantestrow" style="margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line)">
-      <div class="label" style="margin-bottom: 6px">Idle noise test (25 kHz, 10 s auto-stop)</div>
+      <div class="label" style="margin-bottom: 6px">Idle test (25 kHz, 10 s auto-stop)</div>
       <div class="fbtns" style="flex-wrap: wrap">
-        <button class="btn" data-fantest="40">Test 40%</button>
-        <button class="btn" data-fantest="45">Test 45%</button>
-        <button class="btn" data-fantest="50">Test 50%</button>
-        <button class="btn" data-fantest="65">Test 65%</button>
-        <button class="btn" data-fantest="100">Test 100%</button>
+        <button class="btn" data-fantest="40">40%</button>
+        <button class="btn" data-fantest="50">50%</button>
+        <button class="btn" data-fantest="65">65%</button>
+        <button class="btn" data-fantest="80">80%</button>
+        <button class="btn" data-fantest="100">100%</button>
         <button class="btn" data-fantest="0">Stop</button>
       </div>
       <div class="sub" id="fantestmsg" style="margin-top: 4px"></div>
@@ -1509,7 +1493,7 @@
           <div class="sub qnote" id="dlstnote" hidden style="margin-top: 6px">Before this layer the release uses the set speeds of the Tilt Speed tab, unchanged. 1 = from the first layer.</div>
         </div>
       </div>
-      <div class="cx tnote qnote" id="dlnote" hidden>For print safety, the release starts at the lowest speed (10 °/s, or the stage-1 speed if lower) and switches to the fast speed (stage 2) two readings after the force peak, when the force is recovering. After each layer: while the peak stays below the limit, the start speed is raised by the faster step up to the stage-1 speed; if the peak exceeds the limit, it is lowered by the slower step, layer by layer, until the peak drops below the lower level. If the force stays below 100 g after 20° there is no peel: fast at once. Layers of a slow-layer list keep the slow set. The stage angles of the release are ignored while it is on.</div>
+      <div class="cx tnote qnote" id="dlnote" hidden>For print safety, the release starts at the lowest speed (10 °/s, or the stage-1 speed if lower) and switches to the fast speed (stage 2) using the unified separation detector (peak &gt; 100 g + 2 rising readings, or &lt; 100 g at 20°), gated by the Dynamic Tilt layer-image hinge check when enabled. Note: on multi-part plates (parts at both front and rear edges), keep the layer-image geometry gate ON in the Dynamic Tilt tab so the printer does not speed up after only the front part peels. After each layer, start speed adapts to peak force (limit / lower). Layers of a slow-layer list keep the slow set.</div>
       <div class="cx tfoot">
         <div class="sub" id="dlres"></div>
         <div class="fbtns">
@@ -1528,7 +1512,7 @@
         </div>
         <span class="hbtns"><button class="qbtn" data-q="spcard" aria-expanded="false" aria-label="Show or hide the explanations" title="Explanations">?</button><button class="x" id="spclose" aria-label="Close Dynamic Tilt" hidden>×</button></span>
       </div>
-      <div class="tnote qnote" hidden>Dynamically shortens the vat tilt stroke from 140° by combining the live layer image (rear-most lit pixel near the vat hinge + cross-section area) with a sliding-window force stability check (least-squares slope + spread, immune to resin buoyancy offset). Never stops before the peel wave passes all lit parts toward the hinge, and smoothly decelerates with exact symmetric return to 0°. Works alongside Dynamic Lift. OFF by default (when OFF, it passively logs what angle it would have chosen).</div>
+      <div class="tnote qnote" hidden>Proof of Concept — shares one unified separation detector with Dynamic Lift: combines the upstream peak-recovery check (&gt; 100 g + 2 rising readings / 20° no-peel), live layer-image hinge geometry (rear-most lit pixel + cross-section area), and a sliding-window force stability check (least-squares slope + spread, immune to buoyancy offset). Caution on multi-part plates (parts at both front and rear edges): keep the layer-image geometry gate ON so neither speed-up nor early stop triggers after only the front part peels. OFF by default (when OFF, passively logs predicted angles).</div>
       <label class="hsw"><span>Enable Dynamic Tilt (active tilt shortening)</span><input type="checkbox" id="spon" role="switch"></label>
       <label class="hsw"><span>Use layer image geometry gate <span class="sub" style="font-weight: 400">· multi-part hinge protection</span></span><input type="checkbox" id="spvis" role="switch" checked></label>
       <div class="hrow">
@@ -2862,7 +2846,8 @@ $("dwapply").addEventListener("click", async () => {
 // Each asks first.
 const SET_DEF = {dw: 0, wh: 0, grad: 1, win: 1, min: 1, db: 1, wt: 0, auto: 1, hp: 1, tpre: 30, tprint: 40,
   slow: [18, 18, 18, 18, 0, 0], ui: [50, 200],
-  gs: [1, 1, 0], ov: 0, beep: 0, zo: 0, tcs: 0, sen: 1, jl: 1, dl: [0, 2000, 1500, 20, 5]};
+  gs: [1, 1, 0], ov: 0, beep: 0, zo: 0, tcs: 0, sen: 1, jl: 1, dl: [0, 2000, 1500, 20, 5],
+  fan: [0, 60, 60, 32, 42, 45, 0], peel: [0, 50, 110, 10, 12, 6, 12, 1]};
 // tilt [N, A..Y] in one line: release angle stage1/stage2 | after N, return the same (one stage: the speed)
 const fmtTilt = t => { const rel = (a, s1, s2) => a > 0 ? `${a}° ${s1}/${s2}` : `${s2}`, ret = (a, s1, s2) => a > 0 ? `${a}° ${s1}/${s2}` : `${s1}`;
   return `N ${t[0]} · release ${rel(t[6], t[3], t[4])} | ${rel(t[12], t[9], t[10])} · return ${ret(t[5], t[1], t[2])} | ${ret(t[11], t[7], t[8])}`; };
@@ -2880,7 +2865,9 @@ function setRows(x) {
     .concat(x.tcs !== undefined && x.tcs !== null ? [["Custom tilt speeds", onoff(x.tcs)]] : [])
     .concat(x.sen !== undefined && x.sen !== null ? [["Slow layers", onoff(x.sen)]] : [])
     .concat(x.jl !== undefined && x.jl !== null ? [["Job logging", onoff(x.jl)]] : [])
-    .concat(x.dl ? [["Dynamic lift", `${onoff(x.dl[0])} · ${x.dl[1]} g · ${x.dl[2]} g · −${x.dl[3]} % / +${x.dl[4]} %`]] : []);
+    .concat(x.dl ? [["Dynamic lift", `${onoff(x.dl[0])} · ${x.dl[1]} g · ${x.dl[2]} g · −${x.dl[3]} % / +${x.dl[4]} %`]] : [])
+    .concat(x.fan ? [["Cooling Fan", `${onoff(x.fan[0])} · ${x.fan[1]} %`]] : [])
+    .concat(x.peel ? [["Dynamic Tilt", `${onoff(x.peel[0])} · min ${x.peel[1]}° · base ${x.peel[2]}° (${x.peel[3]}L) · win ${(+x.peel[4]).toFixed(0)}° · vis ${onoff(x.peel[7])}`]] : []);
 }
 function setNow() {
   const W = wait(), H = heat();
@@ -2889,7 +2876,9 @@ function setNow() {
     slow: L.slow ? L.slow.set : null, ui: U && U.ok ? [U.idle, U.print] : null,
     gs: L.gsync ? [L.gsync.on, L.gsync.auto, L.gsync.off] : null, beep: L.slow && L.slow.beep !== undefined ? L.slow.beep : null,
     zo: H && H.zopt !== undefined ? H.zopt : null, tcs: L.tilt && L.tilt.cust !== undefined ? L.tilt.cust : null, sen: L.slow ? L.slow.en : null, jl: L.job ? L.job.log : null,
-    dl: L.dl ? [L.dl.on, L.dl.lim, L.dl.low, L.dl.sl, L.dl.fa] : null};
+    dl: L.dl ? [L.dl.on, L.dl.lim, L.dl.low, L.dl.sl, L.dl.fa] : null,
+    fan: L.fan && L.fan.ok ? [L.fan.en, L.fan.speed, L.fan.speed, 32, 42, 45, 0] : null,
+    peel: L.peel && L.peel.ok ? [L.peel.on, L.peel.min, L.peel.bdeg, L.peel.bl, L.peel.win, L.peel.grad, L.peel.band, L.peel.vis] : null};
 }
 const setList = x => "<ul>" + setRows(x).map(r => `<li>${r[0]}: <b>${r[1]}</b></li>`).join("") + "</ul>";
 
@@ -3137,14 +3126,15 @@ const PF = {list: [], links: {}, sel: STD};
 const pfOn = () => { const W = wait(); return !!(W && W.pf); };
 function snapParse(text) {                               // the order of sgwait.c load_snap; null = not a valid snapshot
   const v = text.trim().split(/\s+/).map(Number), n = v.length;
-  if (![12, 25, 33, 38, 42, 47, 48].includes(n) || v.some(x => !isFinite(x))) return null;
+  if (![12, 25, 33, 38, 42, 47, 48, 63].includes(n) || v.some(x => !isFinite(x))) return null;
   const x = {dw: v[0], wh: v[1], grad: v[2], win: v[3], min: v[4], db: v[5], wt: v[6], auto: v[7], hp: v[8], tpre: v[9], tprint: v[10], t: v[11]};
   if (n >= 25) x.tilt = v.slice(12, 25);
   if (n >= 33) { x.slow = v.slice(25, 31); x.ui = [v[31], v[32]]; }
   if (n >= 38) { x.gs = [v[33], v[34], v[35]]; x.ov = v[36]; x.beep = v[37]; }
   if (n >= 42) { x.zo = v[38]; x.t2 = v[39]; x.sen = v[40]; x.jl = v[41]; }
   if (n >= 47) x.dl = v.slice(42, 47);
-  if (n === 48) x.tcs = v[47];
+  if (n >= 48) x.tcs = v[47];
+  if (n === 63) { x.fan = v.slice(48, 55); x.peel = v.slice(55, 63); }
   return x;
 }
 const profAll = () => { const W = wait(); return (W && W.snap ? [{name: STD, snap: W.snap}] : []).concat(PF.list); };
@@ -4248,19 +4238,15 @@ function fanRender() {
   const tf = $("tuvfan");
   if (tf) tf.textContent = F && F.ok && F.pct > 0 ? `· fan ${F.pct}%` : "";
   if (!F || !F.ok) return;
-  const stMap = {off: "Off", idle: "Idle", auto: "Auto", kick: "Starting", cooldown: "Cooldown", failsafe: "FAILSAFE 100%", test: "Testing"};
+  const stMap = {off: "Off", idle: "Idle", manual: "Manual", kick: "Starting", test: "Testing"};
   $("fanstate").textContent = (stMap[F.state] || F.state) + (F.pct > 0 ? ` · ${F.pct}%` : "");
   $("fansub").textContent = F.en
-    ? `UV ${F.uv.toFixed(1)} °C · curve ${F.min}–${F.max}% (${F.tlo}–${F.thi} °C) · failsafe ${F.tsafe} °C`
-    : `Stock 100% fan control · UV ${F.uv.toFixed(1)} °C` + (F.test > 0 ? ` · test ${F.pct}% (${F.test} s)` : "");
+    ? `Manual ${F.speed}% while printing` + (F.test > 0 ? ` · test ${F.pct}% (${F.test} s)` : "")
+    : `Stock 100% fan control` + (F.test > 0 ? ` · test ${F.pct}% (${F.test} s)` : "");
   if (!FANU.dirty && !FANU.busy) {
     $("fanen").checked = !!F.en;
-    $("fanmin").value = F.min;
-    $("fanmax").value = F.max;
-    $("fantlo").value = F.tlo;
-    $("fanthi").value = F.thi;
-    $("fantsafe").value = F.tsafe;
-    $("fancd").checked = !!F.cd;
+    $("fanspeed").value = F.speed;
+    $("fanspeedrange").value = F.speed;
   }
   const printing = !!(L && L.job && L.job.active);
   for (const b of document.querySelectorAll("#fantestrow button[data-fantest]"))
@@ -4268,29 +4254,29 @@ function fanRender() {
   $("fantestmsg").textContent = printing ? "Idle test disabled while printing." : (F.test > 0 ? `Testing at ${F.pct}% (${F.test} s left)…` : "");
   $("fansave").disabled = FANU.busy;
 }
-for (const id of ["fanen", "fanmin", "fanmax", "fantlo", "fanthi", "fantsafe", "fancd"]) {
-  $(id).addEventListener("input", () => { FANU.dirty = true; });
-  $(id).addEventListener("change", () => { FANU.dirty = true; });
-}
+$("fanen").addEventListener("change", () => { FANU.dirty = true; });
+$("fanspeedrange").addEventListener("input", () => {
+  $("fanspeed").value = $("fanspeedrange").value;
+  FANU.dirty = true;
+});
+$("fanspeed").addEventListener("input", () => {
+  const v = Math.max(20, Math.min(100, Math.round(+$("fanspeed").value || 60)));
+  $("fanspeedrange").value = v;
+  FANU.dirty = true;
+});
 $("fansave").addEventListener("click", async () => {
   const en = $("fanen").checked ? 1 : 0;
-  let fmin = Math.max(20, Math.min(100, Math.round(+$("fanmin").value || 35)));
-  let fmax = Math.max(fmin, Math.min(100, Math.round(+$("fanmax").value || 100)));
-  let tlo = Math.max(20, Math.min(45, Math.round(+$("fantlo").value || 32)));
-  let thi = Math.max(tlo + 2, Math.min(55, Math.round(+$("fanthi").value || 42)));
-  let tsafe = Math.max(thi, Math.min(65, Math.round(+$("fantsafe").value || 45)));
-  const cd = $("fancd").checked ? 1 : 0;
-  $("fanmin").value = fmin; $("fanmax").value = fmax;
-  $("fantlo").value = tlo; $("fanthi").value = thi; $("fantsafe").value = tsafe;
+  const spd = Math.max(20, Math.min(100, Math.round(+$("fanspeed").value || 60)));
+  $("fanspeed").value = spd; $("fanspeedrange").value = spd;
   FANU.busy = true; $("fanres").textContent = "Saving…"; fanRender();
   try {
-    await cmd(`fan set ${en} ${fmin} ${fmax} ${tlo} ${thi} ${tsafe} ${cd}`);
+    await cmd(`fan set ${en} ${spd}`);
     FANU.dirty = false;
-    $("fanres").textContent = en ? `Active: ${fmin}–${fmax}% @ ${tlo}–${thi} °C (failsafe ${tsafe} °C)` : "Smart UV Fan off (stock 100%)";
-    toast(en ? "Smart UV Fan saved" : "Smart UV Fan off");
+    $("fanres").textContent = en ? `Manual: ${spd}% while printing` : "Off (stock fan mode restored)";
+    toast(en ? `Cooling Fan: ${spd}%` : "Cooling Fan off (stock)");
   } catch (e) {
     $("fanres").textContent = "Error: " + e.message;
-    toast("Smart UV Fan: " + e.message, true);
+    toast("Cooling Fan: " + e.message, true);
   } finally {
     FANU.busy = false; fanRender();
   }
@@ -4730,11 +4716,11 @@ function featRows() {
   const FN = L && L.fan;
   if (FN && FN.ok) {
     const fval = FN.en
-      ? `${FN.pct}% · ${FN.min}–${FN.max}% @ ${FN.tlo}–${FN.thi} °C` + (FN.fs ? " · FAILSAFE" : "")
+      ? `manual ${FN.speed}%` + (FN.pct > 0 ? ` · now ${FN.pct}%` : "")
       : `stock 100%` + (FN.pct > 0 ? ` · now ${FN.pct}%` : "");
-    g.push({t: "Cooling", rows: [{key: "fan", name: "Smart UV Fan", on: !!FN.en, val: fval, open: () => fanOpen(true),
-      go: () => featSend("Smart UV Fan", [`fan set ${FN.en ? 0 : 1} ${FN.min} ${FN.max} ${FN.tlo} ${FN.thi} ${FN.tsafe} ${FN.cd}`],
-                         "Smart UV Fan " + (FN.en ? "off (stock)" : "on"))}]});
+    g.push({t: "Cooling", rows: [{key: "fan", name: "Cooling Fan", on: !!FN.en, val: fval, open: () => fanOpen(true),
+      go: () => featSend("Cooling Fan", [`fan set ${FN.en ? 0 : 1} ${FN.speed}`],
+                         "Cooling Fan " + (FN.en ? "off (stock)" : `manual ${FN.speed}%`))}]});
   }
   return g;
 }

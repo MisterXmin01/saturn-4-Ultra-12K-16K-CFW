@@ -24,7 +24,7 @@ static void test_front_part_with_buoyancy(void)
         if (deg < 25) g = -180.0 * (deg / 25.0);
         else if (deg < 35) g = -180.0 + 115.0 * ((deg - 25.0) / 10.0);
         else g = -65.0 - 0.05 * (deg - 35.0); /* gentle buoyancy drift */
-        if (sp_det_feed(&d, &cfg, g, (double)deg)) {
+        if (sp_det_feed(&d, &cfg, g, (double)deg) & 1) {
             trig = 1;
             break;
         }
@@ -58,7 +58,7 @@ static void test_multipart_hinge_protection(void)
         else if (deg < 88) g = -40.0 - 180.0 * ((deg - 72.0) / 16.0);
         else if (deg < 96) g = -220.0 + 170.0 * ((deg - 88.0) / 8.0);
         else g = -50.0;
-        if (sp_det_feed(&d, &cfg, g, (double)deg)) {
+        if (sp_det_feed(&d, &cfg, g, (double)deg) & 1) {
             trig = 1;
             break;
         }
@@ -89,7 +89,7 @@ static void test_suction_plateau_blocked(void)
         else if (deg < 90) g = -300.0; /* flat bottom of suction cup! */
         else if (deg < 96) g = -300.0 + 270.0 * ((deg - 90.0) / 6.0);
         else g = -30.0;
-        if (sp_det_feed(&d, &cfg, g, (double)deg)) {
+        if (sp_det_feed(&d, &cfg, g, (double)deg) & 1) {
             trig = 1;
             break;
         }
@@ -138,7 +138,7 @@ static void test_16k_5hz_sparse_samples(void)
     /* 16K UART 5 Hz @ 72 deg/s -> samples every 14 degrees! */
     for (int deg = 0; deg <= 140; deg += 14) {
         double g = (deg == 14) ? -140.0 : (deg == 28 ? -55.0 : -50.0);
-        if (sp_det_feed(&d, &cfg, g, (double)deg)) {
+        if (sp_det_feed(&d, &cfg, g, (double)deg) & 1) {
             trig = 1;
             break;
         }

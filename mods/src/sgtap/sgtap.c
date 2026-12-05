@@ -486,8 +486,23 @@ static void ensure_thread(void)
 static void atfork_child(void)
 {
     pthread_mutex_t fresh = PTHREAD_MUTEX_INITIALIZER;
+    pthread_cond_t fresh_cond = PTHREAD_COND_INITIALIZER;
     owner_pid = getpid();
     memcpy(&lock, &fresh, sizeof lock);
+    memcpy(&al_lock, &fresh, sizeof al_lock);
+    memcpy(&wlock, &fresh, sizeof wlock);
+    memcpy(&elock, &fresh, sizeof elock);
+    memcpy(&zm_lock, &fresh, sizeof zm_lock);
+    memcpy(&t_lock, &fresh, sizeof t_lock);
+    memcpy(&t_cond, &fresh_cond, sizeof t_cond);
+    memcpy(&sl_lock, &fresh, sizeof sl_lock);
+    memcpy(&tcsv_lock, &fresh, sizeof tcsv_lock);
+    memcpy(&wt_lock, &fresh, sizeof wt_lock);
+    memcpy(&lp_lock, &fresh, sizeof lp_lock);
+#ifdef SGTAP_AA
+    memcpy(&spi_lock, &fresh, sizeof spi_lock);
+    memcpy(&mx_lock, &fresh, sizeof mx_lock);
+#endif
     capturing = 0;
     head = tail = dropped = 0;
     if (out_fd >= 0)

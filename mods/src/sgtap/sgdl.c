@@ -18,7 +18,11 @@
 #define DL_RISE        2.0     /* g: a reading counts as rising when it is more than this above the previous one */
 #define DL_NOPEEL_DEG  20.0
 #define DL_MIN_DS      10.0    /* deg/s: lowest start speed */
-#define DL_NRISE       2
+#ifdef SGTAP_12K
+#define DL_NRISE       4               /* 12K CS1237 40 Hz: 4 rising readings = ~100 ms */
+#else
+#define DL_NRISE       2               /* 16K UART 5 Hz: 2 rising readings = ~400 ms */
+#endif
 
 struct dl_cfg {
     int on, limit, lower, slower, faster;     /* switch, g, g, %, % */

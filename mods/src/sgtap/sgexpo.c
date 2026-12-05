@@ -162,16 +162,22 @@ static void rp_reset_job(void)                        /* elock held */
 static void rp_track(uintptr_t P, int layer)          /* thickness of this layer into rp.th */
 {
     double zt = HF(P + SG_PO_ZT), th = 0, zero = 0;
+    int zok = zt > -20.0 && zt < 500.0;               /* Z zero can be negative (e.g. -0.6 mm on 12K) */
     if (layer != rp.cur_layer) {                      /* a new layer (a resumed wait of the same layer keeps the values) */
         rp.prev_layer = rp.cur_layer;
         rp.prev_zt = rp.cur_zt;
         rp.cur_layer = layer;
         rp.cur_zt = zt;
     }
-    if (zt > 0 && rp.prev_layer == layer - 1 && rp.prev_zt > 0)
+    if (zok && rp.prev_layer == layer - 1 && rp.prev_zt > -20.0 && rp.prev_zt < 500.0)
         th = zt - rp.prev_zt;
-    else if (zt > 0 && layer == 0 && zm_zero_mm(&zero))
+    else if (zok && layer == 0 && zm_zero_mm(&zero))
         th = zt - zero;
+    if (!(th > 0.001 && th < 1.0)) {                  /* fallback: file's general layer height */
+        float lhf = HF(P + SG_PO_THK);
+        if (lhf > 0.004f && lhf < 1.0f)
+            th = lhf;
+    }
     rp.th = th > 0.001 && th < 1.0 ? (int)(th * 1000.0 + 0.5) : 0;
 }
 
@@ -488,6 +494,40 @@ static void sgexpo_idle(uint64_t now_ms)
     }
 }
 
+static int rp_loaded;
+
+static void rp_load_selected(void)
+{
+    char path[160], nm[40];
+    int fd;
+    ssize_t r;
+    if (rp_loaded || access(sg_csvdir, F_OK) != 0)
+        return;
+    rp_loaded = 1;
+    snprintf(path, sizeof path, "%s/RESIN", sg_csvdir);
+    fd = real_open(path, O_RDONLY | O_CLOEXEC);
+    r = fd >= 0 ? read(fd, nm, sizeof nm - 1) : -1;
+    if (fd >= 0)
+        real_close(fd);
+    if (r > 0) {
+        nm[r] = 0;
+        nm[strcspn(nm, "\r\n")] = 0;
+        if (rp_name_ok(nm)) {
+            snprintf(rp.name, sizeof rp.name, "%s", nm);
+            rp_load();
+        }
+    }
+}
+
+static void sgexpo_reload(void)
+{
+    if (!e_ok || rp_loaded)
+        return;
+    pthread_mutex_lock(&elock);
+    rp_load_selected();
+    pthread_mutex_unlock(&elock);
+}
+
 static void sgexpo_init(void)
 {
     if (!w_ok || access("/customer/mod/sgexpo_disable", F_OK) == 0)
@@ -497,24 +537,7 @@ static void sgexpo_init(void)
             return;
     pthread_mutex_lock(&elock);
     e_reset_job();
-    {
-        char path[160], nm[40];
-        int fd;
-        ssize_t r;
-        snprintf(path, sizeof path, "%s/RESIN", sg_csvdir);
-        fd = real_open(path, O_RDONLY | O_CLOEXEC);
-        r = fd >= 0 ? read(fd, nm, sizeof nm - 1) : -1;
-        if (fd >= 0)
-            real_close(fd);
-        if (r > 0) {
-            nm[r] = 0;
-            nm[strcspn(nm, "\r\n")] = 0;
-            if (rp_name_ok(nm)) {
-                snprintf(rp.name, sizeof rp.name, "%s", nm);
-                rp_load();
-            }
-        }
-    }
+    rp_load_selected();
     pthread_mutex_unlock(&elock);
     ex.last_layer = -1;
     ex.file = ex.set = -1;
@@ -610,6 +633,7 @@ static void sgexpo_resin_cmd(const char *c, char *res, size_t len)
         return;
     }
     pthread_mutex_lock(&elock);
+    rp_loaded = 1;
     snprintf(rp.name, sizeof rp.name, "%s", name);
     rp_load();
     pthread_mutex_unlock(&elock);

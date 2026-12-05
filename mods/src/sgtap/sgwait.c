@@ -97,6 +97,7 @@ static int w_ok;                       /* code verified */
 static void sgexpo_step(uintptr_t P, uint64_t now_ms);   /* sgexpo.c */
 static void sgexpo_idle(uint64_t now_ms);
 static void sgexpo_init(void);
+static void sgexpo_reload(void);
 static void sgzmon_step(uintptr_t P, uint64_t now_ms);   /* sgzmon.c */
 static void sgzmon_idle(uint64_t now_ms);
 static void sgzmon_init(void);
@@ -115,8 +116,8 @@ static double wait_min_for(int layer0)
 {
     return layer0 + 1 > wm2.n ? wm2.min2 : wset.min;   /* user: layers 1 .. N (1-based) use wset.min, layers after N use min2; N = 0: min2 for the whole print */
 }
-typedef struct { int have, dw, wh, db, wt, au, hp, tpre, tprint, tilt, slow, ui, ui_i, ui_p, ext, gs_on, gs_au, gs_off, ov, beep, ext2, zo, t2, sen, jl, ext3, dl[5], ext4, tcon;
-                double grad, win, min, tv[13], sv[6]; long t; } wsnap_t;
+typedef struct { int have, dw, wh, db, wt, au, hp, tpre, tprint, tilt, slow, ui, ui_i, ui_p, ext, gs_on, gs_au, gs_off, ov, beep, ext2, zo, t2, sen, jl, ext3, dl[5], ext4, tcon, ext5, fan[7];
+                double grad, win, min, tv[13], sv[6], peel[8]; long t; } wsnap_t;
 static wsnap_t wsaved;                 /* the Standard snapshot <csvdir>/SETTINGS (live.json "snap"); named profiles are read when used */
 
 /* the wait in progress (wait thread only, except the copy in wstat) */
@@ -223,15 +224,15 @@ static int write_small(const char *path, const char *line, int n)
     return rename(tmp, path) == 0;
 }
 
-/* a snapshot file (one line, 12-48 numbers) into *o; o->have = 0 if it is missing or not valid */
+/* a snapshot file (one line, 12-63 numbers) into *o; o->have = 0 if it is missing or not valid */
 static void load_snap(const char *path, wsnap_t *o)
 {
-    char buf[384];
-    double v[48];
+    char buf[512];
+    double v[63];
     int n;
     o->have = 0;
     if (read_small(path, buf, sizeof buf) <= 0 ||
-        ((n = parse_nums(buf, v, 48)) != 12 && n != 25 && n != 33 && n != 38 && n != 42 && n != 47 && n != 48) ||
+        ((n = parse_nums(buf, v, 63)) != 12 && n != 25 && n != 33 && n != 38 && n != 42 && n != 47 && n != 48 && n != 63) ||
         !is01(v[0]) || !is01(v[1]) || !is01(v[5]) || !is01(v[6]) || !is01(v[7]) ||
         !valid_wait(v[2], v[3], v[4]))
         return;
@@ -276,8 +277,15 @@ static void load_snap(const char *path, wsnap_t *o)
     if (o->ext3)
         for (int i = 0; i < 5; i++)
             o->dl[i] = (int)v[42 + i];
-    o->ext4 = o->ext3 && n == 48 && is01(v[47]);       /* + custom tilt speeds switch (the tilt values are the custom profile) */
+    o->ext4 = o->ext3 && n >= 48 && is01(v[47]);       /* + custom tilt speeds switch (the tilt values are the custom profile) */
     o->tcon = o->ext4 ? (int)v[47] : 0;
+    o->ext5 = o->ext4 && n == 63 && is01(v[48]) && is01(v[55]);  /* + Smart UV Fan (7) + Dynamic Tilt (8) */
+    if (o->ext5) {
+        for (int i = 0; i < 7; i++)
+            o->fan[i] = (int)v[48 + i];
+        for (int i = 0; i < 8; i++)
+            o->peel[i] = v[55 + i];
+    }
     o->have = 1;
 }
 
@@ -468,12 +476,13 @@ static int prof_name(const char *p, char *name, size_t nlen, char *path, size_t 
 /* "save [NAME]" | "restore [NAME]" | "defaults": the wait, tare, auto-tare and heating settings; NAME = a profile in <csvdir>/profiles */
 static void sgset_cmd(const char *c, char *res, size_t len)
 {
-    char line[384], path[200], h[48], pname[40];
+    char line[512], path[200], h[48], pname[40];
     int named;
     wsnap_t ws;
     int n, dw, wh, db, wt, au, hp, tpre, tprint, tilt, slow, ui, ui_i, ui_p;
     int ext, gs_on = 0, gs_au = 1, gs_off = 0, ov, beep, ext2, zo = 0, t2 = 0, sen = 1, jl = 1, ext3 = 0, dlv[5] = {0, 2000, 1500, 20, 5}, tcon = 0, ext4_defaults = 0;
-    double g, w, m, tv[13], sv[6];
+    int ext5 = 0, fanv[7] = {0, 40, 100, 32, 42, 45, 1};
+    double g, w, m, tv[13], sv[6], peelv[8] = {0, 50, 110, 10, 12.0, 6.0, 12.0, 1};
     if (!w_ok) {
         snprintf(res, len, "error: settings not available (unknown app version or disabled)");
         return;
@@ -510,7 +519,14 @@ static void sgset_cmd(const char *c, char *res, size_t len)
             n += snprintf(line + n, sizeof line - (size_t)n, " %d %d %d %d %d", gs_on, gs_au, gs_off, wov.on, sgtilt_beep_get());
             n += snprintf(line + n, sizeof line - (size_t)n, " %d %d %d %d", h_ok ? z_opt : 0, sgtilt_fix_get(), sl_enabled(), joblog_on());
             sgtilt_dl_get(dlv);                             /* + Dynamic lift */
-            n += snprintf(line + n, sizeof line - (size_t)n, " %d %d %d %d %d %d\n", dlv[0], dlv[1], dlv[2], dlv[3], dlv[4], tcon);
+            n += snprintf(line + n, sizeof line - (size_t)n, " %d %d %d %d %d %d", dlv[0], dlv[1], dlv[2], dlv[3], dlv[4], tcon);
+            sgfan_get(fanv);                                /* + Smart UV Fan (7) + Dynamic Tilt (8) */
+            sgtilt_peel_get(peelv);
+            n += snprintf(line + n, sizeof line - (size_t)n,
+                          " %d %d %d %d %d %d %d %d %d %d %d %.1f %.1f %.1f %d\n",
+                          fanv[0], fanv[1], fanv[2], fanv[3], fanv[4], fanv[5], fanv[6],
+                          (int)peelv[0], (int)peelv[1], (int)peelv[2], (int)peelv[3],
+                          peelv[4], peelv[5], peelv[6], (int)peelv[7]);
         }
         if (!write_small(path, line, n))
             snprintf(res, len, "error: saving %s failed", path);
@@ -546,6 +562,11 @@ static void sgset_cmd(const char *c, char *res, size_t len)
         for (int i = 0; i < 5; i++)
             dlv[i] = ws.dl[i];
         tcon = ws.tcon;
+        ext5 = ws.ext5;
+        if (ext5) {
+            memcpy(fanv, ws.fan, sizeof fanv);
+            memcpy(peelv, ws.peel, sizeof peelv);
+        }
         if (!ws.ext4 && ws.tilt) {          /* an older snapshot: custom speeds on when the saved profile is not the stock one */
             double st[13];
             sgtilt_stock(st);
@@ -568,6 +589,7 @@ static void sgset_cmd(const char *c, char *res, size_t len)
         ext3 = 1;                                                       /* Dynamic lift off, 2000 g / 1500 g / 20 % / 5 % */
         tcon = 0;                                                       /* custom tilt speeds off: the stock profile applies */
         ext4_defaults = 1;
+        ext5 = 1;                                                       /* Smart UV Fan off + Dynamic Tilt off (defaults) */
     } else {
         snprintf(res, len, "error: bad settings command");
         return;
@@ -619,6 +641,16 @@ static void sgset_cmd(const char *c, char *res, size_t len)
             snprintf(b, sizeof b, "%d %d %d %d %d", dlv[0], dlv[1], dlv[2], dlv[3], dlv[4]);
             sgtilt_dl_cmd(b, res, len);
         }
+    }
+    if (ext5) {                        /* Smart UV Fan + Dynamic Tilt */
+        char b[96], tmpres[96];
+        snprintf(b, sizeof b, "set %d %d %d %d %d %d %d",
+                 fanv[0], fanv[1], fanv[2], fanv[3], fanv[4], fanv[5], fanv[6]);
+        sgfan_cmd(b, tmpres, sizeof tmpres);
+        snprintf(b, sizeof b, "set %d %d %d %d %.1f %.1f %.1f %d",
+                 (int)peelv[0], (int)peelv[1], (int)peelv[2], (int)peelv[3],
+                 peelv[4], peelv[5], peelv[6], (int)peelv[7]);
+        sgtilt_peel_cmd(b, tmpres, sizeof tmpres);
     }
 }
 
@@ -1271,8 +1303,10 @@ static void sgwait_tick(int reload)
     pid_t me = getpid();
     if (!w_ok)
         return;
-    if (reload)
+    if (reload) {
         sgwait_load();
+        sgexpo_reload();
+    }
     if (w_pid != me) {
         pthread_t th;
         pthread_attr_t at;
@@ -1347,6 +1381,13 @@ static int sgwait_json(char *buf, size_t len)
             n += snprintf(buf + n, len - (size_t)n, ",\"zo\":%d,\"t2\":%d,\"sen\":%d,\"jl\":%d", wsaved.zo, wsaved.t2, wsaved.sen, wsaved.jl);
         if (n < (int)len && wsaved.ext4)
             n += snprintf(buf + n, len - (size_t)n, ",\"tcs\":%d", wsaved.tcon);
+        if (n < (int)len && wsaved.ext5)
+            n += snprintf(buf + n, len - (size_t)n,
+                          ",\"fan\":[%d,%d,%d,%d,%d,%d,%d],\"peel\":[%d,%d,%d,%d,%.1f,%.1f,%.1f,%d]",
+                          wsaved.fan[0], wsaved.fan[1], wsaved.fan[2], wsaved.fan[3],
+                          wsaved.fan[4], wsaved.fan[5], wsaved.fan[6],
+                          (int)wsaved.peel[0], (int)wsaved.peel[1], (int)wsaved.peel[2], (int)wsaved.peel[3],
+                          wsaved.peel[4], wsaved.peel[5], wsaved.peel[6], (int)wsaved.peel[7]);
         if (n < (int)len)
             n += snprintf(buf + n, len - (size_t)n, "}");
     } else if (n < (int)len)
