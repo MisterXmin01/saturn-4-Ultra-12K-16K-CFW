@@ -1,5 +1,13 @@
 # Instructions for AI Agents (`saturn-4-Ultra-12K-16K-CFW`)
 
+## Context & Token Optimization Rules (Mandatory)
+
+1. **Session handoff (`STATUS.md`):** Always read [`STATUS.md`](STATUS.md) at the start of every new session, and automatically update [`STATUS.md`](STATUS.md) (keep it ≤ 40 lines) on every commit or when finishing a task.
+2. **Do not scan restricted directories:** Never list, search, or scan `work/`, `build/`, `out/`, or `docs/` unless explicitly instructed by the user.
+3. **Never read `index.html` in full:** Never read the entire `mods/customer/mod/www/index.html` at once — always search for specific fragments (`grep`) and read only targeted line ranges.
+
+---
+
 Read [`CLAUDE.md`](CLAUDE.md) first for detailed rules, live-deploy procedures, and C/dashboard coding conventions. Further details live in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/BUILDING.md`](docs/BUILDING.md), and the reverse-engineering notes in `docs/*.txt`.
 
 ---

@@ -1,0 +1,7 @@
+work/
+build/
+out/
+*.bin
+*.ubifs
+*.img
+*.so
