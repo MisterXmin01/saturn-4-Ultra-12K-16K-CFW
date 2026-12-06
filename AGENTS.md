@@ -2,13 +2,12 @@
 
 ## Context & Token Optimization Rules (Mandatory)
 
-1. **Session handoff (`STATUS.md`):** Always read [`STATUS.md`](STATUS.md) at the start of every new session, and automatically update [`STATUS.md`](STATUS.md) (keep it ≤ 60 lines, keeping `## OpenSpec State` synced and trimming old history to the last 3–5 milestones) on every commit or when finishing a task.
+1. **Session handoff (`STATUS.md`):** Always read [`STATUS.md`](STATUS.md) at the start of every new session, and automatically update [`STATUS.md`](STATUS.md) on every commit or when finishing a task. **`STATUS.md` (max 80 lines) is the sole progress tracker between sessions** — trim old history to the last 3–5 milestones.
 2. **Do not scan restricted directories:** Never list, search, or scan `work/`, `build/`, `out/`, or `docs/` unless explicitly instructed by the user.
 3. **Never read `index.html` in full:** Never read the entire `mods/customer/mod/www/index.html` at once — always search for specific fragments (`grep`) and read only targeted line ranges.
-4. **Automatic OpenSpec workflow (multi-window):** Manage OpenSpec proactively so the user does not need to invoke commands manually:
-   - At session start, check `openspec/changes/` (ignore `archive/`) alongside `STATUS.md` to see active changes.
-   - For non-trivial features or multi-file changes, automatically use the `openspec-propose` skill first and wait for user approval before editing code. Skip OpenSpec for small bugfixes, quick edits, or questions.
-   - When implementing or continuing an active change, use `openspec-apply-change` and keep its `tasks.md` updated; when all tasks are complete, offer to archive it with `openspec-archive-change`.
+4. **No OpenSpec proposals/subtask folders:** Do **not** create any new OpenSpec proposals, change folders (`openspec/changes/`), spec directories, or subtask templates (`proposal.md`, `design.md`, `tasks.md`) for future features, fixes, or refactors.
+   - The single high-level project plan lives in [`openspec/project-plan.md`](openspec/project-plan.md) (update it only when high-level architecture or roadmap invariants change).
+   - Track all session-to-session progress, TODOs, and milestones exclusively in [`STATUS.md`](STATUS.md) (max 80 lines).
 
 ---
 
