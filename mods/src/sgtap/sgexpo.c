@@ -26,16 +26,7 @@
 #define E_MAXMS    60000.0
 #define E_RUNS     40
 
-#ifndef SGTAP_12K
-static const struct { uint32_t a, w; } e_sig[] = {
-    {0x7d038, 0xe30f6e78}, {0x7d03c, 0xe3406039}, {0x7d040, 0xe5963a70}, {0x7d044, 0xe3730001}, {0x7d048, 0x0a00004b},
-    {0x7d17c, 0xeb01570b}, {0x7d180, 0xe2843fce}, {0x7d184, 0xe1c320d0}, {0x7d188, 0xe0500002}, {0x7d18c, 0xe0c11003},
-    {0x7d190, 0xebfe6b81}, {0x7d194, 0xedd47a93}, {0x7d198, 0xee070a10}, {0x7d19c, 0xeeb47ae7}, {0x7d1a0, 0xeef1fa10},
-    {0x7d1a4, 0xdaffff93},
-};
-#else
 #define e_sig e_sig_target
-#endif
 
 static int e_ok;                                      /* code verified */
 static pthread_mutex_t elock = PTHREAD_MUTEX_INITIALIZER;

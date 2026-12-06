@@ -5,6 +5,10 @@
 1. **Session handoff (`STATUS.md`):** Always read [`STATUS.md`](STATUS.md) at the start of every new session, and automatically update [`STATUS.md`](STATUS.md) (keep it ≤ 40 lines) on every commit or when finishing a task.
 2. **Do not scan restricted directories:** Never list, search, or scan `work/`, `build/`, `out/`, or `docs/` unless explicitly instructed by the user.
 3. **Never read `index.html` in full:** Never read the entire `mods/customer/mod/www/index.html` at once — always search for specific fragments (`grep`) and read only targeted line ranges.
+4. **Automatic OpenSpec workflow (multi-window):** Manage OpenSpec proactively so the user does not need to invoke commands manually:
+   - At session start, check `openspec/changes/` (ignore `archive/`) alongside `STATUS.md` to see active changes.
+   - For non-trivial features or multi-file changes, automatically use the `openspec-propose` skill first and wait for user approval before editing code. Skip OpenSpec for small bugfixes, quick edits, or questions.
+   - When implementing or continuing an active change, use `openspec-apply-change` and keep its `tasks.md` updated; when all tasks are complete, offer to archive it with `openspec-archive-change`.
 
 ---
 
@@ -79,23 +83,24 @@ This fork extends upstream (originally **Saturn 4 Ultra 16K Rev A V1.5.9** only)
 
 | Target | Printer & Revision | Stock FW | `cbd_board_name` | `work/` dir | Stock `.bin` MD5 | `chitu` SHA-256 | Hardware notes |
 |---|---|---|---|---|---|---|---|
-| 16K Rev A | Saturn 4 Ultra 16K Rev A | `V1.5.9` | `zhinengpai-3dbs009` | `work/s4u16k_v159` | `2fa5c763a49e565b963ec0cf87704762` (80,371,736 B) | `e91bd45a4688c3435235214064d36be2c24e02dd6fd56c2532f0ed772333f318` | Vat heater, 16K LCD (`15120×6230`), `customer` ~30.1 MB (`0x1cb3000`) |
-| 16K Rev B | Saturn 4 Ultra 16K Rev B | *(TBD)* | *(TBD)* | *(planned)* | *(TBD)* | *(TBD)* | Future 16K revision |
-| 12K Rev A | Saturn 4 Ultra 12K Rev A | `V1.5.3` | `zhinengpai-3ds006` | `work/s4u12k_v153` | `4d4c681251e0639aa9abee708ccb9b5c` (86,212,632 B) | `3739edbc588d0cabe34ba29b901ce2fc56b34dec10e51c211d961639363a9c02` | No vat heater, 12K LCD (`11520×5120`), `customer` ~35.9 MB (`0x2245000`) |
-| 12K Rev B | Saturn 4 Ultra 12K Rev B *(owner's printer)* | `V1.5.3B` | `zhinengpai-3ds006s` | `work/s4u12k_v153B` | `ebb687338eac8230fda5edb4164245b9` (86,212,632 B) | `0d2e3425b41689b0eabe49db5cd78999cd57be6e31e6ec1959a52200e6cecdb6` | No vat heater, 12K LCD (`11520×5120`), `customer` ~35.9 MB (`0x2245000`) |
+| 16K Rev A | Saturn 4 Ultra 16K Rev A | `V1.5.9` | `zhinengpai-3dbs009` | `work/s4u16k_v159` | `2fa5c763a49e565b963ec0cf87704762` (80,371,736 B) | `e91bd45a4688c3435235214064d36be2c24e02dd6fd56c2532f0ed772333f318` | Vat heater, SoC UV PWM0 (`hw_id=0`), 16K LCD (`15120×6230`), `customer` ~30.1 MB (`0x1cb3000`) |
+| 16K Rev B | Saturn 4 Ultra 16K Rev B | `V1.5.7B` | `zhinengpai-3dbs009s` | `work/s4u16k_v157B` | `769c9b1068e9c6d71318a1c49b72208d` (80,371,736 B) | `759ff9fcc18863d1f7569eacdd034859d0f291390176c89bbc48e17dcf8ea16b` | Vat heater, FPGA UV PWM0 (`hw_id=4`), 16K LCD (`15120×6230`), `customer` ~30.1 MB (`0x1cb3000`) |
+| 12K Rev A | Saturn 4 Ultra 12K Rev A | `V1.5.3` | `zhinengpai-3ds006` | `work/s4u12k_v153` | `4d4c681251e0639aa9abee708ccb9b5c` (86,212,632 B) | `3739edbc588d0cabe34ba29b901ce2fc56b34dec10e51c211d961639363a9c02` | No vat heater, SoC UV PWM0 (`hw_id=0`), 12K LCD (`11520×5120`), `customer` ~35.9 MB (`0x2245000`) |
+| 12K Rev B | Saturn 4 Ultra 12K Rev B *(owner's printer)* | `V1.5.4B` | `zhinengpai-3ds006s` | `work/s4u12k_v154B` | `aefc7970734a940e05863824bade1987` (86,212,632 B) | `c4e74ff8cb0ceb3ccdacdde03a910f0b6c349e6c67903ef93185919a237c1629` | No vat heater, FPGA UV PWM0 (`hw_id=4`), 12K LCD (`11520×5120`), `customer` ~35.9 MB (`0x2245000`) |
 
 All stock firmware trees live in `work/` (git-ignored). Always unpack `.bin` images on **native Linux/WSL ext4** (not `/mnt/c` NTFS, which breaks `rootfs` device nodes and `fakeroot` inode tracking):
 
 ```bash
 python3 tools/unpack.py work/s4u12k_v1.5.3.bin  work/s4u12k_v153  --extract-fs
-python3 tools/unpack.py work/s4u12k_v1.5.3B.bin work/s4u12k_v153B --extract-fs
+python3 tools/unpack.py work/s4u12k_v1.5.4B.bin work/s4u12k_v154B --extract-fs
 python3 tools/unpack.py work/s4u16k_v1.5.9.bin  work/s4u16k_v159  --extract-fs
+python3 tools/unpack.py work/s4u16k_v1.5.7B.bin work/s4u16k_v157B --extract-fs
 ```
 
 Create the git-ignored root/dashboard password file once (never commit it):
 
 ```bash
-tools/mkshadow.sh work/s4u12k_v153B   # or work/s4u12k_v153 / work/s4u16k_v159 (writes mods/customer/mod/shadow)
+tools/mkshadow.sh work/s4u12k_v154B   # or work/s4u12k_v153 / work/s4u16k_v159 / work/s4u16k_v157B (writes mods/customer/mod/shadow)
 ```
 
 `tools/build_mod.sh` uses system `python3`, auto-detects the target from `$WORK` via `tools/targets.py`, writes `/customer/mod/TARGET`, and exports `WORK` (default `work`) to `tools/build_sgtap.sh` and `tools/build_sgcam.sh`.
@@ -104,14 +109,15 @@ tools/mkshadow.sh work/s4u12k_v153B   # or work/s4u12k_v153 / work/s4u16k_v159 (
 
 ```bash
 WORK=work/s4u16k_v159  VARIANT=normal tools/build_mod.sh <n>_<name>_16k_revA_normal
-WORK=work/s4u12k_v153B VARIANT=normal tools/build_mod.sh <n>_<name>_12k_revB_normal
+WORK=work/s4u16k_v157B VARIANT=normal tools/build_mod.sh <n>_<name>_16k_revB_normal
+WORK=work/s4u12k_v154B VARIANT=normal tools/build_mod.sh <n>_<name>_12k_revB_normal
 WORK=work/s4u12k_v153  VARIANT=normal tools/build_mod.sh <n>_<name>_12k_revA_normal
 ```
 
-* **16K Rev A (`s4u16k_revA`, `V1.5.9`):** auto-enables `CPU_PATCH=1` and `MULTIEXPO=1` (`AA=1`), `HAS_HEATER=1`, stock restore for `V1.5.9` (`2fa5c763...`).
-* **12K Rev A (`s4u12k_revA`, `V1.5.3`) & 12K Rev B (`s4u12k_revB`, `V1.5.3B`):**
-  * Auto-sets `TARGET_CFLAG` (`-DSGTAP_TARGET_S4U12K_REVA` / `-DSGTAP_TARGET_S4U12K_REVB`), `CPU_PATCH=0`, `MULTIEXPO=0` (`AA=0` → `sgnoaa.c` stubs, no SPI/FPGA hooks), `HAS_HEATER=0`, and target-specific `STOCK_VERSION`/`STOCK_MD5`/`STOCK_SIZE` in `/customer/mod/TARGET` (read by `stock_restore.sh` and `sgwebd.tcl`). Refuses `VARIANT=aa`, `CPU_PATCH=1`, or `MULTIEXPO=1` until ported.
-  * **Active on 12K:** native `/dev/cs1237_device` strain gauge tap (`cs1237.ko`, 40 Hz, PGA 128, `|delta| > 200000` spike filter), per-print CSV logging, live force/tare/calibration, Dynamic Wait, Manual Exposure, Z monitor, live machine settings (Confidence-A keys), camera relay (`sgcam`), and parameterized stock restore. Verify all 379 signature words across all 3 binaries with `python3 tools/analysis/check_addrs.py`.
+* **16K Rev A (`s4u16k_revA`, `V1.5.9`) & 16K Rev B (`s4u16k_revB`, `V1.5.7B`):** auto-enable `CPU_PATCH=1`, `MULTIEXPO=1` (`AA=1`), `HAS_HEATER=1`; Rev A drives UV on SoC PWM0 (`hw_id=0`), Rev B drives UV on FPGA PWM0 (`hw_id=4`, read via `SG_DSP_PWM_GET`).
+* **12K Rev A (`s4u12k_revA`, `V1.5.3`) & 12K Rev B (`s4u12k_revB`, `V1.5.4B`):**
+  * Auto-sets `TARGET_CFLAG` (`-DSGTAP_TARGET_S4U12K_REVA` / `-DSGTAP_TARGET_S4U12K_REVB`), `CPU_PATCH=1`, `MULTIEXPO=1` (`AA=1`), `HAS_HEATER=0`, and target-specific `STOCK_VERSION`/`STOCK_MD5`/`STOCK_SIZE` in `/customer/mod/TARGET` (read by `stock_restore.sh` and `sgwebd.tcl`).
+  * Verify all 906 signature words across all 4 binaries with `python3 tools/analysis/check_addrs.py`.
   * **Hardware differences & remaining 12K porting items (see `docs/port_12k.txt`):**
     * **No built-in vat heater** on 12K (`SG_HAS_HEATER=0`; `sgheat`, Wait & Heat, and Flex Plate stay off; dashboard still needs UI cleanup to hide unused heating cards).
     * **UV PWM routing differs between Rev A and Rev B:** Rev A drives UV on SoC PWM0 (`hw_id=0`), Rev B drives UV on FPGA PWM 0 (`hw_id=4`) — never cross-flash.

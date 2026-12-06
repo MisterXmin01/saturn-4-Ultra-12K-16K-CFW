@@ -613,7 +613,7 @@ static int dsp_rdint(const char *path)
 
 static int dsp_uv_duty_now(void)
 {
-#ifdef SGTAP_TARGET_S4U12K_REVB
+#if defined(SGTAP_TARGET_S4U12K_REVB) || defined(SGTAP_TARGET_S4U16K_REVB)
     if (!dsp_sig_ok())
         return -1;
     return ((int (*)(int))(uintptr_t)SG_DSP_PWM_GET)(SG_PWM_UV_CH);

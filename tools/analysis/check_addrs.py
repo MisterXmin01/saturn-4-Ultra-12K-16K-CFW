@@ -17,8 +17,9 @@ HDR = "mods/src/sgtap/sgaddr.h"
 
 DEFAULT_CASES = [
     ("s4u16k_revA", "work/s4u16k_v159/fs/customer/resources/chitu"),
+    ("s4u16k_revB", "work/s4u16k_v157B/fs/customer/resources/chitu"),
     ("s4u12k_revA", "work/s4u12k_v153/fs/customer/resources/chitu"),
-    ("s4u12k_revB", "work/s4u12k_v153B/fs/customer/resources/chitu"),
+    ("s4u12k_revB", "work/s4u12k_v154B/fs/customer/resources/chitu"),
 ]
 
 
@@ -30,7 +31,9 @@ def extract_branch(txt, target_id):
     if target_id == "s4u12k_revB":
         m = re.search(r"#if defined\(SGTAP_TARGET_S4U12K_REVB\)(.*?)#elif defined\(SGTAP_TARGET_S4U12K_REVA\)", txt, re.S)
     elif target_id == "s4u12k_revA":
-        m = re.search(r"#elif defined\(SGTAP_TARGET_S4U12K_REVA\)(.*?)#else", txt, re.S)
+        m = re.search(r"#elif defined\(SGTAP_TARGET_S4U12K_REVA\)(.*?)#elif defined\(SGTAP_TARGET_S4U16K_REVB\)", txt, re.S)
+    elif target_id == "s4u16k_revB":
+        m = re.search(r"#elif defined\(SGTAP_TARGET_S4U16K_REVB\)(.*?)#else", txt, re.S)
     elif target_id == "s4u16k_revA":
         m = re.search(r"#else(.*?)#endif\s*#endif", txt, re.S)
     else:
@@ -57,20 +60,6 @@ def check_target(target_id, chitu_path):
             if got != w:
                 bad += 1
                 print(f"  MISMATCH {target_id} {name}: {a:#x} expected {w:#010x} found {got:#010x}")
-
-    # Also verify 16K tables in sgheat.c / sgwait.c / sgexpo.c / sgtilt.c for s4u16k_revA
-    if target_id == "s4u16k_revA":
-        for src in ("mods/src/sgtap/sgheat.c", "mods/src/sgtap/sgwait.c",
-                    "mods/src/sgtap/sgexpo.c", "mods/src/sgtap/sgtilt.c"):
-            stxt = open(src, encoding="utf-8").read()
-            for name, body in re.findall(r"static const struct \{ uint32_t a, w; \} (\w+_sig)\[\] = \{(.*?)\};", stxt, re.S):
-                for a, w in re.findall(r"\{0x([0-9a-f]+), 0x([0-9a-f]+)\}", body):
-                    a, w = int(a, 16), int(w, 16)
-                    got = u32(b, a)
-                    total += 1
-                    if got != w:
-                        bad += 1
-                        print(f"  MISMATCH {target_id} {src}:{name}: {a:#x} expected {w:#010x} found {got:#010x}")
 
     # Verify SG_RAMP words in all targets
     ramp = int(re.search(r"#define\s+SG_RAMP\s+0x([0-9a-f]+)u", sec).group(1), 16)

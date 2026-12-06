@@ -14,6 +14,7 @@ Usage (on Linux / WSL):
 Output directory (default: `build/win_patches`):
   manifest.json
   s4u16k_revA.sgpatch
+  s4u16k_revB.sgpatch
   s4u12k_revA.sgpatch
   s4u12k_revB.sgpatch
   cfw_update_<target>.tar.gz
@@ -43,8 +44,9 @@ from win_builder import core  # noqa: E402
 
 DEFAULT_WORK_CANDIDATES = [
     ("work/s4u16k_v159", "work/s4u16k_v1.5.9.bin"),
+    ("work/s4u16k_v157B", "work/s4u16k_v1.5.7B.bin"),
     ("work/s4u12k_v153", "work/s4u12k_v1.5.3.bin"),
-    ("work/s4u12k_v153B", "work/s4u12k_v1.5.3B.bin"),
+    ("work/s4u12k_v154B", "work/s4u12k_v1.5.4B.bin"),
 ]
 
 

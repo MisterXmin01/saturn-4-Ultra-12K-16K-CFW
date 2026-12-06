@@ -24,9 +24,9 @@
  */
 
 #if SG_HAS_HEATER
-#define H_DEV      0x2fed38u   /* heater: +0 sensor present, +4 vat C (float), +0x114 state,
+#define H_DEV      SG_H_DEV    /* heater: +0 sensor present, +4 vat C (float), +0x114 state,
                                   +0x118 ok (u8). state: 0 off, 1 print warm-up, 2 pulse, 3 pre-heat */
-#define H_SETSTATE 0x8aae0u    /* void set_heater_state(int) */
+#define H_SETSTATE SG_H_SETSTATE /* void set_heater_state(int) */
 #else
 static volatile uint32_t h_dev_none;   /* 12K: no heater object; never dereferenced (h_heat = 0) */
 #define H_DEV      ((uintptr_t)&h_dev_none)
@@ -51,26 +51,8 @@ static int in_chitu;                  /* set by sgtap_init: exe is the real app 
 static int h_ok;                      /* 1 = core app code verified (Z axis, savers, printer state) */
 static int h_heat;                    /* 1 = h_ok and target has a built-in vat heater (16K only) */
 
-/* code words of V1.5.9 that the addresses above depend on */
-#ifndef SGTAP_12K
-static const struct { uint32_t a, w; } h_sig[] = {
-    {0x4dcc0, 0xe92d4010}, {0x4dcc4, 0xeb01bf7b}, {0x4dcc8, 0xe30f3a30}, {0x4dccc, 0xe3403039},
-    {0x4dcd0, 0xe350000a}, {0x4dcd4, 0x05930198}, {0x4dcd8, 0x159301a0}, {0x4dcdc, 0xe8bd8010},
-    {0x686f4, 0xe92d4070}, {0x686f8, 0xe30d464c}, {0x68708, 0xe30b0554}, {0x6870c, 0xe3400034},
-    {0x68710, 0xebfff941}, {0x68724, 0xe8bd8070},
-    {0x68728, 0xe92d4070}, {0x6872c, 0xe30d464c}, {0x6873c, 0xe30a0d50}, {0x68740, 0xe3400034},
-    {0x68744, 0xebfffdb9}, {0x68758, 0xe8bd8070},
-    {0x8aad0, 0xe30e3d38}, {0x8aad4, 0xe340302f}, {0x8aad8, 0xe5930114}, {0x8aae0, 0xe30e3d38},
-    {0x8aae4, 0xe340302f}, {0x8aae8, 0xe5830114}, {0x8aaec, 0xe3a00000},
-    {0xbdab8, 0xe3023808}, {0xbdabc, 0xe3403030}, {0xbdac0, 0xe5930004},
-    {0x6516c, 0xe5d51014}, {0x65188, 0xe5c41004}, {0x65558, 0xe2841f65},
-    {0x48b0c, 0xe5d46015}, {0x48b28, 0xe5c43015}, {0x48b50, 0xe5d32014}, {0x48b58, 0xe5c32014},
-    {0x4caf8, 0xe5d33015}, {0x4cb44, 0xe5d33014},
-    {0x5361c, 0xe92d43f0}, {0x53620, 0xe30a4124}, {0x53624, 0xe340402f}, {0x53628, 0xeef70ac0},
-};
-#else
+/* target-specific code words from sgaddr.h that the addresses above depend on */
 #define h_sig h_sig_target
-#endif
 
 static void z_load(void);
 static int parse_int(const char **p, int *v);

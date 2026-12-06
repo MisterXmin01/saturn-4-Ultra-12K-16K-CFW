@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Pace three verified busy loops in stock chitu (customer volume only) and fix the resin-low resume.
 
-Supports Saturn 4 Ultra 16K Rev A (V1.5.9), 12K Rev A (V1.5.3), and 12K Rev B (V1.5.3B), auto-selected
-strictly by stock chitu SHA-256. Refuses any unknown or already-patched binary.
+Supports Saturn 4 Ultra 16K Rev A (V1.5.9), 16K Rev B (V1.5.7B), 12K Rev A (V1.5.3), and 12K Rev B (V1.5.4B),
+auto-selected strictly by stock chitu SHA-256. Refuses any unknown or already-patched binary.
 
 Usage: python3 tools/patch_cpu.py [--ui-ms N] STOCK_CHITU OUTPUT_CHITU
 --ui-ms: the UI loop's sleep, 1-65 ms (default 50). libsgtap (sgsys.c) replaces it at run time with the
@@ -39,6 +39,22 @@ PROFILES = {
         "resume_eq":  0x01A01007,       # moveq r1, r7 (LEVEL state P+0x5c)
         "resume_ne":  0x11A01004,       # movne r1, r4 (stock PRINT target)
     },
+    # Saturn 4 Ultra 16K Rev B (V1.5.7B, zhinengpai-3dbs009s)
+    "759ff9fcc18863d1f7569eacdd034859d0f291390176c89bbc48e17dcf8ea16b": {
+        "name": "s4u16k_revB V1.5.7B",
+        "gap_file": 0x2b164c,
+        "usleep_plt": 0x18598,
+        "ui_loop": 0x188b0,
+        "ui_back": 0x188b8,
+        "cam_loop": 0xd5598,
+        "cam_back": 0xd55b0,
+        "udp_poll": 0xea558,
+        "resume_at": 0x789cc,
+        "resume_old": 0xE1A01004,       # mov r1, r4 (r4 = P+0x8c here)
+        "resume_ldr": 0xE59422E8,       # ldr r2, [r4, #0x2e8] -> P+0x374 wait code
+        "resume_eq":  0x01A01007,       # moveq r1, r7 (LEVEL state P+0x5c)
+        "resume_ne":  0x11A01004,       # movne r1, r4 (stock PRINT target)
+    },
     # Saturn 4 Ultra 12K Rev A (V1.5.3, zhinengpai-3ds006)
     "3739edbc588d0cabe34ba29b901ce2fc56b34dec10e51c211d961639363a9c02": {
         "name": "s4u12k_revA V1.5.3",
@@ -55,9 +71,9 @@ PROFILES = {
         "resume_eq":  0x01A01009,       # moveq r1, r9 (LEVEL state P+0x5c)
         "resume_ne":  0x1284108C,       # addne r1, r4, #0x8c (stock PRINT target)
     },
-    # Saturn 4 Ultra 12K Rev B (V1.5.3B, zhinengpai-3ds006s)
-    "0d2e3425b41689b0eabe49db5cd78999cd57be6e31e6ec1959a52200e6cecdb6": {
-        "name": "s4u12k_revB V1.5.3B",
+    # Saturn 4 Ultra 12K Rev B (V1.5.4B, zhinengpai-3ds006s)
+    "c4e74ff8cb0ceb3ccdacdde03a910f0b6c349e6c67903ef93185919a237c1629": {
+        "name": "s4u12k_revB V1.5.4B",
         "gap_file": 0x2a6788,
         "usleep_plt": 0x18598,
         "ui_loop": 0x18898,

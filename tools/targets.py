@@ -22,8 +22,7 @@ import re
 import shlex
 import sys
 
-# Planned 4-target matrix (16K Rev A/B + 12K Rev A/B).
-# Add s4u16k_revB here once stock firmware + board report are verified.
+# Complete 4-target matrix (16K Rev A/B + 12K Rev A/B).
 TARGETS = [
     {
         "id": "s4u16k_revA",
@@ -40,6 +39,24 @@ TARGETS = [
         "has_aa": 1,
         "has_multiexpo": 1,
         "cflag": "-DSGTAP_TARGET_S4U16K_REVA",
+        "lcd_w": 15120,
+        "lcd_h": 6230,
+    },
+    {
+        "id": "s4u16k_revB",
+        "label": "Saturn 4 Ultra 16K Rev B (V1.5.7B)",
+        "model": "16K",
+        "revision": "B",
+        "fw_version": "V1.5.7B",
+        "board_name": "zhinengpai-3dbs009s",
+        "stock_md5": "769c9b1068e9c6d71318a1c49b72208d",
+        "stock_size": 80371736,
+        "chitu_sha256": "759ff9fcc18863d1f7569eacdd034859d0f291390176c89bbc48e17dcf8ea16b",
+        "has_heater": 1,
+        "cpu_patch": 1,
+        "has_aa": 1,
+        "has_multiexpo": 1,
+        "cflag": "-DSGTAP_TARGET_S4U16K_REVB",
         "lcd_w": 15120,
         "lcd_h": 6230,
     },
@@ -63,14 +80,14 @@ TARGETS = [
     },
     {
         "id": "s4u12k_revB",
-        "label": "Saturn 4 Ultra 12K Rev B (V1.5.3B)",
+        "label": "Saturn 4 Ultra 12K Rev B (V1.5.4B)",
         "model": "12K",
         "revision": "B",
-        "fw_version": "V1.5.3B",
+        "fw_version": "V1.5.4B",
         "board_name": "zhinengpai-3ds006s",
-        "stock_md5": "ebb687338eac8230fda5edb4164245b9",
+        "stock_md5": "aefc7970734a940e05863824bade1987",
         "stock_size": 86212632,
-        "chitu_sha256": "0d2e3425b41689b0eabe49db5cd78999cd57be6e31e6ec1959a52200e6cecdb6",
+        "chitu_sha256": "c4e74ff8cb0ceb3ccdacdde03a910f0b6c349e6c67903ef93185919a237c1629",
         "has_heater": 0,
         "cpu_patch": 1,
         "has_aa": 1,
