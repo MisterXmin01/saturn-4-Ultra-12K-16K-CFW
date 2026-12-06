@@ -39,10 +39,10 @@ All supported printers share the same feature set (only the 16K has a built-in v
 
 | Printer & Board Revision | Stock FW | `cbd_board_name` | Stock `.bin` MD5 | Status |
 |---|---|---|---|---|
-| **Saturn 4 Ultra 16K (Rev A)** | `V1.5.9` | `zhinengpai-3dbs009` | `2fa5c763a49e565b963ec0cf87704762` | **Supported** (built-in vat heater) |
-| **Saturn 4 Ultra 12K (Rev B)** | `V1.5.3B` | `zhinengpai-3ds006s` | `ebb687338eac8230fda5edb4164245b9` | **Supported** (UV on FPGA PWM 0) |
-| **Saturn 4 Ultra 12K (Rev A)** | `V1.5.3` | `zhinengpai-3ds006` | `4d4c681251e0639aa9abee708ccb9b5c` | **Supported** (UV on SoC PWM0) |
-| **Saturn 4 Ultra 16K (Rev B)** | *(planned)* | *(TBD)* | *(TBD)* | **Planned** — [help add support](#adding-another-board-revision) |
+| **Saturn 4 Ultra 16K (Rev A)** | `V1.5.9` | `zhinengpai-3dbs009` | `2fa5c763a49e565b963ec0cf87704762` | **Supported** (built-in vat heater, SoC UV PWM0) |
+| **Saturn 4 Ultra 16K (Rev B)** | `V1.5.7B` | `zhinengpai-3dbs009s` | `769c9b1068e9c6d71318a1c49b72208d` | **Supported** (built-in vat heater, FPGA UV PWM 0) |
+| **Saturn 4 Ultra 12K (Rev A)** | `V1.5.3` | `zhinengpai-3ds006` | `4d4c681251e0639aa9abee708ccb9b5c` | **Supported** (SoC UV PWM0) |
+| **Saturn 4 Ultra 12K (Rev B)** | `V1.5.4B` | `zhinengpai-3ds006s` | `aefc7970734a940e05863824bade1987` | **Supported** (FPGA UV PWM 0) |
 
 > **Never cross-flash images between models or revisions!** For example, 12K Rev A drives the UV lamp on SoC PWM0 while 12K Rev B drives it on FPGA PWM 0 — flashing the wrong revision leaves the UV lamp off. Always build from **your own printer's** stock firmware.
 

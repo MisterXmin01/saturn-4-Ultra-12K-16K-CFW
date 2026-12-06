@@ -1,6 +1,6 @@
 # Project Status (`saturn-4-Ultra-12K-16K-CFW`)
 
-**Branch:** `main` (base commit `cce8bf4`) | **Mod version:** `8.48 RELEASE V1.1.3` (v1.2.0-dev features in progress)
+**Branch:** `main` | **Mod version:** `RELEASE V1.10`
 
 ## Supported Targets (Complete 4-Target Matrix)
 - **Active test build:** **12K Rev B (`s4u12k_revB`, stock `V1.5.4B`, `zhinengpai-3ds006s`)** — owner's printer, `VARIANT=normal` (FPGA UV PWM `hw_id=4`).
@@ -9,11 +9,11 @@
 - **16K Rev B (`s4u16k_revB`, `V1.5.7B`, `zhinengpai-3dbs009s`)** — supported (`CPU_PATCH=1`, `MULTIEXPO=1`, `HAS_HEATER=1`, FPGA UV PWM `hw_id=4`).
 
 ## Recently Completed
-- **Full 4-Target Support (`add-s4u16k-revb-and-12k-v154b`):** Added `s4u16k_revB` (`V1.5.7B`) with FPGA UV PWM duty readback (`SG_DSP_PWM_GET`), upgraded `s4u12k_revB` to `V1.5.4B`, moved all 16K signature tables into `sgaddr.h`, verified 906/906 words in `check_addrs.py` and full `build_mod.sh` builds.
-- **OpenSpec Workflow:** Initialized OpenSpec (`v2.3.0`) for Antigravity in `.agents/skills/`, configured `openspec/config.yaml`, and added automatic OpenSpec rules in `AGENTS.md`.
+- **Release `v1.10`:** Updated WebGUI version header to `V1.10`; tuned fresh-install default values (toggles remain OFF) for Dynamic Wait (`15g/1s`, switch L30, `10g/1s`), Tilt Speed (`N=30`, `20/90`, `50/144`, `90`, `144`), and Dynamic Tilt (`40°/110°`, base 30, geometry gate OFF); updated Windows CFW Builder for all 4 targets with older-stock-firmware OTA & Elegoo Download Center guidance.
+- **Full 4-Target Support (`04bb71a`):** Added `s4u16k_revB` (`V1.5.7B`) with FPGA UV PWM duty readback (`SG_DSP_PWM_GET`), upgraded `s4u12k_revB` to `V1.5.4B`, verified 906/906 words in `check_addrs.py`.
 - **Dynamic Wait & Dashboard (`cce8bf4`):** Saved Dynamic Wait N-layer settings in snapshots; added exposure tooltip and layer cycle time.
 - **Stability & Snapshots (`cc2df7d`):** Fixed fan PWM glitches, `fork()` mutex deadlock, negative-Z resin profiles, and settings snapshots.
-- **Tilt Control & Dynamic Tilt PoC (`0ef852b`, `ecdc392`, `1457955`):** Applied custom tilt speeds & Dynamic Lift in Fast mode (`T_PROFPTR`), added Dynamic Tilt PoC with unified 3-tab Tilt Control UI, fixed `D.h` summary/chart bug.
+- **Tilt Control & Dynamic Tilt PoC (`0ef852b`, `ecdc392`, `1457955`):** Applied custom tilt speeds & Dynamic Lift in Fast mode, added Dynamic Tilt PoC with unified 3-tab Tilt Control UI.
 - **Smart UV Fan PWM (`db3f4fa`):** Added 25 kHz ultrasonic Smart UV Fan PWM controller (OFF by default).
 
 ## Known Gaps (12K)

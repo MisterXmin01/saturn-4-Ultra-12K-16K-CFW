@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Saturn 4 Ultra CFW Builder — Standalone Windows GUI (CFW Dark Rounded Theme).
 
-Connects to an Elegoo Saturn 4 Ultra (12K Rev A / 12K Rev B / 16K Rev A) over LAN,
+Connects to an Elegoo Saturn 4 Ultra (12K Rev A / 12K Rev B / 16K Rev A / 16K Rev B) over LAN,
 probes its hardware revision, downloads & verifies the printer's cached stock
 ChituUpgrade.bin, applies the bundled customer-volume-only binary delta patch in
 pure Python (zero WSL / Linux / external tools needed), and optionally writes
 ChituUpgrade.bin to a FAT32 USB stick with full read-back MD5 verification.
 
-If an unsupported printer/firmware revision is detected (e.g., a future 16K Rev B),
-offers a one-click read-only stock firmware + board report dumper so users can
-share their firmware dump to request porting support.
+If an older stock firmware is detected on a supported printer, guides the user to
+update via OTA or Elegoo's Firmware Download Center. If an unknown revision is
+detected, offers a one-click read-only stock firmware + board report dumper so
+users can share their firmware dump to request porting support.
 """
 
 import os
@@ -20,6 +21,7 @@ import sys
 import tempfile
 import threading
 import time
+import webbrowser
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
@@ -268,8 +270,15 @@ class CFWBuilderApp(ctk.CTk):
         )
         self.lbl_details.pack(fill="x", padx=12, pady=(0, 10))
 
-        # Unsupported revision action bar (shown only when an unknown board/FW is detected)
+        # Unsupported / outdated revision action bar (shown only when firmware does not match)
         self.unsup_bar = ctk.CTkFrame(c1, fg_color="transparent")
+        self.btn_elegoo_fw = self._pill_btn(
+            self.unsup_bar,
+            "Open Elegoo Firmware Download Center",
+            self._on_open_elegoo_fw,
+            kind="warn",
+        )
+        self.btn_elegoo_fw.pack(side="left", padx=(0, 8))
         self.btn_dump_fw = self._pill_btn(
             self.unsup_bar,
             "Dump Stock Firmware & Report (for Porting)",
@@ -422,6 +431,7 @@ class CFWBuilderApp(ctk.CTk):
         self.btn_discover.configure(state=st)
         self.btn_local.configure(state=st)
         self.btn_usb_ref.configure(state=st)
+        self.btn_elegoo_fw.configure(state=st)
         self.btn_dump_fw.configure(state=st)
         self.btn_report.configure(state=st)
         self.btn_cancel.configure(state="normal" if (busy and cancellable) else "disabled")
@@ -495,6 +505,13 @@ class CFWBuilderApp(ctk.CTk):
                 self._q.put(("done", (on_done, (False, e))))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _on_open_elegoo_fw(self) -> None:
+        self._log(f"Opening Elegoo Firmware Download Center: {core.ELEGOO_FW_URL}")
+        try:
+            webbrowser.open(core.ELEGOO_FW_URL)
+        except Exception as e:
+            self._log(f"Could not open browser: {e}")
 
     def _open_folder(self, folder: str) -> None:
         try:
@@ -623,21 +640,67 @@ class CFWBuilderApp(ctk.CTk):
             else:
                 self.dot_printer.configure(text_color=WARN)
                 self.info_box.configure(fg_color=WARN_BG, border_color="#5e4a18")
-                reason = data["error"] or f"Unsupported board/firmware ({data['board'] or '?'} / {data['stock_version'] or '?'})."
-                self.lbl_status.configure(
-                    text=f"Unsupported revision detected: {reason}", text_color=WARN
-                )
-                self.lbl_details.configure(
-                    text=(
-                        f"Board: {data['board'] or 'unknown'}   Stock FW: {data['stock_version'] or 'unknown'}   "
-                        f"Cached stock image: {sz_mb}\n"
-                        "Click 'Dump Stock Firmware & Report' below to save the untouched stock image and board report so you can send them for porting support."
-                    ),
-                    text_color=INK2,
-                )
-                self.btn_dump_fw.configure(state="normal" if data.get("has_stock_cache") else "disabled")
-                self.unsup_bar.pack(fill="x", padx=16, pady=(0, 12))
-                self._log(f"Unsupported revision ({data['board'] or '?'} / {data['stock_version'] or '?'}) — ready to dump stock firmware for porting.")
+                bt = data.get("board_target")
+                mm = data.get("fw_mismatch", "")
+                if bt and mm == "older":
+                    self.lbl_status.configure(
+                        text=f"Older stock firmware detected: {data['stock_version'] or '?'} (latest required: {bt['stock_version']})",
+                        text_color=WARN,
+                    )
+                    self.lbl_details.configure(
+                        text=(
+                            f"Printer: {bt['label']}   Board: {data['board']}\n"
+                            f"Please update your printer to official Elegoo {bt['stock_version']} via OTA update on the printer screen, "
+                            f"or download the firmware from:\n{core.ELEGOO_FW_URL}"
+                        ),
+                        text_color=INK,
+                    )
+                    self.btn_elegoo_fw.pack_configure(side="left", padx=(0, 8))
+                    self.btn_dump_fw.pack_forget()
+                    self.btn_report.pack_configure(side="left")
+                    self.unsup_bar.pack(fill="x", padx=16, pady=(0, 12))
+                    self._log(
+                        f"Older stock firmware ({data['stock_version']}) on {bt['target_id']} — "
+                        f"update to {bt['stock_version']} via OTA or {core.ELEGOO_FW_URL}"
+                    )
+                elif bt:
+                    self.lbl_status.configure(
+                        text=f"Different stock firmware detected: {data['stock_version'] or '?'} (supported: {bt['stock_version']})",
+                        text_color=WARN,
+                    )
+                    self.lbl_details.configure(
+                        text=(
+                            f"Printer: {bt['label']}   Board: {data['board']}   Cached stock image: {sz_mb}\n"
+                            f"For {bt['stock_version']}, update via OTA or download from {core.ELEGOO_FW_URL}.\n"
+                            "If Elegoo released a newer firmware, click 'Dump Stock Firmware & Report' below to request porting support."
+                        ),
+                        text_color=INK2,
+                    )
+                    self.btn_elegoo_fw.pack_configure(side="left", padx=(0, 8))
+                    self.btn_dump_fw.configure(state="normal" if data.get("has_stock_cache") else "disabled")
+                    self.btn_dump_fw.pack_configure(side="left", padx=(0, 8))
+                    self.btn_report.pack_configure(side="left")
+                    self.unsup_bar.pack(fill="x", padx=16, pady=(0, 12))
+                    self._log(f"Firmware version mismatch on {bt['target_id']} ({data['stock_version']} vs {bt['stock_version']}).")
+                else:
+                    reason = data["error"] or f"Unsupported board/firmware ({data['board'] or '?'} / {data['stock_version'] or '?'})."
+                    self.lbl_status.configure(
+                        text=f"Unsupported revision detected: {reason}", text_color=WARN
+                    )
+                    self.lbl_details.configure(
+                        text=(
+                            f"Board: {data['board'] or 'unknown'}   Stock FW: {data['stock_version'] or 'unknown'}   "
+                            f"Cached stock image: {sz_mb}\n"
+                            "Click 'Dump Stock Firmware & Report' below to save the untouched stock image and board report so you can send them for porting support."
+                        ),
+                        text_color=INK2,
+                    )
+                    self.btn_elegoo_fw.pack_forget()
+                    self.btn_dump_fw.configure(state="normal" if data.get("has_stock_cache") else "disabled")
+                    self.btn_dump_fw.pack_configure(side="left", padx=(0, 8))
+                    self.btn_report.pack_configure(side="left")
+                    self.unsup_bar.pack(fill="x", padx=16, pady=(0, 12))
+                    self._log(f"Unsupported revision ({data['board'] or '?'} / {data['stock_version'] or '?'}) — ready to dump stock firmware for porting.")
             self._sync_action_buttons()
 
         self._run_bg(task, done)
@@ -692,16 +755,44 @@ class CFWBuilderApp(ctk.CTk):
             else:
                 self.dot_printer.configure(text_color=WARN)
                 self.info_box.configure(fg_color=WARN_BG, border_color="#5e4a18")
-                self.lbl_status.configure(
-                    text=f"Unrecognized stock firmware ({data['board'] or '?'} / {data['stock_version'] or '?'}).",
-                    text_color=WARN,
-                )
-                self.lbl_details.configure(
-                    text=f"MD5: {data['md5']}   Size: {data['size']:,} bytes\n"
-                    "Only verified stock images for supported revisions are accepted.",
-                    text_color=INK2,
-                )
-                self._log(f"Local stock image did not match any supported target (MD5 {data['md5']}).")
+                bt = data.get("board_target")
+                mm = data.get("fw_mismatch", "")
+                if bt and mm == "older":
+                    self.lbl_status.configure(
+                        text=f"Older stock firmware image: {data['stock_version'] or '?'} (latest required: {bt['stock_version']})",
+                        text_color=WARN,
+                    )
+                    self.lbl_details.configure(
+                        text=(
+                            f"Board: {data['board']} ({bt['label']})   MD5: {data['md5']}\n"
+                            f"Please update your printer to official Elegoo {bt['stock_version']} via OTA, "
+                            f"or download the latest firmware from:\n{core.ELEGOO_FW_URL}"
+                        ),
+                        text_color=INK,
+                    )
+                    self.btn_elegoo_fw.pack_configure(side="left", padx=(0, 8))
+                    self.btn_dump_fw.pack_forget()
+                    self.btn_report.pack_forget()
+                    self.unsup_bar.pack(fill="x", padx=16, pady=(0, 12))
+                    self._log(
+                        f"Local stock file is older ({data['stock_version']} vs {bt['stock_version']}) — "
+                        f"download latest from {core.ELEGOO_FW_URL}"
+                    )
+                else:
+                    self.lbl_status.configure(
+                        text=f"Unrecognized stock firmware ({data['board'] or '?'} / {data['stock_version'] or '?'}).",
+                        text_color=WARN,
+                    )
+                    self.lbl_details.configure(
+                        text=f"MD5: {data['md5']}   Size: {data['size']:,} bytes\n"
+                        f"Only verified latest stock images are accepted. Official downloads: {core.ELEGOO_FW_URL}",
+                        text_color=INK2,
+                    )
+                    self.btn_elegoo_fw.pack_configure(side="left", padx=(0, 8))
+                    self.btn_dump_fw.pack_forget()
+                    self.btn_report.pack_forget()
+                    self.unsup_bar.pack(fill="x", padx=16, pady=(0, 12))
+                    self._log(f"Local stock image did not match any supported target (MD5 {data['md5']}).")
             self._sync_action_buttons()
 
         self._run_bg(task, done)

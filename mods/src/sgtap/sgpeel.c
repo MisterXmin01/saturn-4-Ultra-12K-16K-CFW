@@ -124,13 +124,13 @@ static double sp_acos_deg(double x)
 static void sp_cfg_defaults(struct sp_cfg *c)
 {
     c->on = 0;
-    c->min_deg = 50;
+    c->min_deg = 40;
     c->base_deg = 110;
-    c->base_layers = 10;
+    c->base_layers = 30;
     c->win_deg = 12.0;
     c->grad_g = 6.0;
     c->band_g = 12.0;
-    c->use_vision = 1;
+    c->use_vision = 0;
 }
 
 static void sp_cfg_clamp(struct sp_cfg *c)

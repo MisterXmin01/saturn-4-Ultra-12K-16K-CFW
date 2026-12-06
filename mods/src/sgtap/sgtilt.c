@@ -76,6 +76,7 @@ typedef int (*t_move_fn)(int, int32_t, uint32_t, int);
 #define tp_sig tp_sig_target
 static int tp_ok;                      /* profile code verified (+ sgheat for state + saver) */
 static const double tp_stock[13] = {50, 36, 36, 36, 36, 0, 0, 72, 72, 72, 72, 0, 0};
+static const double tc_def[13]   = {30, 90, 90, 20, 90, 0, 0, 144, 144, 50, 144, 0, 0};
 static struct {
     int pending, layer;                /* a profile waiting for a safe moment */
     double v[13];                      /* N, A..Y */
@@ -860,7 +861,7 @@ static void dl_finish(const struct dl_fin *f)     /* no SPI lock held */
 #define SP_HIST 14
 
 static uint32_t xm_axis(double *dps);
-static struct sp_cfg sp_cfg = {0, 50, 110, 10, 12.0, 6.0, 12.0, 1};
+static struct sp_cfg sp_cfg = {0, 40, 110, 30, 12.0, 6.0, 12.0, 0};
 static struct sp_geom sp_cur_geom;
 static unsigned sp_geom_seq;
 static volatile int sp_short_pend;
@@ -1609,9 +1610,14 @@ static void tc_reconcile(void)
         if (access(fp, F_OK) == 0 || sl.active || !sgtilt_read(live) || !tp_valid(live))
             return;
         pthread_mutex_lock(&t_lock);
-        memcpy(tc_v, live, sizeof tc_v);
+        if (tc_same(live, tp_stock)) {
+            memcpy(tc_v, tc_def, sizeof tc_v);
+            tc_on = 0;
+        } else {
+            memcpy(tc_v, live, sizeof tc_v);
+            tc_on = 1;
+        }
         tc_have = 1;
-        tc_on = !tc_same(live, tp_stock);
         pthread_mutex_unlock(&t_lock);
         init = 1;
     }

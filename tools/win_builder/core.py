@@ -42,6 +42,7 @@ FOOTER_MAGIC = b"12345678"
 UBIFS_MAGIC = b"\x31\x18\x10\x06"
 SB_NODE = 6
 PROTECTED_SECTIONS = {"cis", "set_partition", "ipl", "ipl_cust", "uboot", "set_config"}
+ELEGOO_FW_URL = "https://wiki.elegoo.com/en/download-center/firmware/saturn"
 
 FATLOAD_RE = re.compile(
     r"(fatload usb 0 0x[0-9a-fA-F]+ \$\(UpgradeImage\) )(0x[0-9a-fA-F]+) (0x[0-9a-fA-F]+)"
@@ -164,6 +165,34 @@ def parse_script_header(data: bytes) -> tuple[str, str, str]:
     return script, (bm.group(1) if bm else ""), (vm.group(1) if vm else "")
 
 
+def parse_fw_version(ver: str) -> tuple[int, ...] | None:
+    """Parse version strings like 'V1.5.4B' or '1.5.9' into a comparable integer tuple."""
+    nums = re.findall(r"\d+", ver or "")
+    return tuple(int(x) for x in nums) if nums else None
+
+
+def find_board_target(board: str, manifest: dict | None) -> dict | None:
+    """Return the manifest target matching `board` (ignoring firmware version), if any."""
+    if not manifest or not board:
+        return None
+    for t in manifest.get("targets", []):
+        if t.get("board") == board:
+            return t
+    return None
+
+
+def classify_fw_mismatch(detected_ver: str, expected_ver: str) -> str:
+    """Classify version mismatch on a known board: 'older', 'newer', or 'different'."""
+    dv = parse_fw_version(detected_ver)
+    ev = parse_fw_version(expected_ver)
+    if dv and ev:
+        if dv < ev:
+            return "older"
+        if dv > ev:
+            return "newer"
+    return "different"
+
+
 def probe_printer(ip: str, manifest: dict | None = None, timeout: float = 6.0) -> dict:
     """Read-only probe of a printer at `ip` on port 3030."""
     ip = ip.strip()
@@ -182,6 +211,8 @@ def probe_printer(ip: str, manifest: dict | None = None, timeout: float = 6.0) -
         "cfw_build": "",
         "cfw_target": "",
         "matched_target": None,
+        "board_target": None,
+        "fw_mismatch": "",
         "sdcp_name": "",
         "sdcp_fw": "",
         "error": "",
@@ -233,15 +264,21 @@ def probe_printer(ip: str, manifest: dict | None = None, timeout: float = 6.0) -
 
     # Match against manifest targets (preliminary match by board + stock_version + size;
     # full MD5+SHA-256 verification happens after download)
-    if manifest and info["board"] and info["stock_version"]:
-        for t in manifest.get("targets", []):
-            if (
-                t["board"] == info["board"]
-                and t["stock_version"] == info["stock_version"]
-                and (info["stock_size"] is None or info["stock_size"] == t["stock_size"])
-            ):
-                info["matched_target"] = t
-                break
+    if manifest and info["board"]:
+        info["board_target"] = find_board_target(info["board"], manifest)
+        if info["stock_version"]:
+            for t in manifest.get("targets", []):
+                if (
+                    t["board"] == info["board"]
+                    and t["stock_version"] == info["stock_version"]
+                    and (info["stock_size"] is None or info["stock_size"] == t["stock_size"])
+                ):
+                    info["matched_target"] = t
+                    break
+        if info["matched_target"] is None and info["board_target"] is not None:
+            info["fw_mismatch"] = classify_fw_mismatch(
+                info["stock_version"], info["board_target"]["stock_version"]
+            )
 
     return info
 
@@ -346,6 +383,11 @@ def identify_stock_file(stock_path: str, manifest: dict, progress_cb=None) -> di
             matched = t
             break
 
+    board_target = find_board_target(board, manifest)
+    fw_mismatch = ""
+    if matched is None and board_target is not None:
+        fw_mismatch = classify_fw_mismatch(ver, board_target["stock_version"])
+
     return {
         "path": stock_path,
         "size": h["size"],
@@ -354,6 +396,8 @@ def identify_stock_file(stock_path: str, manifest: dict, progress_cb=None) -> di
         "board": board,
         "stock_version": ver,
         "matched_target": matched,
+        "board_target": board_target,
+        "fw_mismatch": fw_mismatch,
     }
 
 
