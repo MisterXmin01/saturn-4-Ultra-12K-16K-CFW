@@ -1,4 +1,4 @@
-Stock Elegoo Saturn 4 Ultra 16K OTA V1.5.9 (Saturn4Ultra_OTA/), recorded 2026-10-15
+Stock Elegoo Saturn 4 Ultra 16K Rev A OTA V1.5.9 (Saturn4Ultra_OTA/), recorded 2026-10-15
 md5:
 36ac00b63562d342d7826a352286582d  Saturn4Ultra_OTA/ChituFPGA.bin
 2fa5c763a49e565b963ec0cf87704762  Saturn4Ultra_OTA/ChituUpgrade.bin
@@ -8,3 +8,26 @@ f6a99d7d071e15523070b99cc328fed12ca9c94d3cdf7ec46c497e4ed5e25e56  Saturn4Ultra_O
 sizes:
 403464 Saturn4Ultra_OTA/ChituFPGA.bin
 80371736 Saturn4Ultra_OTA/ChituUpgrade.bin
+
+---
+Supported 4-target stock firmware identity matrix (verified by tools/targets.py):
+
+1. s4u16k_revA — Saturn 4 Ultra 16K Rev A (V1.5.9, zhinengpai-3dbs009)
+   ChituUpgrade.bin md5:    2fa5c763a49e565b963ec0cf87704762
+   ChituUpgrade.bin size:   80371736
+   resources/chitu sha256:  e91bd45a4688c3435235214064d36be2c24e02dd6fd56c2532f0ed772333f318
+
+2. s4u16k_revB — Saturn 4 Ultra 16K Rev B (V1.5.7B, zhinengpai-3dbs009s)
+   ChituUpgrade.bin md5:    769c9b1068e9c6d71318a1c49b72208d
+   ChituUpgrade.bin size:   80371736
+   resources/chitu sha256:  759ff9fcc18863d1f7569eacdd034859d0f291390176c89bbc48e17dcf8ea16b
+
+3. s4u12k_revA — Saturn 4 Ultra 12K Rev A (V1.5.3, zhinengpai-3ds006)
+   ChituUpgrade.bin md5:    4d4c681251e0639aa9abee708ccb9b5c
+   ChituUpgrade.bin size:   86212632
+   resources/chitu sha256:  3739edbc588d0cabe34ba29b901ce2fc56b34dec10e51c211d961639363a9c02
+
+4. s4u12k_revB — Saturn 4 Ultra 12K Rev B (V1.5.4B, zhinengpai-3ds006s)
+   ChituUpgrade.bin md5:    aefc7970734a940e05863824bade1987
+   ChituUpgrade.bin size:   86212632
+   resources/chitu sha256:  c4e74ff8cb0ceb3ccdacdde03a910f0b6c349e6c67903ef93185919a237c1629

@@ -1,8 +1,12 @@
 # Architecture
 
-Everything below is valid **only for stock firmware V1.5.9** (the app `chitu`, ARM EABI5 hard-float,
-stripped, ~2.9 MB). Addresses are virtual addresses of that binary (text base 0x10000 = file offset 0).
-The reverse-engineering notes in `docs/*.txt` hold the evidence for each fact.
+This fork supports **4 Saturn 4 Ultra hardware/firmware targets** (`16K Rev A V1.5.9`, `16K Rev B V1.5.7B`,
+`12K Rev A V1.5.3`, and `12K Rev B V1.5.4B`). Per-target virtual addresses, structure offsets, hardware flags,
+and code-word signature tables live in `mods/src/sgtap/sgaddr.h` (verified across all 4 `chitu` binaries by
+`tools/analysis/check_addrs.py`, 906/906 words). All `chitu` binaries are ARM EABI5 hard-float, stripped,
+text base `0x10000` = file offset 0.
+The reverse-engineering notes in `docs/*.txt` (including `docs/port_12k.txt` for 12K & Rev B differences)
+hold the evidence for each fact.
 
 ## The printer in one page
 * SoC SigmaStar SSC011A (Infinity2M), Linux 4.9, BusyBox. Storage: NAND with UBI volumes `rootfs`,
@@ -13,10 +17,13 @@ The reverse-engineering notes in `docs/*.txt` hold the evidence for each fact.
   `chitu` with `LD_PRELOAD=/customer/mod/libsgtap.so` (unless `sgtap_disable` exists), then `mod/hook.sh`.
 * Ports: 23 telnet (root, password from `mod/shadow`), 80 redirect to the dashboard, 3030 the app's own web
   server (serves the whole file system read-only, SDCP v3 websocket for status / print control / uploads),
-  8080 `sgwebd` (all writes of the mod), 554 RTSP camera.
-* The strain-gauge board talks to the SoC over a UART (`ttyS1`); the app polls it ~5 times per second. The
-  display board (LCD + UV) is driven over SPI, the tilt (X) motor is a TMC5130-like driver on SPI, Z is a
-  stepper (1/1600 mm per step).
+  8080 `sgwebd` (all writes of the mod), 8091 `sgcam` (fragmented MP4 relay), 554 RTSP camera.
+* Strain gauge: 16K uses an external MCU board over UART (`/dev/ttyS1`, ~5 Hz); 12K has no UART gauge board
+  and reads the CS1237 24-bit ADC directly via `/dev/cs1237_device` (`cs1237.ko`, 40 Hz, PGA 128, spike-filtered
+  at `|delta| > 200000`). The display board (LCD + UV) is driven over SPI (`15120x6230` on 16K, `11520x5120` on
+  12K), UV PWM is SoC `pwm0` (`hw_id=0`) on Rev A and FPGA PWM0 (`hw_id=4`, read via `SG_DSP_PWM_GET`) on Rev B.
+  The tilt (X) motor is a TMC5130/fq6630 driver on SPI, Z is a stepper (1/1600 mm per step). Vat resin heating
+  exists only on 16K (`SG_HAS_HEATER=1`; 12K has `SG_HAS_HEATER=0` with Z-axis Resin Mixing enabled).
 
 ## Update container and what is replaced
 `ChituUpgrade.bin` is a SigmaStar USB-upgrade container: a U-Boot script (<4 KB) plus chunks (payload + 8
@@ -31,17 +38,20 @@ the other files into one translation unit (static, no headers).
 
 | File | Responsibility |
 |---|---|
-| `sgtap.c` | LD_PRELOAD hooks, serial tap of the gauge line, fork / vfork safety, build switches |
+| `sgaddr.h` | per-target addresses, struct offsets, hardware capabilities (`16K Rev A/B`, `12K Rev A/B`), signature tables |
+| `sgtap.c` | LD_PRELOAD hooks (`open`/`read`/`write`/`termios`/`fork`, 64-bit `>2GB` upload fix), `/dev/ttyS1` (16K) or `/dev/cs1237_device` (12K) gauge tap, fork/vfork safety, build switches |
 | `sglog.c` | per-print CSV logger, app-log follower (print phases, sessions, alerts) |
 | `sgweb.c` | `live.json` feed (every 0.5 s), command intake from `sgwebd`, tare / auto-tare / k |
-| `sgheat.c` | resin heating (reads/writes the app's heater setting), plate move into the resin, Z axis access |
+| `sgheat.c` | vat resin heating (16K only, `SG_HAS_HEATER=1`), Z-axis resin mixing (16K & 12K), Z axis access |
 | `sgwait.c` | dynamic wait, wait & heat, tare in the wait, settings snapshot, the 20 Hz wait thread |
 | `sgexpo.c` | exposure time override per layer class (also armed before a job) |
-| `sgtilt.c`, `sgdl.c` | tilt speed profile, two-stage fix, Dynamic lift controller + passive peel watch, slow layers, X move; `sgdl.c` is pure logic (host-tested) |
+| `sgtilt.c`, `sgdl.c`, `sgpeel.c` | unified Tilt Control: custom tilt speeds (Normal + Fast mode via `T_PROFPTR`), two-stage fix, Dynamic Lift (`sgdl.c`), Dynamic Tilt (`sgpeel.c`: 3-mode Geometry Gate + force stability + `VMAX=0` braking), slow layers, X move (`sgdl.c` and `sgpeel.c` are pure C, host-tested) |
+| `sglayer.c` | SPI RLE layer stream tap producing live layer preview and print geometry (`cm2`, `ymin`, `ymax`, `zones`) for Dynamic Tilt |
+| `sgfan.c` | Smart UV Fan PWM controller (25 kHz ultrasonic, OFF by default) |
 | `sgzmon.c` | Z monitor: print height per layer from the Z step counter and the app's Z targets; `LEVELS.csv` (Z zero found by each job's levelling) |
 | `sgmach.c` | machine settings file (live struct + app saver), Flex Plate set |
 | `sgsys.c` | CPU / RAM / storage meters |
-| `sgspi.c`, `sgdisp.c`, `sgmx.c`, `sgmxmask.h` | display-board link (SPI tap), LCD image / fan / UV control, **Multi Exposure** (masking the layer stream per quadrant). `sgnoaa.c` holds stand-ins when built without `-DSGTAP_AA` |
+| `sgspi.c`, `sgdisp.c`, `sgmx.c`, `sgmxmask.h` | display-board link (SPI tap), LCD image / fan / UV control (Rev A SoC + Rev B FPGA `SG_DSP_PWM_GET`), **Multi Exposure** (masking the layer stream per quadrant for 16K & 12K). `sgnoaa.c` holds stand-ins when built without `-DSGTAP_AA` |
 
 ### How a patch is made safe
 1. A `*_sig[]` table lists code words at fixed addresses (for example `{0x7d17c, 0xeb01570b}`); the module
@@ -50,7 +60,7 @@ the other files into one translation unit (static, no headers).
    uses them (nothing is blocked, no app lock is taken, a wait can only get shorter).
 3. Every module has a kill-switch file (below) and a safe default (a failed check = do nothing).
 
-### Key structures (V1.5.9)
+### Key structures (V1.5.9 baseline — see `sgaddr.h` for 16K Rev B and 12K Rev A/B)
 * Print struct `P = *(uint32_t *)0x2eb6d8` (heap; **stays after a job** until the finished screen is dismissed):
   `+0x2ac` layer (0-based), `+0x30b` state (2 = wait after retract), `+0x30c` exposing flag, `+0x318` wait start
   (ms, CLOCK_MONOTONIC_RAW), `+0x338` exposure start, `+0x24c` exposure time (float ms), `+0x248` UV PWM (float),
@@ -67,7 +77,8 @@ the other files into one translation unit (static, no headers).
 * `sgwebd.tcl` (Jim Tcl) validates commands against a whitelist, keeps login sessions in memory (token header
   `X-SG-Token`, password = the root password), writes settings files and hands the commands to the library.
   `machlib.tcl` / `machguard.tcl` read, write and guard `machine_param_ref.bin` (22/23-byte header + JSON + CRC).
-* `stock_restore.sh` arms U-Boot's own recovery from the cached stock image (`EMMCUpgradeEnable`).
+* `stock_restore.sh` reads `/customer/mod/TARGET` (emitted by `tools/targets.py`), verifies the target-specific
+  cached stock image, and arms U-Boot's own recovery (`EMMCUpgradeEnable`).
 
 ## Settings and data files (`/media/mmcblk0p2/sglog/`)
 See the table at the end of `docs/user_manual.html` (WAIT, SETTINGS, profiles/, K, TILTCUSTOM, DYNLIFT, GSYNC,
@@ -76,5 +87,6 @@ to `live_backup_<date>/` by convention.
 
 ## Kill switches
 `touch /customer/mod/<name>` then restart / power-cycle: `sgtap_disable` (whole library), `sgwebd_disable`,
-`sgheat_disable`, `sgwait_disable`, `sgexpo_disable`, `sgzmon_disable`, `sgmx_disable`, `sgtilt_disable`,
-`sgmach_disable`, `machguard_disable`, `sguisleep_disable`. Job logging off: `touch /media/mmcblk0p2/sglog/DISABLE`.
+`sgcam_disable`, `sgheat_disable`, `sgwait_disable`, `sgexpo_disable`, `sgzmon_disable`, `sgmx_disable`,
+`sgtilt_disable`, `sgmach_disable`, `machguard_disable`, `sguisleep_disable`. Job logging off:
+`touch /media/mmcblk0p2/sglog/DISABLE`.

@@ -1,12 +1,13 @@
-PORT NOTES: Saturn 4 Ultra 12K (Rev A V1.5.3 & Rev B V1.5.3B) vs 16K (Rev A V1.5.9)
-====================================================================================
-Verified via static RE (arm-linux-gnueabihf-objdump) against:
-  - 16K Rev A: work/s4u16k_v159  (V1.5.9,  zhinengpai-3dbs009, chitu SHA-256 e91bd45a...)
-  - 12K Rev A: work/s4u12k_v153  (V1.5.3,  zhinengpai-3ds006,  chitu SHA-256 3739edbc...)
-  - 12K Rev B: work/s4u12k_v153B (V1.5.3B, zhinengpai-3ds006s, chitu SHA-256 0d2e3425...)
+PORT NOTES: Saturn 4 Ultra 4-Target Matrix (16K Rev A/B & 12K Rev A/B)
+======================================================================
+Verified via static RE (arm-linux-gnueabihf-objdump) against all 4 stock binaries:
+  - 16K Rev A: work/s4u16k_v159  (V1.5.9,  zhinengpai-3dbs009,  chitu SHA-256 e91bd45a...)
+  - 16K Rev B: work/s4u16k_v157B (V1.5.7B, zhinengpai-3dbs009s, chitu SHA-256 759ff9fc...)
+  - 12K Rev A: work/s4u12k_v153  (V1.5.3,  zhinengpai-3ds006,   chitu SHA-256 3739edbc...)
+  - 12K Rev B: work/s4u12k_v154B (V1.5.4B, zhinengpai-3ds006s,  chitu SHA-256 c4e74ff8...)
 
-Run `python3 tools/analysis/check_addrs.py` to re-verify 100% of all signature words across all
-three chitu binaries.
+Run `python3 tools/analysis/check_addrs.py` to re-verify 100% of all signature words (906/906)
+across all four chitu binaries.
 
 1. HARDWARE DIFFERENCES (12K vs 16K)
 ------------------------------------
@@ -24,9 +25,10 @@ three chitu binaries.
   * libsgtap taps /dev/cs1237_device passively via LD_PRELOAD open/open64 + read (n == 4 && r == 4)
     with the same 200000 spike filter.
 
-- VAT RESIN HEATER:
+- VAT RESIN HEATER & RESIN MIXING:
   * 12K has NO built-in vat heater (no tank_* machine fields, no heater device object).
-  * SG_HAS_HEATER = 0 disables sgheat / Wait & Heat / Flex Plate and reports "heat": null.
+  * SG_HAS_HEATER = 0 disables vat-heater control and Wait & Heat and reports "heat": null, while
+    Z-axis Resin Mixing (sgheat.c) and Flex Plate remain supported on 12K.
   * stock_restore.sh accepts "heat": null when HAS_HEATER=0 in /customer/mod/TARGET.
 
 - TILT MOVE (fq6630 / TMC5130):
@@ -49,27 +51,47 @@ three chitu binaries.
     12K Rev A and 12K Rev B.
 
 - CPU PATCH & RESIN MIXING:
-  * tools/patch_cpu.py supports all 3 targets (V1.5.9, V1.5.3, V1.5.3B): UI loop sleep (with live
-    SG_UISLEEP dashboard control), camera scan sleep, UDP poll sleep, and low-resin resume fix.
-  * Resin Mixing (sgheat.c Z-axis stirring) is enabled on 12K while vat-heater controls stay hidden
+  * tools/patch_cpu.py supports all 4 targets (16K V1.5.9, 16K V1.5.7B, 12K V1.5.3, 12K V1.5.4B):
+    UI loop sleep (with live SG_UISLEEP dashboard control), camera scan sleep, UDP poll sleep,
+    and low-resin resume fix.
+  * Resin Mixing (sgheat.c Z-axis stirring) is enabled on 12K while vat-heater controls stay disabled
     ("has_heater":0).
 
-2. HARDWARE DIFFERENCE BETWEEN 12K REV A (V1.5.3) AND 12K REV B (V1.5.3B)
--------------------------------------------------------------------------
+2. HARDWARE DIFFERENCE BETWEEN REV A AND REV B (BOTH 12K AND 16K)
+-----------------------------------------------------------------
 - UV LAMP PWM ROUTING:
   * pwm_set(hw_id, duty) routes hw_id <= 3 to SoC Linux sysfs PWM (/sys/class/pwm/pwmchip0/pwm<id>),
     and hw_id >= 4 to FPGA PWM (channel = hw_id - 4).
-  * Channel table entry for logical channel 3 (UV lamp):
-      - 12K Rev A (0x2d63fc): ch 3 -> hw_id = 0 (SoC PWM0)
-      - 12K Rev B (0x2d73fc): ch 3 -> hw_id = 4 (FPGA PWM 0)
+  * Logical channel 3 (UV lamp) routing:
+      - 16K Rev A (V1.5.9)  & 12K Rev A (V1.5.3):  ch 3 -> hw_id = 0 (SoC PWM0)
+      - 16K Rev B (V1.5.7B) & 12K Rev B (V1.5.4B): ch 3 -> hw_id = 4 (FPGA PWM 0)
   * Cross-flashing Rev A firmware onto a Rev B board causes the UV lamp to stay off.
-  * Rev B also adds power_off_detect_routine ("ELEGOO SATURN 4 Ultra V2", cbd_board_name=zhinengpai-3ds006s).
+  * On Rev B targets (both 16K V1.5.7B and 12K V1.5.4B), live UV duty cannot be read from SoC sysfs;
+    libsgtap reads it via chitu's internal pwm_get() (SG_DSP_PWM_GET in sgaddr.h).
+  * Rev B boards also add power_off_detect_routine (cbd_board_name=zhinengpai-3dbs009s on 16K Rev B,
+    zhinengpai-3ds006s on 12K Rev B).
 
-3. ADDRESS MAP (12K Rev A -> 12K Rev B)
----------------------------------------
+3. ADDRESS MAP NOTES (12K Rev A V1.5.3 -> 12K Rev B V1.5.4B)
+------------------------------------------------------------
 - Code before power_off_detect_routine (Z_MOVE 0x4f104, Z_STOP 0x4f0a0): delta = +0x0.
 - Code after power_off_detect_routine (SAVE_MACH, SAVE_UI, wait/expo clusters, RAMP, CS1237,
   UV, PWM, PSTATE_GET): exact uniform delta = +0xe8.
 - Global RAM (.data/.bss: SG_PPTR, SG_PSTATE, SG_MACH, SG_UI, SG_Z_PTR, SG_Z_ARMED, SG_T_PROF,
   SG_T_PROFPTR): exact uniform delta = +0x1000.
-- Print struct P offsets are identical between 12K Rev A and 12K Rev B (different from 16K V1.5.9).
+- Print struct P offsets are identical between 12K Rev A and 12K Rev B (different from 16K).
+
+4. FORK FEATURE ADDITIONS ACROSS ALL 4 TARGETS
+----------------------------------------------
+- Fast-mode custom tilt & Dynamic Lift: sgtilt.c redirects SG_T_PROFPTR so custom tilt speeds and
+  Dynamic Lift apply in both Normal and Fast print modes.
+- Live layer preview & geometry (sglayer.c): taps the SPI RLE layer stream (both 16K and 12K framing)
+  to compute preview image + lit area (cm2), Y bounds (ymin, ymax), and zone count.
+- Dynamic Tilt (sgpeel.c + sgtilt.c, released in v1.11): shortens release stroke (< 140 deg) via
+  smooth fq6630 VMAX=0 ramp braking and axis->cur_steps sync. Uses a 3-mode Geometry Gate
+  (Off / Multi-part zones >= 2 / Always), calibrated hinge curve with tunable scale (50-150%),
+  and sliding-window force stability + active-pull rebound guard (compatible with both 40 Hz CS1237
+  on 12K and 5 Hz UART on 16K).
+- Smart UV Fan (sgfan.c): 25 kHz ultrasonic PWM controller (OFF by default), reading UV LED temp
+  (SG_UV_TEMP) and driving SoC pwm1 via SG_DSP_PWM / SG_DSP_PWM_FREQ.
+- Large (>2 GB) file uploads: LD_PRELOAD 64-bit upload hook in sgtap.c prevents 32-bit overflow.
+- fork() safety fix: avoids mutex deadlock across chitu fork() calls.

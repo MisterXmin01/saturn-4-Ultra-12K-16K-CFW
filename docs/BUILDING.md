@@ -8,42 +8,63 @@ Linux or WSL2. `tools/setup_env.sh --check` reports what is missing, `tools/setu
 For the manual screenshots and dashboard tests you also need headless Chrome.
 
 ## 2. The stock firmware (not in this repository)
-Download the official **V1.5.9** package for the Saturn 4 Ultra 16K from Elegoo. The file used here is
-`Saturn4Ultra_OTA/ChituUpgrade.bin`, md5 `2fa5c763a49e565b963ec0cf87704762` (all checksums:
-`docs/stock_checksums.txt`). Place it at that path. **A different version will not work**: the library checks
-the machine code of V1.5.9 and the tools verify the container layout.
+Download the official Elegoo stock firmware matching your exact printer and board revision (all checksums:
+`docs/stock_checksums.txt`, full registry: `tools/targets.py`):
+
+| Target | Stock FW | `cbd_board_name` | Stock `.bin` MD5 | Unpacked `work/` dir |
+|---|---|---|---|---|
+| 16K Rev A | `V1.5.9` | `zhinengpai-3dbs009` | `2fa5c763a49e565b963ec0cf87704762` | `work/s4u16k_v159` |
+| 16K Rev B | `V1.5.7B` | `zhinengpai-3dbs009s` | `769c9b1068e9c6d71318a1c49b72208d` | `work/s4u16k_v157B` |
+| 12K Rev A | `V1.5.3` | `zhinengpai-3ds006` | `4d4c681251e0639aa9abee708ccb9b5c` | `work/s4u12k_v153` |
+| 12K Rev B | `V1.5.4B` | `zhinengpai-3ds006s` | `aefc7970734a940e05863824bade1987` | `work/s4u12k_v154B` |
+
+**Never cross-flash between printers or revisions**, and always unpack on native Linux/WSL ext4 (not `/mnt/c`
+NTFS, which breaks `rootfs` device nodes and `fakeroot` inode tracking):
 
 ```bash
-.venv/bin/python tools/unpack.py Saturn4Ultra_OTA/ChituUpgrade.bin work --extract-fs
+python3 tools/unpack.py work/s4u16k_v1.5.9.bin  work/s4u16k_v159  --extract-fs
+python3 tools/unpack.py work/s4u16k_v1.5.7B.bin work/s4u16k_v157B --extract-fs
+python3 tools/unpack.py work/s4u12k_v1.5.3.bin  work/s4u12k_v153  --extract-fs
+python3 tools/unpack.py work/s4u12k_v1.5.4B.bin work/s4u12k_v154B --extract-fs
 ```
-This creates `work/manifest.json`, `work/raw/*.bin` and `work/fs/<volume>/` (the stock `customer` volume
+This creates `<work>/manifest.json`, `<work>/raw/*.bin` and `<work>/fs/<volume>/` (the stock `customer` volume
 and `rootfs`, whose `lib/` is the glibc 2.28 the library is linked against).
-Sanity check (optional): `python3 tools/pack.py work out/check.bin` must reproduce the stock md5.
+Sanity checks (optional):
+* `python3 tools/pack.py <work> out/check.bin` must reproduce the stock md5.
+* `python3 tools/analysis/check_addrs.py` verifies all 906 signature words across all 4 unpacked `chitu` binaries.
 
 ## 3. Password
 ```bash
-tools/mkshadow.sh      # asks for a root password, writes mods/customer/mod/shadow (git-ignored)
+tools/mkshadow.sh work/s4u12k_v154B   # any unpacked work/<target> dir; writes mods/customer/mod/shadow (git-ignored)
 ```
 This is the telnet root password **and** the dashboard login. A flash always installs the password of the
 image, so build every image with the password you want.
 
 ## 4. Library only (fast loop)
 ```bash
-AA=1 tools/build_sgtap.sh        # -> build/sgtap/libsgtap.so and libsgtap.stripped.so (installed on the printer)
+WORK=work/s4u12k_v154B AA=1 tools/build_sgtap.sh   # -> build/sgtap/libsgtap.so and libsgtap.stripped.so
 ```
 Zero compiler warnings is the rule. The script also checks that no symbol needs a glibc newer than 2.28.
 
-## 5. Image
+## 5. Image (target auto-detected from `$WORK`)
 ```bash
-VARIANT=normal tools/build_mod.sh <number>_<name>_normal
+WORK=work/s4u16k_v159  VARIANT=normal tools/build_mod.sh <number>_<name>_16k_revA_normal
+WORK=work/s4u16k_v157B VARIANT=normal tools/build_mod.sh <number>_<name>_16k_revB_normal
+WORK=work/s4u12k_v153  VARIANT=normal tools/build_mod.sh <number>_<name>_12k_revA_normal
+WORK=work/s4u12k_v154B VARIANT=normal tools/build_mod.sh <number>_<name>_12k_revB_normal
 ```
+* `tools/targets.py` strictly verifies 5 identity fields (`chitu` SHA-256, stock MD5/size, `cbd_board_name`,
+  `#upgrade_bin_version`) and emits `/customer/mod/TARGET` plus the target compile flags (`-DSGTAP_TARGET_*`).
 * `VARIANT=normal` (everyday line, includes Multi Exposure) or `aa` (same code plus the experimental display tools).
-* Steps: copy the stock customer volume + the overlay `mods/customer/`, add the library, `mkfs.ubifs` with the stock
-  parameters, pack with `--only customer`, unpack the result again and diff it against what was built.
+* Steps: copy the stock customer volume + the overlay `mods/customer/`, add the library and `sgcam`, apply
+  `tools/patch_cpu.py` (all 4 targets), `mkfs.ubifs` with the stock parameters, pack with `--only customer`,
+  unpack the result again and diff it against what was built.
 * Output: `out/<name>/ChituUpgrade.bin` and `out/<name>/MD5SUMS`.
 * Optional switches: `RELEASE=1` (uses `mods/release/shadow`, a password file you create, instead of the dev password),
   `CPU_PATCH=0` (leave the stock busy loops of the UI thread), `CPU_UI_MS=<ms>`.
 * The image header shows `build <number> · mod <version>` taken from the name and `mods/customer/mod/VERSION`.
+* Windows users who only want to build a ready-to-flash image from their stock `.bin` can also use the standalone
+  **Saturn 4 Ultra CFW Builder** (`SGPATCH1` delta engine, see `README.md`).
 
 ## 6. Flash
 1. FAT32 USB stick with **no** `ChituUpgrade.bin` on it yet; copy the new one to its root.

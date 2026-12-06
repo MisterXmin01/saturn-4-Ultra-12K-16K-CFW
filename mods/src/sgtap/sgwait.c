@@ -75,7 +75,7 @@ static struct { int on; } wov = {0};
 #define WMIN2_FILE "WAIT2"
 /* user: two independent sets. SET 1 = card values (change wset.grad over wset.win) for layers 1 .. ng, SET 2 = (grad2 over win2) for the layers after ng;
  * ng = 0: set 2 for the whole print. The MINIMUM wait has its own N (n): min up to layer n, min2 after it. */
-static struct { double min2; int n; double grad2, win2; int ng; } wm2 = {1.0, 0, 10.0, 1.0, 30};
+static struct { double min2; int n; double grad2, win2; int ng; } wm2 = {1.0, 0, 3.0, 1.0, 20};
 
 
 static int w_ok;                       /* code verified */
@@ -88,7 +88,7 @@ static void sgzmon_idle(uint64_t now_ms);
 static void sgzmon_init(void);
 static void sgmx_init(void);                             /* sgmx.c (stand-in in sgnoaa.c) */
 static volatile pid_t w_pid;           /* process running the wait thread */
-static struct { int dw, wh, db, wt; double grad, win, min; } wset = {0, 0, 1, 0, 15.0, 1.0, 1.0};
+static struct { int dw, wh, db, wt; double grad, win, min; } wset = {0, 0, 1, 0, 10.0, 1.0, 1.0};
 static double wait_grad_for(int layer0)
 {
     return layer0 + 1 > wm2.ng ? wm2.grad2 : wset.grad;      /* layers 1 .. ng: the change value of the card (wset.grad), after ng: grad2; ng = 0: grad2 for the whole print */
@@ -476,8 +476,8 @@ static void sgset_cmd(const char *c, char *res, size_t len)
     wsnap_t ws;
     int n, dw, wh, db, wt, au, hp, tpre, tprint, tilt, slow, ui, ui_i, ui_p;
     int ext, gs_on = 0, gs_au = 1, gs_off = 0, ov, beep, ext2, zo = 0, t2 = 0, sen = 1, jl = 1, ext3 = 0, dlv[5] = {0, 2000, 1500, 20, 5}, tcon = 0, ext4_defaults = 0;
-    int ext5 = 0, fanv[7] = {0, 40, 100, 32, 42, 45, 1}, ext6 = 0, min2n = 0, ng = 30;
-    double g, w, m, tv[13], sv[6], peelv[8] = {0, 40, 110, 30, 12.0, 6.0, 12.0, 0}, min2 = 1.0, grad2 = 10.0, win2 = 1.0;
+    int ext5 = 0, fanv[7] = {0, 40, 100, 32, 42, 45, 1}, ext6 = 0, min2n = 0, ng = 20;
+    double g, w, m, tv[13], sv[6], peelv[8] = {0, 40, 110, 30, 12.0, 6.0, 12.0, 0}, min2 = 1.0, grad2 = 3.0, win2 = 1.0;
     if (!w_ok) {
         snprintf(res, len, "error: settings not available (unknown app version or disabled)");
         return;
@@ -581,7 +581,7 @@ static void sgset_cmd(const char *c, char *res, size_t len)
         }
     } else if (strncmp(c, "defaults", 8) == 0) {
         dw = 0; wh = 0; db = 1; wt = 0; au = 1;
-        g = 15.0; w = 1.0; m = 1.0;
+        g = 10.0; w = 1.0; m = 1.0;
         hp = 1; tpre = 30; tprint = 40;
         tilt = 0;                      /* the stored custom values stay: only the switch goes off (below) */
         sgtilt_stock(tv);
@@ -594,7 +594,7 @@ static void sgset_cmd(const char *c, char *res, size_t len)
         tcon = 0;                                                       /* custom tilt speeds off: the stock profile applies */
         ext4_defaults = 1;
         ext5 = 1;                                                       /* Smart UV Fan off + Dynamic Tilt off (defaults) */
-        ext6 = 1;                                                       /* WAIT2 defaults: min2=1.0, n2=0, grad2=10.0, win2=1.0, ng=30 */
+        ext6 = 1;                                                       /* WAIT2 defaults: min2=1.0, n2=0, grad2=3.0, win2=1.0, ng=20 */
     } else {
         snprintf(res, len, "error: bad settings command");
         return;

@@ -3,7 +3,7 @@
 ## Context & Token Optimization Rules (Mandatory)
 
 1. **Session handoff (`STATUS.md`):** Always read [`STATUS.md`](STATUS.md) at the start of every new session, and automatically update [`STATUS.md`](STATUS.md) on every commit or when finishing a task. **`STATUS.md` (max 80 lines) is the sole progress tracker between sessions** — trim old history to the last 3–5 milestones.
-2. **Do not scan restricted directories:** Never list, search, or scan `work/`, `build/`, `out/`, or `docs/` unless explicitly instructed by the user.
+2. **Do not scan binary/build directories & read `docs/` selectively:** Never list, search, or scan `work/`, `build/`, or `out/` unless explicitly instructed by the user. Use `docs/` as the shared architecture and reverse-engineering knowledge base — read specific relevant files on demand (e.g. `docs/ARCHITECTURE.md`, `docs/port_12k.txt`, or subsystem RE notes in `docs/*.txt`) and update `docs/` when adding new RE findings or architectural changes. Avoid reading `docs/manual_src.html` or `docs/user_manual.html` in full unless working on the user manual.
 3. **Never read `index.html` in full:** Never read the entire `mods/customer/mod/www/index.html` at once — always search for specific fragments (`grep`) and read only targeted line ranges.
 4. **No OpenSpec proposals/subtask folders:** Do **not** create any new OpenSpec proposals, change folders (`openspec/changes/`), spec directories, or subtask templates (`proposal.md`, `design.md`, `tasks.md`) for future features, fixes, or refactors.
    - The single high-level project plan lives in [`openspec/project-plan.md`](openspec/project-plan.md) (update it only when high-level architecture or roadmap invariants change).
@@ -22,7 +22,7 @@ Read [`CLAUDE.md`](CLAUDE.md) first for detailed rules, live-deploy procedures, 
 3. **Always verify MD5 on the USB stick:** U-Boot's `crccheck` is a no-op; compare the MD5 of `ChituUpgrade.bin` on the FAT32 stick with `out/<name>/MD5SUMS` before flashing.
 4. **No `fw_setenv`** anywhere except `mods/customer/mod/stock_restore.sh` (`EMMCUpgradeEnable` only).
 5. **Never commit secrets or Elegoo files:** Never commit `mods/customer/mod/shadow`, `mods/release/shadow`, passwords in any file/log, or Elegoo binaries (`work/`, `build/`, `out/`, `backups/`, `Saturn4Ultra_OTA/`, `ChituUpgrade*.bin`, `ChituFPGA.bin`).
-6. **Never cross-flash between printers or board revisions:** Never flash an image built for one board/firmware revision onto another (`zhinengpai-3dbs009` 16K Rev A, future 16K Rev B, `zhinengpai-3ds006` 12K Rev A, or `zhinengpai-3ds006s` 12K Rev B).
+6. **Never cross-flash between printers or board revisions:** Never flash an image built for one board/firmware revision onto another (`zhinengpai-3dbs009` 16K Rev A, `zhinengpai-3dbs009s` 16K Rev B, `zhinengpai-3ds006` 12K Rev A, or `zhinengpai-3ds006s` 12K Rev B).
 7. **Live printer actions require explicit user approval:** Back up replaced files first; after replacing `libsgtap.so`, perform a full **power cycle** (soft reboot causes a false strain-gauge self-check error).
 
 ---
@@ -39,21 +39,23 @@ board-report/        Read-only board/firmware survey script for comparing hardwa
 
 ### 1. Native C Layer (`mods/src/sgtap/`)
 * **`libsgtap.so`** (`sgtap.c` single translation unit `#include`-ing all modules): loaded via `LD_PRELOAD` into `/customer/resources/chitu`. Must stay `fork`/`vfork`-safe; worker threads are started from the writer tick, never at library init.
-  * `sgaddr.h` — Per-target address, offset, and hardware capability table (`SGTAP_TARGET_S4U16K_REVA`, `SGTAP_TARGET_S4U12K_REVA`, `SGTAP_TARGET_S4U12K_REVB`, ready for `SGTAP_TARGET_S4U16K_REVB`), auto-selected by `tools/targets.py` → `build_mod.sh` → `build_sgtap.sh` and verified by `tools/analysis/check_addrs.py`.
-  * `sgtap.c` — `LD_PRELOAD` hooks (`open`/`read`/`write`/`termios`/`fork`), serial tap on `/dev/ttyS1` (16K) or direct `/dev/cs1237_device` 24-bit ADC tap (12K, 40 Hz, spike-filtered at `|delta| > 200000`), build switches.
+  * `sgaddr.h` — Per-target address, offset, and hardware capability table (`SGTAP_TARGET_S4U16K_REVA`, `SGTAP_TARGET_S4U16K_REVB`, `SGTAP_TARGET_S4U12K_REVA`, `SGTAP_TARGET_S4U12K_REVB`), auto-selected by `tools/targets.py` → `build_mod.sh` → `build_sgtap.sh` and verified by `tools/analysis/check_addrs.py`.
+  * `sgtap.c` — `LD_PRELOAD` hooks (`open`/`read`/`write`/`termios`/`fork`, 64-bit `>2GB` upload fix), serial tap on `/dev/ttyS1` (16K) or direct `/dev/cs1237_device` 24-bit ADC tap (12K, 40 Hz, spike-filtered at `|delta| > 200000`), build switches.
   * `sglog.c` — Per-print CSV datalogger & app log follower (sessions, phases, alerts).
   * `sgweb.c` — Publishes `/tmp/sgweb/live.json` (every 0.5 s), ingests commands from `sgwebd`, tare/auto-tare/calibration `k`.
-  * `sgheat.c` — Vat resin heating & resin mixing (16K built-in heater only; Z-axis access).
+  * `sgheat.c` — Vat resin heating (16K built-in heater only) & Z-axis resin mixing (16K and 12K).
   * `sgwait.c` — Dynamic wait, Wait & Heat, wait-time tare, 20 Hz wait thread.
   * `sgexpo.c` — Manual exposure override per layer class.
-  * `sgtilt.c`, `sgdl.c` — Custom tilt speeds, two-stage fix, Dynamic Lift controller, slow layers, X move (`sgdl.c` is pure logic with host test `sgdltest.c`).
+  * `sgtilt.c`, `sgdl.c`, `sgpeel.c` — Custom tilt speeds (Normal + Fast mode via `T_PROFPTR`), two-stage fix, Dynamic Lift (`sgdl.c`), Dynamic Tilt (`sgpeel.c`: 3-mode Geometry Gate + force stability), slow layers, X move (`sgdl.c` and `sgpeel.c` are pure C with host tests `sgdltest.c`, `sgpeeltest.c`).
+  * `sglayer.c` — SPI RLE layer tap producing live layer preview and geometry metrics (`cm2`, `ymin`, `ymax`, `zones`) for Dynamic Tilt.
+  * `sgfan.c` — Smart UV Fan PWM controller (25 kHz ultrasonic, OFF by default).
   * `sgzmon.c` — Z-axis height monitor & `LEVELS.csv`.
   * `sgmach.c` — Live machine settings struct access & Flex Plate setup.
   * `sgsys.c` — CPU / RAM / storage telemetry.
   * `sgspi.c`, `sgdisp.c`, `sgmx.c`, `sgmxmask.h` — Display/FPGA SPI tap, LCD/fan/UV control, Multi Exposure quadrant masking (compiled with `AA=1` / `-DSGTAP_AA`; replaced by `sgnoaa.c` stubs when `AA=0`).
   * Safety pattern: every memory-patching module validates fixed `*_sig[]` machine-code words at startup and disables itself if any word differs or if `/customer/mod/<module>_disable` exists.
 * **`sgcam`** (`sgcam.c`): standalone executable relaying the app's RTSP server (`127.0.0.1:554`) to fragmented MP4 over HTTP (`:8091`), single viewer, idle-by-default.
-* **Tests:** Host tests (`sgdltest.c`, `sgmxtest.c`, `sgwtest.c`) and on-printer pty/hardware tests (`sgtest.c`, `sglogtest.c`, `sgspitest.c`, `sgdisptest.c`).
+* **Tests:** Host tests (`sgdltest.c`, `sgpeeltest.c`, `sgmxtest.c`, `sgwtest.c`) and on-printer pty/hardware tests (`sgtest.c`, `sglogtest.c`, `sgspitest.c`, `sgdisptest.c`).
 
 ### 2. Customer Volume Overlay (`mods/customer/`)
 * `app0.sh` — Runs `machguard.tcl` (max 3 s), launches `chitu` with `LD_PRELOAD=/customer/mod/libsgtap.so` (unless `sgtap_disable` exists), then starts `mod/hook.sh`.
@@ -65,10 +67,10 @@ board-report/        Read-only board/firmware survey script for comparing hardwa
 * `mod/VERSION` — Mod version string displayed in the dashboard header.
 
 ### 3. Build, Pack & RE Tooling (`tools/`)
-* `targets.py` — Multi-target registry (`s4u16k_revA`, `s4u12k_revA`, `s4u12k_revB`, ready for `s4u16k_revB`) and strict 5-field auto-detector (`chitu` SHA-256, `manifest.json` MD5/size, `script.txt` `cbd_board_name` + `#upgrade_bin_version`). Emits shell config and `/customer/mod/TARGET`.
+* `targets.py` — Multi-target registry (`s4u16k_revA`, `s4u16k_revB`, `s4u12k_revA`, `s4u12k_revB`) and strict 5-field auto-detector (`chitu` SHA-256, `manifest.json` MD5/size, `script.txt` `cbd_board_name` + `#upgrade_bin_version`). Emits shell config and `/customer/mod/TARGET`.
 * `unpack.py` — Splits `ChituUpgrade.bin`, checks chunk CRCs, writes `manifest.json`, `script.txt`, `raw/*.bin`, and extracts UBIFS volumes under `fakeroot` (`--extract-fs`).
 * `build_sgtap.sh`, `build_sgcam.sh` — Cross-compile ARM binaries against `$WORK/fs/rootfs/lib` (glibc 2.28) and reject any symbol newer than `GLIBC_2.28` or unversioned undefined symbols.
-* `patch_cpu.py` — Binary-patches V1.5.9 `chitu` busy loops (UI sleep, camera scan, UDP poll) and low-resin resume bug. Strictly verifies stock V1.5.9 SHA-256 (`e91bd45a...`).
+* `patch_cpu.py` — Binary-patches `chitu` busy loops (UI sleep, camera scan, UDP poll) and low-resin resume bug across all 4 supported stock `chitu` SHA-256 hashes.
 * `build_volume.py` — Builds `customer.ubifs` using exact superblock parameters from `raw/customer.bin` (fails if `fmt_version` or parameters mismatch).
 * `pack.py` — Repacks `ChituUpgrade.bin` with `--only customer --replace customer=...` while blocking boot-critical chunks.
 * `build_mod.sh` — End-to-end build + re-unpack verification (`compare_fs.sh`) + `MD5SUMS` generation.
@@ -117,11 +119,11 @@ WORK=work/s4u12k_v153  VARIANT=normal tools/build_mod.sh <n>_<name>_12k_revA_nor
 * **12K Rev A (`s4u12k_revA`, `V1.5.3`) & 12K Rev B (`s4u12k_revB`, `V1.5.4B`):**
   * Auto-sets `TARGET_CFLAG` (`-DSGTAP_TARGET_S4U12K_REVA` / `-DSGTAP_TARGET_S4U12K_REVB`), `CPU_PATCH=1`, `MULTIEXPO=1` (`AA=1`), `HAS_HEATER=0`, and target-specific `STOCK_VERSION`/`STOCK_MD5`/`STOCK_SIZE` in `/customer/mod/TARGET` (read by `stock_restore.sh` and `sgwebd.tcl`).
   * Verify all 906 signature words across all 4 binaries with `python3 tools/analysis/check_addrs.py`.
-  * **Hardware differences & remaining 12K porting items (see `docs/port_12k.txt`):**
-    * **No built-in vat heater** on 12K (`SG_HAS_HEATER=0`; `sgheat`, Wait & Heat, and Flex Plate stay off; dashboard still needs UI cleanup to hide unused heating cards).
-    * **UV PWM routing differs between Rev A and Rev B:** Rev A drives UV on SoC PWM0 (`hw_id=0`), Rev B drives UV on FPGA PWM 0 (`hw_id=4`) — never cross-flash.
-    * **Tilt (`sgtilt.c`):** 12K `tilt move` writes TMC5130 ramp registers on every move (`SG_TILT_PORTED=0` until rewritten for 12K).
-    * **Display geometry & CPU patch:** 12K LCD (`11520×5120`) SPI/FPGA stream (`sgmxmask.h`) and 12K `patch_cpu.py` are not ported yet.
+  * **12K hardware notes (see [`docs/port_12k.txt`](docs/port_12k.txt)):**
+    * **No built-in vat heater** on 12K (`SG_HAS_HEATER=0`; `sgheat` heater control and Wait & Heat stay off while Z-axis Resin Mixing remains enabled; dashboard still needs UI cleanup to hide unused heating cards).
+    * **Strain gauge:** 12K uses `/dev/cs1237_device` (`cs1237.ko`, 40 Hz, PGA 128, spike-filtered at `|delta| > 200000`) instead of `/dev/ttyS1`.
+    * **UV PWM routing differs between Rev A and Rev B:** Rev A drives UV on SoC PWM0 (`hw_id=0`), Rev B drives UV on FPGA PWM 0 (`hw_id=4`, read via `SG_DSP_PWM_GET`) — never cross-flash.
+    * **Full feature parity:** Tilt (`sgtilt.c`/`sgdl.c`/`sgpeel.c`), 12K display/SPI (`11520×5120`, `sglayer.c`, `sgmx.c`, `sgdisp.c`), `sgfan.c`, and `patch_cpu.py` are all ported to both 12K Rev A and 12K Rev B.
     * **Volume space:** Stock 12K `customer` volume (`0x2245000`, ~35.9 MB) is ~5.8 MB larger than 16K (`0x1cb3000`, ~30.1 MB), leaving ~2.4–3.9 MB free within the `0x2600000` (38 MiB, 305 LEBs) UBI limit.
 
 ### Common Build Flags
@@ -140,5 +142,5 @@ WORK=work/s4u12k_v153  VARIANT=normal tools/build_mod.sh <n>_<name>_12k_revA_nor
   * Compiler warnings must stay at zero.
 * **NAND & UBIFS:** Identical UBI partition layout on both printers (`rootfs` `0x2C00000`, `miservice` `0xC00000`, `customer` `0x2600000`, `appconfigs` `0x400000`, `parameter` `0x400000`). UBIFS parameters: LEB `126976`, min I/O `2048`, **`fmt_version` 4** (kernel 4.9 cannot mount format 5).
 * **eMMC partitions:** `mmcblk0p1` (machine/UI params, cached stock image, Wi-Fi), `mmcblk0p2` (app logs `log1`/`log2`, mod data in `/media/mmcblk0p2/sglog/`), `mmcblk0p3` (print files).
-* **Interfaces & Ports:** Strain gauge UART (`ttyS1`), FPGA/display & tilt driver (SPI), Z stepper (`1/1600 mm/step`); ports `23` (telnet), `80` (redirect), `554` (RTSP camera), `3030` (`chitu` read-only HTTP + SDCP v3 WebSocket), `8080` (`sgwebd.tcl` writes), `8091` (`sgcam` MP4 relay).
+* **Interfaces & Ports:** Strain gauge UART `/dev/ttyS1` (16K) or direct ADC `/dev/cs1237_device` (12K), FPGA/display & tilt driver (SPI), Z stepper (`1/1600 mm/step`); ports `23` (telnet), `80` (redirect), `554` (RTSP camera), `3030` (`chitu` read-only HTTP + SDCP v3 WebSocket), `8080` (`sgwebd.tcl` writes), `8091` (`sgcam` MP4 relay).
 * **Kill switches:** `touch /customer/mod/<name>` + power cycle/restart (`sgtap_disable`, `sgwebd_disable`, `sgcam_disable`, `sgheat_disable`, `sgwait_disable`, `sgexpo_disable`, `sgzmon_disable`, `sgmx_disable`, `sgtilt_disable`, `sgmach_disable`, `machguard_disable`, `sguisleep_disable`).
