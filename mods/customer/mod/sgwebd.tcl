@@ -629,8 +629,8 @@ proc handle {c method path query host body origin} {
                 if {$fpct < 20 || $fpct > 100} { return [err $c 400 "bad command"] }
             } elseif {[regexp {^fan test ([0-9]{1,3})$} $cmd -> fpct]} {
                 if {$fpct < 0 || $fpct > 100} { return [err $c 400 "bad command"] }
-            } elseif {[regexp {^peel set ([01]) ([0-9]{2,3}) ([0-9]{2,3}) ([0-9]{1,2}) ([0-9]{1,2}(\.[0-9])?) ([0-9]{1,2}(\.[0-9])?) ([0-9]{1,2}(\.[0-9])?) ([01])$} $cmd -> pon pmin pbase pbl pwin - pgrad - pband - pvis]} {
-                if {$pmin < 40 || $pmin > 130 || $pbase < 60 || $pbase > 140 || $pbase < $pmin || $pbl < 0 || $pbl > 50 || $pwin < 6 || $pwin > 30 || $pgrad < 1 || $pgrad > 30 || $pband < 3 || $pband > 60 || $pband < $pgrad} { return [err $c 400 "bad command"] }
+            } elseif {[regexp {^peel set ([01]) ([0-9]{2,3}) ([0-9]{2,3}) ([0-9]{1,2}) ([0-9]{1,2}(\.[0-9])?) ([0-9]{1,2}(\.[0-9])?) ([0-9]{1,2}(\.[0-9])?) ([012])( ([0-9]{2,3}))?$} $cmd -> pon pmin pbase pbl pwin - pgrad - pband - pvis - pgpct]} {
+                if {$pmin < 40 || $pmin > 130 || $pbase < 60 || $pbase > 140 || $pbase < $pmin || $pbl < 0 || $pbl > 50 || $pwin < 6 || $pwin > 30 || $pgrad < 1 || $pgrad > 30 || $pband < 3 || $pband > 60 || $pband < $pgrad || ($pgpct ne "" && ($pgpct < 50 || $pgpct > 150))} { return [err $c 400 "bad command"] }
             } elseif {[regexp {^settings (save|restore) (.+)$} $cmd -> - pn]} {
                 if {![valid_profile $pn]} { return [err $c 400 "bad profile name"] }
             } elseif {[regexp {^waitmin2 ([0-9]+\.?[0-9]*) ([0-9]{1,5})( ([0-9]+\.?[0-9]*))?( ([0-9]+\.?[0-9]*))?( ([0-9]{1,5}))?$} $cmd -> m2 m2n - g2 - w2 - ng2]} {

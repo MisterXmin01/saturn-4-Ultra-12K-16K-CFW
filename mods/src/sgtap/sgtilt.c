@@ -861,7 +861,7 @@ static void dl_finish(const struct dl_fin *f)     /* no SPI lock held */
 #define SP_HIST 14
 
 static uint32_t xm_axis(double *dps);
-static struct sp_cfg sp_cfg = {0, 40, 110, 30, 12.0, 6.0, 12.0, 0};
+static struct sp_cfg sp_cfg = {0, 40, 110, 30, 12.0, 6.0, 12.0, 0, 100};
 static struct sp_geom sp_cur_geom;
 static unsigned sp_geom_seq;
 static volatile int sp_short_pend;
@@ -914,11 +914,12 @@ static void sp_latch_geom(int force)
 static void sp_load(void)
 {
     char path[160], buf[128];
-    double v[8];
+    double v[9];
+    int n;
     struct sp_cfg c;
     sp_cfg_defaults(&c);
     snprintf(path, sizeof path, "%s/%s", sg_csvdir, SP_FILE);
-    if (read_small(path, buf, sizeof buf) >= 0 && parse_nums(buf, v, 8) == 8) {
+    if (read_small(path, buf, sizeof buf) >= 0 && ((n = parse_nums(buf, v, 9)) == 8 || n == 9)) {
         c.on = (int)v[0];
         c.min_deg = (int)v[1];
         c.base_deg = (int)v[2];
@@ -926,7 +927,8 @@ static void sp_load(void)
         c.win_deg = v[4];
         c.grad_g = v[5];
         c.band_g = v[6];
-        c.use_vision = (int)v[7];
+        c.vis_mode = (int)v[7];
+        c.geom_pct = n == 9 ? (int)v[8] : 100;
         sp_cfg_clamp(&c);
     }
     pthread_mutex_lock(&t_lock);
@@ -941,9 +943,9 @@ static void sp_save(const struct sp_cfg *c)
     snprintf(path, sizeof path, "%s/%s", sg_csvdir, SP_FILE);
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
     mkdir(sg_csvdir, 0755);
-    n = snprintf(line, sizeof line, "%d %d %d %d %.1f %.1f %.1f %d\n",
+    n = snprintf(line, sizeof line, "%d %d %d %d %.1f %.1f %.1f %d %d\n",
                  c->on, c->min_deg, c->base_deg, c->base_layers,
-                 c->win_deg, c->grad_g, c->band_g, c->use_vision);
+                 c->win_deg, c->grad_g, c->band_g, c->vis_mode, c->geom_pct);
     fd = real_open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0)
         return;
@@ -1132,15 +1134,17 @@ static void sp_finish(const struct sp_fin *f)   /* no SPI lock held */
 
 static void sgtilt_peel_cmd(const char *c, char *res, size_t len)
 {
-    double v[8];
+    double v[9];
+    int n;
     struct sp_cfg nc;
     if (!t_ok || !h_ok || access(SP_DIS, F_OK) == 0) {
-        snprintf(res, len, "error: Smart Peel unavailable");
+        snprintf(res, len, "error: Dynamic Tilt unavailable");
         return;
     }
     if (strncmp(c, "set ", 4) == 0) {
-        if (parse_nums(c + 4, v, 8) != 8) {
-            snprintf(res, len, "error: peel set needs 8 values");
+        n = parse_nums(c + 4, v, 9);
+        if (n != 8 && n != 9) {
+            snprintf(res, len, "error: peel set needs 8 or 9 values");
             return;
         }
         nc.on = (int)v[0];
@@ -1150,15 +1154,16 @@ static void sgtilt_peel_cmd(const char *c, char *res, size_t len)
         nc.win_deg = v[4];
         nc.grad_g = v[5];
         nc.band_g = v[6];
-        nc.use_vision = (int)v[7];
-        sp_cfg_clamp(&nc);
+        nc.vis_mode = (int)v[7];
         pthread_mutex_lock(&t_lock);
+        nc.geom_pct = n == 9 ? (int)v[8] : sp_cfg.geom_pct;
+        sp_cfg_clamp(&nc);
         sp_cfg = nc;
         pthread_mutex_unlock(&t_lock);
         sp_save(&nc);
-        snprintf(res, len, "ok: Smart Peel %s (min %d, base %d x%d, win %.0f deg, grad %.1f g, vis %d)",
+        snprintf(res, len, "ok: Dynamic Tilt %s (min %d, base %d x%d, win %.0f deg, grad %.1f g, vis %d, gpct %d%%)",
                  nc.on ? "on" : "off", nc.min_deg, nc.base_deg, nc.base_layers,
-                 nc.win_deg, nc.grad_g, nc.use_vision);
+                 nc.win_deg, nc.grad_g, nc.vis_mode, nc.geom_pct);
     } else {
         snprintf(res, len, "error: unknown peel command");
     }
@@ -1174,7 +1179,7 @@ static void sgtilt_peel_get(double v[8])
     v[4] = sp_cfg.win_deg;
     v[5] = sp_cfg.grad_g;
     v[6] = sp_cfg.band_g;
-    v[7] = sp_cfg.use_vision;
+    v[7] = sp_cfg.vis_mode;
     pthread_mutex_unlock(&t_lock);
 }
 
@@ -1191,9 +1196,9 @@ static int sgtilt_peel_json(char *buf, size_t len)
     ssum = sp_saved_sum;
     n = snprintf(buf, len,
                  ",\"peel\":{\"ok\":%d,\"on\":%d,\"min\":%d,\"base\":%d,\"bl\":%d,"
-                 "\"win\":%.1f,\"grad\":%.1f,\"band\":%.1f,\"vis\":%d,\"sn\":%d,\"sav\":%.1f,\"h\":[",
+                 "\"win\":%.1f,\"grad\":%.1f,\"band\":%.1f,\"vis\":%d,\"gpct\":%d,\"sn\":%d,\"sav\":%.1f,\"h\":[",
                  ok, c.on, c.min_deg, c.base_deg, c.base_layers,
-                 c.win_deg, c.grad_g, c.band_g, c.use_vision, sn, sn > 0 ? ssum / sn : 0.0);
+                 c.win_deg, c.grad_g, c.band_g, c.vis_mode, c.geom_pct, sn, sn > 0 ? ssum / sn : 0.0);
     for (int i = 0; i < nh && n < (int)len - 80; i++) {
         n += snprintf(buf + n, len - (size_t)n, "%s[%d,%d,%d,%.1f,%.1f,%.1f,%.2f,%.2f,%d]",
                       i ? "," : "", sp_hist[i].layer, sp_hist[i].active, sp_hist[i].shortened,

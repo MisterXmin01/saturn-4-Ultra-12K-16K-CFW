@@ -12,8 +12,9 @@
  *        - ymax_frac in [0, 1] = rear-most lit row (closest to the vat hinge, peels LAST).
  *        - area_cm2 = lit cross-section area of the cured layer.
  *        - Computes theta_geom via eccentric crank cosine law (1 - cos(theta)) / (1 - cos(140 deg))
- *          scaled by hinge lever arm (1 - 0.72 * ymax_frac).
- *        - Hard rule: never allows stopping before max(cfg.min_deg, theta_geom + 0.5 * win_deg),
+ *          scaled by hinge lever arm (1 - 0.68 * ymax_frac) and user-tunable geom_pct (50..150%).
+ *        - Three modes (vis_mode): 0 = Off, 1 = Multi-part only (zones >= 2 or no image), 2 = Always.
+ *        - When active for the layer, never allows stopping before max(cfg.min_deg, theta_geom),
  *          preventing multi-part false stops when a front part peels before a rear hinge-side part.
  *   2. Force-stability feedback (Dynamic Wait style, immune to buoyancy offset and thermal drift):
  *        - Maintains sliding window of the last cfg.win_deg degrees of tilt (default 12 deg).
@@ -54,7 +55,8 @@ struct sp_cfg {
     double win_deg;    /* sliding follow-through window in degrees (6..30, default 12.0) */
     double grad_g;     /* max |slope * win_deg| in grams (1..30, default 6.0) */
     double band_g;     /* max (max - min) in window in grams (3..60, default 12.0) */
-    int use_vision;    /* 1 = use sglayer.c geometry gate (default 1), 0 = force-only + min_deg */
+    int vis_mode;      /* 0 = off, 1 = multi-part only (zones >= 2), 2 = always */
+    int geom_pct;      /* geometry gate scale in % (50..150, default 100) */
 };
 
 struct sp_geom {
@@ -130,7 +132,8 @@ static void sp_cfg_defaults(struct sp_cfg *c)
     c->win_deg = 12.0;
     c->grad_g = 6.0;
     c->band_g = 12.0;
-    c->use_vision = 0;
+    c->vis_mode = 0;
+    c->geom_pct = 100;
 }
 
 static void sp_cfg_clamp(struct sp_cfg *c)
@@ -150,13 +153,16 @@ static void sp_cfg_clamp(struct sp_cfg *c)
     if (c->band_g < 3.0) c->band_g = 3.0;
     if (c->band_g > 60.0) c->band_g = 60.0;
     if (c->band_g < c->grad_g) c->band_g = c->grad_g;
-    c->use_vision = c->use_vision ? 1 : 0;
+    if (c->vis_mode < 0) c->vis_mode = 0;
+    if (c->vis_mode > 2) c->vis_mode = 2;
+    if (c->geom_pct < 50) c->geom_pct = 50;
+    if (c->geom_pct > 150) c->geom_pct = 150;
 }
 
 /* Geometry-based minimum crank angle (deg) from layer image (hinge at ymax = 1.0) */
-static double sp_geom_angle(const struct sp_geom *gm)
+static double sp_geom_angle(const struct sp_geom *gm, int geom_pct)
 {
-    double ymax, cm2, lever, d_part, d_need, c;
+    double ymax, cm2, lever, d_part, d_need, c, scale;
     if (!gm || !gm->valid)
         return 128.0;                  /* conservative fallback when no layer image is available */
     if (gm->cm2 <= 0.001)
@@ -165,11 +171,12 @@ static double sp_geom_angle(const struct sp_geom *gm)
     if (ymax < 0.0) ymax = 0.0;
     if (ymax > 1.0) ymax = 1.0;
     cm2 = gm->cm2 < 0.0 ? 0.0 : gm->cm2;
-    lever = 1.0 - 0.72 * ymax;         /* 1.00 at front dropping edge -> 0.28 at rear hinge */
+    scale = (geom_pct >= 50 && geom_pct <= 150) ? (double)geom_pct / 100.0 : 1.0;
+    lever = 1.0 - 0.68 * ymax;         /* 1.00 at front dropping edge -> 0.32 at rear hinge */
     {
-        double area_f = sp_sqrt(cm2 / 50.0);
+        double area_f = sp_sqrt(cm2 / 60.0);
         if (area_f > 1.0) area_f = 1.0;
-        d_part = 0.14 + 0.18 * area_f; /* normalized peel clearance + FEP tenting allowance */
+        d_part = (0.08 + 0.18 * area_f) * scale; /* calibrated peel clearance + FEP tenting */
     }
     d_need = d_part / lever;
     if (d_need >= 0.96)
@@ -178,23 +185,31 @@ static double sp_geom_angle(const struct sp_geom *gm)
     return sp_acos_deg(c);
 }
 
+static int sp_vis_active(const struct sp_cfg *cfg, const struct sp_geom *gm)
+{
+    if (cfg->vis_mode == 2)
+        return 1;
+    if (cfg->vis_mode == 1)
+        return (!gm || !gm->valid || gm->zones >= 2) ? 1 : 0;
+    return 0;
+}
+
 static void sp_det_start(struct sp_det *d, const struct sp_cfg *cfg,
                          const struct sp_geom *gm, int layer1,
                          double base_raw, double k)
 {
     double gate, gdeg;
+    int vact;
     memset(d, 0, sizeof *d);
     d->base_raw = base_raw;
     d->k = k > 0.0 ? k : 100.33;
-    gdeg = sp_geom_angle(gm);
+    gdeg = sp_geom_angle(gm, cfg->geom_pct);
+    vact = sp_vis_active(cfg, gm);
     d->geom_deg = gdeg;
-    d->vfast_gate = cfg->use_vision ? gdeg : 0.0;
+    d->vfast_gate = vact ? gdeg : 0.0;
     gate = (double)cfg->min_deg;
-    if (cfg->use_vision) {
-        double vgate = gdeg + 0.5 * cfg->win_deg;
-        if (vgate > gate)
-            gate = vgate;
-    }
+    if (vact && gdeg > gate)
+        gate = gdeg;
     if (layer1 <= cfg->base_layers && (double)cfg->base_deg > gate)
         gate = (double)cfg->base_deg;
     if (gate > SP_MAX_DEG - 4.0)
