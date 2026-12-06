@@ -97,8 +97,8 @@ static unsigned mix_n;         /* strokes (up + down = 1) */
 static uint64_t mix_end;       /* us: end of the mixing time (0 until the first arrival at Z low) */
 static uint64_t mix_dur;       /* us */
 static float z_tgt;            /* mm: target of the move in progress */
-static uint64_t z_dead;        /* us: give up on the stage */
-static unsigned z_idle0, z_trig0;
+static uint64_t z_dead, z_fb;  /* us: give up on the stage; time+position fallback when "axis 0 is idle" is buffered */
+static unsigned z_idle0, z_need, z_trig0, z_late, z_late_c;
 static char z_msg[72] = "";
 
 static void z_load(void)
@@ -145,8 +145,14 @@ static void z_go(float mm, float speed, double from, int st)
 {
     void (*move)(int, int, float, float) = (void (*)(int, int, float, float))(uintptr_t)Z_MOVE;
     double dist = from > mm ? from - mm : mm - from;
+    if (z_late) {
+        unsigned arr = lg_z_idle - z_late_c;
+        z_late = arr >= z_late ? 0 : z_late - arr;
+    }
     z_idle0 = lg_z_idle;
+    z_need = 1 + z_late;
     z_trig0 = lg_z_trig;
+    z_fb = now_us() + (uint64_t)((dist / speed * 1.1 + 3.0) * 1e6);
     z_dead = now_us() + (uint64_t)((dist / speed + 20.0) * 1e6);
     z_st = st;
     z_tgt = mm;
@@ -188,6 +194,7 @@ static void mix_stop(const char *why)
         return;
     ((void (*)(int))(uintptr_t)Z_STOP)(0);
     nanosleep(&ts, NULL);                      /* the idle line of the stopped move must not count for the next one */
+    z_late = 0;
     if ((w = z_why_not(0, &pos))) {
         snprintf(z_msg, sizeof z_msg, "stopped: %s", w);
         return;
@@ -239,6 +246,7 @@ static void sgheat_mix_cmd(const char *c, char *res, size_t len)
     mix_n = 0;
     mix_end = 0;
     mix_chk = 0;
+    z_late = 0;
     mix_dur = (uint64_t)min * 60000000ull;
     if (pos > z_pre_mm() + 0.1 || pos < z_pre_mm() - 0.1) {
         mix_ph = 1;
@@ -267,44 +275,62 @@ static void sgheat_tick(void)
         mix_ph = 0;
         z_st = 0;
         snprintf(z_msg, sizeof z_msg, "stopped: a print job started");
-    } else if (lg_z_idle != z_idle0) {
-        if (z_st == 5) {
-            snprintf(z_msg, sizeof z_msg, "plate at %.0f mm", (double)z_tgt);
-            z_st = 0;
-        } else if ((why = z_why_not(1, &pos))) {
-            mix_ph = 0;
-            z_st = 0;
-            snprintf(z_msg, sizeof z_msg, "stopped: %s", why);
-        } else if (mix_ph == 1 || mix_ph == 3) {             /* at Z low */
-            if (!mix_chk && z_lastdown) {                    /* the slow descent ended without a trip: no foreign matter */
-                mix_chk = 1;
-                guard_off();
+    } else {
+        int done = 0;
+        if (lg_z_idle - z_idle0 >= z_need) {
+            z_late = 0;
+            done = 1;
+        } else if (now_us() > z_fb) {
+            double d;
+            uint32_t p = z_axis(&d);
+            if (p) {
+                double z = HI(p + 0x50) * d;
+                if (z > (double)z_tgt - 0.05 && z < (double)z_tgt + 0.05) {
+                    z_late++;
+                    z_late_c = lg_z_idle;
+                    done = 1;
+                }
             }
-            if (mix_ph == 1)
-                mix_end = now_us() + mix_dur;
-            else
-                mix_n++;
-            if (now_us() >= mix_end) {
+        }
+        if (done) {
+            if (z_st == 5) {
+                snprintf(z_msg, sizeof z_msg, "plate at %.0f mm", (double)z_tgt);
+                z_st = 0;
+            } else if ((why = z_why_not(1, &pos))) {
                 mix_ph = 0;
                 z_st = 0;
-                if (pos < Z_END - 0.1) {
-                    z_go(Z_END, Z_MIX_SPD, pos, 5);
-                    snprintf(z_msg, sizeof z_msg, "mixing done: going up to %.0f mm", (double)Z_END);
-                } else {
-                    snprintf(z_msg, sizeof z_msg, "mixing done");
+                snprintf(z_msg, sizeof z_msg, "stopped: %s", why);
+            } else if (mix_ph == 1 || mix_ph == 3) {             /* at Z low */
+                if (!mix_chk && z_lastdown) {                    /* the slow descent ended without a trip: no foreign matter */
+                    mix_chk = 1;
+                    guard_off();
                 }
-            } else {
-                mix_ph = 2;
-                z_go(z_pre_mm() + Z_MIX_SPAN, Z_MIX_SPD, pos, 4);
+                if (mix_ph == 1)
+                    mix_end = now_us() + mix_dur;
+                else
+                    mix_n++;
+                if (now_us() >= mix_end) {
+                    mix_ph = 0;
+                    z_st = 0;
+                    if (pos < Z_END - 0.1) {
+                        z_go(Z_END, Z_MIX_SPD, pos, 5);
+                        snprintf(z_msg, sizeof z_msg, "mixing done: going up to %.0f mm", (double)Z_END);
+                    } else {
+                        snprintf(z_msg, sizeof z_msg, "mixing done");
+                    }
+                } else {
+                    mix_ph = 2;
+                    z_go(z_pre_mm() + Z_MIX_SPAN, Z_MIX_SPD, pos, 4);
+                }
+            } else {                                              /* at Z high */
+                mix_ph = 3;
+                z_go(z_pre_mm(), mix_chk ? Z_MIX_SPD : Z_CHK_SPD, pos, 4);
             }
-        } else {                                              /* at Z high */
-            mix_ph = 3;
-            z_go(z_pre_mm(), mix_chk ? Z_MIX_SPD : Z_CHK_SPD, pos, 4);
+        } else if (now_us() > z_dead) {
+            mix_ph = 0;
+            z_st = 0;
+            snprintf(z_msg, sizeof z_msg, "stopped: the move did not finish in time");
         }
-    } else if (now_us() > z_dead) {
-        mix_ph = 0;
-        z_st = 0;
-        snprintf(z_msg, sizeof z_msg, "stopped: the move did not finish in time");
     }
 }
 

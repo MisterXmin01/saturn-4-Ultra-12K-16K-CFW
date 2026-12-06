@@ -26,8 +26,8 @@ static const struct {
     {"i_run",                            0x102, 1, 0, 31},       /* I6 B  X motor run current */
     {"i_change_interval",                0x103, 1, 1, 31},       /* I6 P  current step */
     {"i_change_time",                    0x104, 4, 100, 10000},  /* I6 R  ms per step */
-    {"sg_leveing_ths",                   SG_MS_LEVEL, 4, 0, 20000},   /* I205 E  levelling force */
-    {"sg_foregin_triger_ths",            SG_MS_FOREIGN, 4, 0, 20000}, /* I206 C  foreign matter limit */
+    {"sg_leveing_ths",                   SG_MS_LEVEL, 4, 0, 100000},   /* I205 E  levelling force */
+    {"sg_foregin_triger_ths",            SG_MS_FOREIGN, 4, 0, 100000}, /* I206 C  foreign matter limit */
 #ifdef SGTAP_12K
     {"z_i_hold",                         0x21c, 1, 0, 31},       /* I6 F  Z motor hold current */
     {"z_i_run",                          0x21d, 1, 0, 31},       /* I6 S  Z motor run current */

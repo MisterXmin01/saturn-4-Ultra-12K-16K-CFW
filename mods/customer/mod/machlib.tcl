@@ -8,7 +8,7 @@
 # name {lo hi}: the settings the dashboard may change (same table as libsgtap sgmach.c and the page)
 set mach_keys {
     i_hold {0 31}  i_run {0 31}  i_change_interval {1 31}  i_change_time {100 10000}
-    z_i_hold {0 31}  z_i_run {0 31}  sg_leveing_ths {0 20000}  sg_foregin_triger_ths {0 20000}
+    z_i_hold {0 31}  z_i_run {0 31}  sg_leveing_ths {0 100000}  sg_foregin_triger_ths {0 100000}
     before_n_layer_x_time_slow_mode {0 60000}  after_n_layer_x_time_slow_mode {0 60000}
     before_n_layer_x_time_fast_mode {0 60000}  after_n_layer_x_time_fast_mode {0 60000}
 }

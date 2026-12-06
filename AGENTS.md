@@ -23,7 +23,7 @@ Read [`CLAUDE.md`](CLAUDE.md) first for detailed rules, live-deploy procedures, 
 4. **No `fw_setenv`** anywhere except `mods/customer/mod/stock_restore.sh` (`EMMCUpgradeEnable` only).
 5. **Never commit secrets or Elegoo files:** Never commit `mods/customer/mod/shadow`, `mods/release/shadow`, passwords in any file/log, or Elegoo binaries (`work/`, `build/`, `out/`, `backups/`, `Saturn4Ultra_OTA/`, `ChituUpgrade*.bin`, `ChituFPGA.bin`).
 6. **Never cross-flash between printers or board revisions:** Never flash an image built for one board/firmware revision onto another (`zhinengpai-3dbs009` 16K Rev A, `zhinengpai-3dbs009s` 16K Rev B, `zhinengpai-3ds006` 12K Rev A, or `zhinengpai-3ds006s` 12K Rev B).
-7. **Live printer actions require explicit user approval:** Back up replaced files first; after replacing `libsgtap.so`, perform a full **power cycle** (soft reboot causes a false strain-gauge self-check error).
+7. **Live printer actions require explicit user approval:** Back up replaced files first to `/media/mmcblk0p2/sglog/live_backup_<YYYYMMDD>/`, upload to `<path>.new` via `TPW=<pw> TPUT=local=remote,... python3 tools/tsh.py <ip> '<cmd>'` (needs network access outside the sandbox), verify `md5sum`, atomically `mv` + `sync`. After replacing `libsgtap.so`, perform a full **power cycle** (soft reboot causes a false strain-gauge self-check error). Never store the telnet password in any file or commit.
 
 ---
 

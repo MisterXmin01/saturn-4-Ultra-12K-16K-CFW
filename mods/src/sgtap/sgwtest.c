@@ -82,11 +82,11 @@ static struct { int on; unsigned i0, need; uint64_t dead, due, recheck, fb; floa
 static unsigned wt_mv_t0;                                              /* guard trip counter at the latest move start */
 static uint64_t wt_t0, wt_t_ph, wt_t_row, wt_t_start;
 static double wt_zero_raw, wt_z0, wt_prev_settle = -1;
-/* the foreign matter guard limit (I206 C, live +0x230) is raised during the levelling press only: the level threshold (I205 E, 4000) is above the guard limit
+/* the foreign matter guard limit (I206 C, live +SG_MS_FOREIGN: +0x230 on 16K, +0x204 on 12K) is raised during the levelling press only: the level threshold (I205 E, 4000) is above the guard limit
  * (3000), so the last steps of the press pass it for more than the guard's 26 checks and it trips (seen in the first runs). The limit goes to the level
  * threshold itself (4000: "the 3000 limit is for foreign matter detection, levelling shall use the 4000 one"): the press stops at the
  * first reading above it, so the guard only sees the last step above 4000. It is given back when the press ends, on a stop / failure and in wt_finish. */
-#define H_GUARD_LIM  (H_MACH + 0x230u)
+#define H_GUARD_LIM  (H_MACH + SG_MS_FOREIGN)
 #define WT_GUARD_MARGIN 0              /* user: the foreign matter limit (3000) is for detection, the levelling uses its own 4000 */
 static int wt_graised, wt_gsave;
 static void wt_guard_raise(void)
@@ -120,6 +120,38 @@ static void wt_guard_off(void)
 }
 static int wt_z0_ok;                                                        /* the contact height of this run is known */
 static float wt_park, wt_det_b, wt_det_spd, wt_lev_a, wt_lev_b, wt_lev_step, wt_lev_spd, wt_zspd;   /* the machine values of this run */
+/* Temporarily lower the Z axis soft lower limit (p+0x38 mm / p+0x40 steps) to wt_lev_b during WT_LPRESS:
+ * after a real print, zero_position holds the last contact Z (e.g. -0.65 mm), which clamps axis_move() if
+ * levelling needs even one more 0.05 mm step below it. Restored on levelling end, abort, or finish. */
+static int wt_zlim_saved;
+static float wt_zlim_mm;
+static int32_t wt_zlim_steps;
+static void wt_zlim_lower(void)
+{
+    double d;
+    uint32_t p = z_axis(&d);
+    if (wt_zlim_saved || !p)
+        return;
+    wt_zlim_mm = *(volatile float *)(uintptr_t)(p + 0x38);
+    wt_zlim_steps = *(volatile int32_t *)(uintptr_t)(p + 0x40);
+    if (wt_zlim_mm > wt_lev_b) {
+        *(volatile float *)(uintptr_t)(p + 0x38) = wt_lev_b;
+        *(volatile int32_t *)(uintptr_t)(p + 0x40) = (int32_t)((double)wt_lev_b / d);
+        wt_zlim_saved = 1;
+    }
+}
+static void wt_zlim_restore(void)
+{
+    double d;
+    uint32_t p;
+    if (!wt_zlim_saved)
+        return;
+    if ((p = z_axis(&d))) {
+        *(volatile float *)(uintptr_t)(p + 0x38) = wt_zlim_mm;
+        *(volatile int32_t *)(uintptr_t)(p + 0x40) = wt_zlim_steps;
+    }
+    wt_zlim_saved = 0;
+}
 static int wt_step, wt_step_state, wt_heated, wt_fd = -1;
 static unsigned wt_hp0;                                                     /* hist position of the row accumulator */
 static double wt_rmin, wt_rmax, wt_rlast;
@@ -315,7 +347,7 @@ static void wt_move(int axis, float tgt, float spd)
     wt_mx[axis].i0 = axis ? lg_x_idle : lg_z_idle;
     wt_mx[axis].need = 1 + wt_late[axis];
     wt_mx[axis].tgt = tgt;
-    wt_mx[axis].fb = now_us() + (uint64_t)((dist / spd * 1.1 + 3.0) * 1e6);
+    wt_mx[axis].fb = now_us() + (uint64_t)((dist / spd * 1.1 + (axis == 0 && dist <= 0.5 ? 0.5 : 3.0)) * 1e6);
     wt_mv_t0 = lg_z_trig;
     wt_mx[axis].dead = now_us() + (uint64_t)((dist / spd + 60.0) * 1e6);
     wt_mx[axis].due = now_us() + (uint64_t)((dist / spd + 1.5) * 1e6);      /* the move should be over by now: read the app log directly (a missed idle line aborted a test) */
@@ -416,6 +448,7 @@ static void wt_set_phase(int ph)
 
 static void wt_finish(int state, const char *msg)
 {
+    wt_zlim_restore();
     wt_guard_restore();
     wt_heater_off();
     wt_row("row", -1, 0, 0);
@@ -441,6 +474,7 @@ static void wt_abort(const char *why)
         return;
     if (why != wt_fail)                                    /* wt_abort(wt_fail) passes the buffer itself */
         snprintf(wt_fail, sizeof wt_fail, "%s", why);
+    wt_zlim_restore();
     wt_guard_restore();
     wt_heater_off();
     wt_stop_axes();
@@ -488,12 +522,12 @@ static const char *wt_load_machine(void)
     wt_lev_a = HF(H_LEV_A); wt_lev_b = HF(H_LEV_B); wt_lev_step = HF(H_LEV_STEP); wt_lev_spd = HF(H_LEV_SPD); wt_zspd = HF(H_Z_INITSPD);
     if (!(wt_park > 20.0f && wt_park < 200.0f) || !(wt_det_b > -5.0f && wt_det_b < wt_park) || !(wt_det_spd >= 0.2f && wt_det_spd <= 10.0f))
         return "the resin detection settings (I204) look wrong";
-    if (!(wt_lev_a > wt_lev_b && wt_lev_a < wt_det_b + 0.01f) || !(wt_lev_b > -5.0f) || !(wt_lev_step >= 0.01f && wt_lev_step <= 0.5f) ||
+    if (!(wt_lev_a > wt_lev_b && wt_lev_a < wt_park) || !(wt_lev_b > -5.0f) || !(wt_lev_step >= 0.01f && wt_lev_step <= 0.5f) ||
         !(wt_lev_spd >= 0.2f && wt_lev_spd <= 10.0f))
         return "the auto-levelling settings (I205) look wrong";
     if (!(wt_zspd >= 0.005f && wt_zspd <= 5.0f))
         return "the Z initial speed (I5 E) looks wrong";
-    if (HI(H_LEVEL_THS) < 100 || HI(H_LEVEL_THS) > 20000 || HI(H_PROBE_THS) < 5 || HI(H_PROBE_THS) > 1000)
+    if (HI(H_LEVEL_THS) < 100 || HI(H_LEVEL_THS) > 100000 || HI(H_PROBE_THS) < 5 || HI(H_PROBE_THS) > 5000)
         return "the probe / level thresholds look wrong";
     return NULL;
 }
@@ -745,7 +779,7 @@ static void wt_poll_step(void)
         if (r) wt_set_phase(WT_LSTILL);
         break;
     case WT_LSTILL:
-        if (now_us() - wt_t_ph >= (uint64_t)(WT_LSTILL_S * 1e6)) { wt_step = 0; wt_guard_raise(); wt_set_phase(WT_LPRESS); }
+        if (now_us() - wt_t_ph >= (uint64_t)(WT_LSTILL_S * 1e6)) { wt_step = 0; wt_zlim_lower(); wt_guard_raise(); wt_set_phase(WT_LPRESS); }
         break;
     case WT_LPRESS:
         if (wt_step_state == 0) {                                   /* look at the force first: the start may already be at the target */
