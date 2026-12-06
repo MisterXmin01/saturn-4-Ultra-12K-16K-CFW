@@ -2,7 +2,7 @@ schema: spec-driven
 
 context: |
   - Customer-volume-only CFW: never modify CIS, IPL, U-Boot, partition layout, kernel, or rootfs; no fw_setenv outside stock_restore.sh.
-  - Multi-target firmware: preserve strict separation between s4u16k_revA (V1.5.9), s4u12k_revA (V1.5.3), s4u12k_revB (V1.5.3B), and future s4u16k_revB; active test printer is 12K Rev B (HAS_HEATER=0, no built-in vat heater).
+  - Multi-target firmware: preserve strict separation between s4u16k_revA (V1.5.9), s4u16k_revB (V1.5.7B), s4u12k_revA (V1.5.3), and s4u12k_revB (V1.5.4B); active test printer is 12K Rev B (HAS_HEATER=0, no built-in vat heater, FPGA UV PWM hw_id=4).
   - Native C (mods/src/sgtap/): arm-linux-gnueabihf-gcc targeting glibc 2.28, 32-bit time_t/off_t, zero warnings, fork-safe, never use strtol/strtoull/atoi/sscanf/scanf (__isoc23_* absent in glibc 2.28); every memory-patching module must validate *_sig[] words and support a /customer/mod/<module>_disable kill switch.
   - Context hygiene: never scan work/, build/, out/, or docs/ unless explicitly requested; never read mods/customer/mod/www/index.html in full (grep + targeted line ranges only).
   - Live printer actions require explicit user approval; replacing libsgtap.so requires a full power cycle.
@@ -17,8 +17,8 @@ rules:
 operations:
   apply:
     guidance:
-      - Check STATUS.md before starting and update STATUS.md (<= 40 lines) when finishing.
+      - Check STATUS.md before starting and update STATUS.md (<= 60 lines, including OpenSpec State task progress) when finishing.
       - Verify C changes compile with zero warnings and check index.html for duplicate element IDs when modified.
   archive:
     guidance:
-      - Update STATUS.md (<= 40 lines) after archiving a completed change.
+      - Update STATUS.md (<= 60 lines) after archiving a completed change (clear it from Active changes, update Last archived and Main specs).

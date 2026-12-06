@@ -2,7 +2,7 @@
 
 ## Context & Token Optimization Rules (Mandatory)
 
-1. **Session handoff (`STATUS.md`):** Always read [`STATUS.md`](STATUS.md) at the start of every new session, and automatically update [`STATUS.md`](STATUS.md) (keep it ≤ 40 lines) on every commit or when finishing a task.
+1. **Session handoff (`STATUS.md`):** Always read [`STATUS.md`](STATUS.md) at the start of every new session, and automatically update [`STATUS.md`](STATUS.md) (keep it ≤ 60 lines, keeping `## OpenSpec State` synced and trimming old history to the last 3–5 milestones) on every commit or when finishing a task.
 2. **Do not scan restricted directories:** Never list, search, or scan `work/`, `build/`, `out/`, or `docs/` unless explicitly instructed by the user.
 3. **Never read `index.html` in full:** Never read the entire `mods/customer/mod/www/index.html` at once — always search for specific fragments (`grep`) and read only targeted line ranges.
 4. **Automatic OpenSpec workflow (multi-window):** Manage OpenSpec proactively so the user does not need to invoke commands manually:
