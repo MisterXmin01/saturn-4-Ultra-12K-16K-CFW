@@ -50,18 +50,37 @@ All supported printers share the same feature set (only the 16K has a built-in v
 
 ## What it does
 
-All settings are controlled from the web dashboard at `http://<printer-ip>/` (viewing is open; any write requires your printer password).
+All settings are controlled from the web dashboard at `http://<printer-ip>/` (viewing is open; any write requires your printer password). Every feature starts **OFF by default** so a fresh install behaves like stock until you enable what you want.
+
+### Print Controls (Web Dashboard)
+
+#### Resin & Heating
+* **Resin mixing** — Automated Z-axis build-plate stirring cycle before printing (configurable duration and Z travel range, e.g. `10 min · Z 3–33 mm`) to mix settled resin pigments on all 12K and 16K models.
+* **Vat heating** *(16K only)* — Pre-heat the resin vat before printing and maintain target resin temperature during prints, including *Wait & heat*.
+
+#### Exposure & Resin Profiles
+* **Manual Exposure** — Override bottom and normal layer exposure times before a print or safely **live mid-print** without re-slicing.
+* **Resin profile** — Save and switch reusable per-resin, per-layer-thickness profiles (storing exposure times and optional bottom/normal **max wait before print**, decoupling wait times from slicer files; accepts both `.` and `,` decimals).
+* **Multi Exposure** — Run independent UV exposure times per screen quadrant in a single calibration print on both `11520×5120` (12K) and `15120×6230` (16K) screens.
+
+#### Cooling
+* **Cooling Fan** — Manual UV/cooling fan speed controller (`20–100%` while printing, `0%` idle) driven at **25 kHz ultrasonic PWM** to eliminate 200 Hz coil whine, with automatic `100%` spin-up kickstart and a 10 s idle test mode (OFF = stock `100%`).
+
+#### Tilt, Wait & Peel Automation
+* **Tilt Custom Speed** — Independent two-stage tilt release and return speeds (`deg/s`) for the first `N` base/transition layers vs. normal layers, active in **both Normal and Fast print modes**, plus a fix for stock two-stage release/return speed behavior and a tilt-move test tool.
+* **Dynamic wait** — Monitors live strain-gauge force after the plate lowers and starts UV exposure as soon as resin flow settles below your force-change threshold (e.g. `g` over `s`, down to `0.6 s` minimum wait), with a layer-`N` switch for separate bottom vs. normal thresholds and *gauge sync*.
+* **Dynamic lift** — Closed-loop peel-force speed control (works in Normal and Fast modes): tracks peak peel force on every layer against high/low gram limits (e.g. `2000 g` / `1500 g`) and automatically steps tilt speed down (e.g. `−20%`) on heavy pulls or ramps it back up (`+5%`) when peel force stays safely below the limit.
+* **Dynamic Tilt** — Adaptive tilt-angle peel control: shortens the vat tilt stroke per layer as soon as the strain gauge confirms clean separation instead of always tilting the full `140°`. Configurable minimum normal angle (e.g. `40°`), base-layer floor (e.g. `110°`), sliding force-stability window (e.g. `12° / 6 g`), and optional live-layer geometry gate so rear hinge-side parts always release safely.
+* **Slow layers & Beep before slow layers** — Mark specific layer ranges per print file (e.g. heavy cross-sections or support transitions) to automatically drop to slow tilt speeds, with an optional audible beep alert before slow layers begin.
+
+### Monitoring, Dashboard & Safety
 
 | Area | Features |
 |---|---|
-| **Live Layer Preview** | Real-time preview of the currently printing layer directly in the Status card (streaming RLE downsampler, zero extra RAM/flash wear), **Layer / 3D** toggle, full-plate zoom modal, and exact lit cross-section area (`cm²` & `%`) |
-| **Force** | Live build-plate force (grams), per-print CSV job logs, calibration wizard, auto-tare, peel peak per layer (`16K` UART `/dev/ttyS1`, `12K` native `/dev/cs1237_device` 40 Hz with spike filter) |
-| **Waits** | *Dynamic wait* (starts exposure as soon as resin settles, configurable down to `0.6 s` min wait before/after, global layer switch), *gauge sync*, *Wait & heat* *(16K only)* |
-| **Exposure & Resin Profiles** | Mid-print-safe *Manual Exposure* override, *Resin Profiles* per layer thickness with optional bottom/normal **max wait before print** (fully decouples wait times from slicer settings; accepts both `.` and `,` decimals), Z monitor, *Multi Exposure* (independent UV times per screen quadrant on both `11520×5120` 12K and `15120×6230` 16K) |
-| **Tilt** | Custom tilt speeds, two-stage release/return fix, *Dynamic lift* (starts safely from the lowest speed `10 °/s` and ramps up while peel force stays below the limit), slow layers per file, tilt-move test tool |
-| **Heating & Mixing** | Z-axis **Resin Mixing** on all models; vat pre-heat & heating during print *(16K only)* |
-| **Camera & Files** | On-demand live view (`sgcam`, RTSP → fragmented MP4, idle by default) and 64-bit **>2 GB** dashboard file upload (`.ctb`/`.goo`) |
-| **Performance & Set-up** | CPU usage patch (`patch_cpu.py`, idle/print UI-loop sleep control + low-resin resume fix), **Flex Plate** (`+3.0 mm`) compensation, machine-settings CRC editor & rolling backups, per-file settings profiles |
+| **Live Layer Preview** | Real-time preview of the currently printing layer in the Status card (streaming RLE downsampler, zero extra RAM/flash wear), **Layer / 3D** toggle, full-plate zoom modal, exact lit cross-section area (`cm²` & `%`), exposure tooltip, and live layer cycle time |
+| **Force & Telemetry** | Live build-plate force (grams), per-print CSV job logs, calibration wizard, auto-tare, peel peak per layer (`16K` UART `/dev/ttyS1`, `12K` native `/dev/cs1237_device` 40 Hz with spike filter), Z-axis height monitor |
+| **Camera & Files** | On-demand live camera view (`sgcam`, RTSP → fragmented MP4, idle by default) and 64-bit **>2 GB** dashboard file upload (`.ctb`/`.goo`) |
+| **Performance & Set-up** | CPU usage patch (`patch_cpu.py`, idle/print UI-loop sleep control + low-resin resume fix), **Flex Plate** (`+3.0 mm`) compensation, machine-settings CRC editor & rolling backups, full settings snapshots & per-file profiles |
 | **Safety & Ops** | Standalone Windows CFW Builder (`.exe`), Wi-Fi **WebGUI CFW updater** (`Settings → Update CFW…`), opt-in **Telnet (port 23)** switch in Developer (OFF by default), print alert pop-ups (foreign matter, resin level, probe/level/home failures), job history, *Return to stock firmware* button, per-module kill switches |
 
 Full documentation of every feature (with screenshots): [`docs/user_manual.html`](docs/user_manual.html).
@@ -92,7 +111,7 @@ The dashboard in the dark theme (default) and the light theme, during a print wi
 
 ## Adding another board revision
 
-Have a Saturn 4 Ultra that isn't listed yet (for example **16K Rev B**, or a newer stock firmware build)? **Do not flash an image built for a different revision.** Instead, help us add native support:
+Have a Saturn 4 Ultra that isn't listed yet (for example a newer board revision or stock firmware build)? **Do not flash an image built for a different revision.** Instead, help us add native support:
 
 ### Option 1 — Easiest (using the Windows App)
 1. Download and open **`Saturn4Ultra-CFW-Builder.exe`** from the [**Latest GitHub Release**](https://github.com/Patrykvel/saturn-4-Ultra-12K-16K-CFW/releases/latest).
@@ -126,17 +145,19 @@ More details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/BUILDING.md
 python3 tools/fetch_stock.py <printer-ip>
 
 # 1. Unpack stock firmware into work/<dir> (native Linux/WSL ext4)
-python3 tools/unpack.py work/s4u12k_revB_V1.5.3B.bin work/s4u12k_v153B --extract-fs   # 12K Rev B
-python3 tools/unpack.py work/s4u12k_revA_V1.5.3.bin  work/s4u12k_v153  --extract-fs   # 12K Rev A
-python3 tools/unpack.py work/s4u16k_revA_V1.5.9.bin  work/s4u16k_v159  --extract-fs   # 16K Rev A
+python3 tools/unpack.py work/s4u12k_v1.5.4B.bin work/s4u12k_v154B --extract-fs   # 12K Rev B
+python3 tools/unpack.py work/s4u12k_v1.5.3.bin  work/s4u12k_v153  --extract-fs   # 12K Rev A
+python3 tools/unpack.py work/s4u16k_v1.5.9.bin  work/s4u16k_v159  --extract-fs   # 16K Rev A
+python3 tools/unpack.py work/s4u16k_v1.5.7B.bin work/s4u16k_v157B --extract-fs   # 16K Rev B
 
 # 2. Create YOUR root / dashboard password once (stored in git-ignored mods/customer/mod/shadow)
-tools/mkshadow.sh work/s4u12k_v153B   # or work/s4u12k_v153 / work/s4u16k_v159
+tools/mkshadow.sh work/s4u12k_v154B   # or work/s4u12k_v153 / work/s4u16k_v159 / work/s4u16k_v157B
 
 # 3. Build — outputs BOTH ChituUpgrade.bin (USB) and cfw_update_<target>.tar.gz (WebGUI)
-WORK=work/s4u12k_v153B VARIANT=normal tools/build_mod.sh 1_mod_12k_revB_normal
+WORK=work/s4u12k_v154B VARIANT=normal tools/build_mod.sh 1_mod_12k_revB_normal
 WORK=work/s4u12k_v153  VARIANT=normal tools/build_mod.sh 2_mod_12k_revA_normal
 WORK=work/s4u16k_v159  VARIANT=normal tools/build_mod.sh 3_mod_16k_revA_normal
+WORK=work/s4u16k_v157B VARIANT=normal tools/build_mod.sh 4_mod_16k_revB_normal
 
 # 4. Verify checksums & signature tables
 cat out/1_mod_12k_revB_normal/MD5SUMS

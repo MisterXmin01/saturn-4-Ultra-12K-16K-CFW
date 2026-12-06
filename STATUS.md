@@ -9,6 +9,7 @@
 - **16K Rev B (`s4u16k_revB`, `V1.5.7B`, `zhinengpai-3dbs009s`)** — supported (`CPU_PATCH=1`, `MULTIEXPO=1`, `HAS_HEATER=1`, FPGA UV PWM `hw_id=4`).
 
 ## Recently Completed
+- **README Feature Overview:** Updated `README.md` (`What it does`) with clear descriptions of all dashboard print controls (Resin mixing, Manual Exposure, Resin profile, Cooling Fan 25 kHz PWM, Tilt Custom Speed, Dynamic wait, Dynamic lift, Dynamic Tilt, Slow layers + beep) and aligned 4-target build examples (`12K Rev B V1.5.4B`, `16K Rev B V1.5.7B`).
 - **Release `v1.10`:** Updated WebGUI version header to `V1.10`; tuned fresh-install default values (toggles remain OFF) for Dynamic Wait (`15g/1s`, switch L30, `10g/1s`), Tilt Speed (`N=30`, `20/90`, `50/144`, `90`, `144`), and Dynamic Tilt (`40°/110°`, base 30, geometry gate OFF); updated Windows CFW Builder for all 4 targets with older-stock-firmware OTA & Elegoo Download Center guidance.
 - **Full 4-Target Support (`04bb71a`):** Added `s4u16k_revB` (`V1.5.7B`) with FPGA UV PWM duty readback (`SG_DSP_PWM_GET`), upgraded `s4u12k_revB` to `V1.5.4B`, verified 906/906 words in `check_addrs.py`.
 - **Dynamic Wait & Dashboard (`cce8bf4`):** Saved Dynamic Wait N-layer settings in snapshots; added exposure tooltip and layer cycle time.
