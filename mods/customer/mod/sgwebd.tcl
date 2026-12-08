@@ -40,6 +40,17 @@
 #                          is unset (before 2020) and the year is 2024-2039; the router sync in hook.sh still wins later
 #   POST /api/calib?k=K    body = calibration details (JSON, < 8 KB): appended to
 #                          sglog/calibration.log, then "k K" as above
+#   GET  /api/optin        {"gaugefw":t,"terminal":t} (t = unix time it was switched on, 0 = off; sglog/optin.txt)
+#   POST /api/optin        body "<feature> on\nauth:<password>" | "<feature> off": opt-in for features that may not be revertable or that open
+#                          the printer wider (gaugefw = 16K strain gauge board firmware installer, terminal = the dashboard's shell)
+#   GET  /api/gaugefw      {"avail","md5","state":"stock|probe|40hz|revert|unknown","images":[..],"backup","optin","idle"}
+#   POST /api/gaugefw      body "INSTALL <probe|40hz|revert|stock>\nauth:<password>" (opt-in gaugefw, printer idle): the image becomes
+#                          /customer/resources/upgrade_cbd_app_lcd_strain_gauge_1.1.0.bin (the original is kept once in sglog/gaugefw_backup/,
+#                          "stock" puts it back); the board takes it at the next power cycle
+#   GET  /api/diag?t=camera|network|system|gauge|logs|all  (login) read-only report, text/plain
+#   POST /api/term         body = shell command (opt-in terminal): runs as root, no input, one at a time, stopped after 10 min;
+#                          every command is appended to sglog/terminal.log
+#   GET  /api/term?off=N   (login, opt-in) output from byte N, headers X-Run 0|1, X-Rc, X-Cwd, X-Off (next N); POST /api/term/kill stops it
 #   GET  /api/stock/check  verify the cached stock image and that the printer is idle
 #   POST /api/stock/restore body "RESTORE STOCK V1.5.9\nauth:<password>": arm eMMC update, then reboot
 #   POST /api/password     body "<new password>\nauth:<current password>": changes the printer (= telnet root) password
@@ -97,9 +108,9 @@ proc log {msg} {
 
 proc reply {c code body {ctype application/json} {extra {}}} {
     set text [dict get {200 OK 204 {No Content} 302 Found 400 {Bad Request} 401 Unauthorized 403 Forbidden
-                        404 {Not Found} 405 {Method Not Allowed} 413 {Payload Too Large}
+                        404 {Not Found} 405 {Method Not Allowed} 409 Conflict 413 {Payload Too Large}
                         500 {Internal Server Error}} $code]
-    $c puts -nonewline "HTTP/1.1 $code $text\r\nContent-Type: $ctype\r\nContent-Length: [string length $body]\r\n"
+    $c puts -nonewline "HTTP/1.1 $code $text\r\nContent-Type: $ctype\r\nContent-Length: [string bytelength $body]\r\n"
     $c puts -nonewline "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
     $c puts -nonewline "Access-Control-Allow-Headers: Content-Type, X-SG-Token\r\nCache-Control: no-store\r\nConnection: close\r\n"
     foreach {k v} $extra { $c puts -nonewline "$k: $v\r\n" }
@@ -439,8 +450,266 @@ proc mach_backup {label} {
     return $name
 }
 
+# ---------- opt-in features (things that may not be revertable, or that open the printer wider) ----------
+# sglog/optin.txt: one line "<feature> <unix time>" per feature the owner switched on (password asked). Off = the line is removed.
+set optin_feats {gaugefw terminal}
+proc optin_read {} {
+    global csvdir optin_feats
+    set d {}
+    catch {
+        set f [open $csvdir/optin.txt r]
+        foreach line [split [$f read] "\n"] {
+            if {[regexp {^([a-z0-9]+) ([0-9]+)$} [string trim $line] -> k t] && $k in $optin_feats} { dict set d $k $t }
+        }
+        $f close
+    }
+    return $d
+}
+proc optin_has {k} { dict exists [optin_read] $k }
+proc optin_set {k on} {
+    global csvdir
+    set d [optin_read]
+    if {$on} { dict set d $k [clock seconds] } else { catch {dict unset d $k} }
+    file mkdir $csvdir
+    set f [open $csvdir/optin.txt.new w]
+    foreach {kk t} $d { $f puts "$kk $t" }
+    $f close
+    file rename -force $csvdir/optin.txt.new $csvdir/optin.txt
+}
+proc optin_json {} {
+    global optin_feats
+    set d [optin_read]
+    set o {}
+    foreach k $optin_feats { lappend o "\"$k\":[expr {[dict exists $d $k] ? [dict get $d $k] : 0}]" }
+    return "\{[join $o ,]\}"
+}
+
+# the printer is idle = no job session in live.json (the logger's view, also after the finished screen)
+proc printer_idle {} {
+    global livedir
+    if {[catch {set f [open $livedir/live.json r]; set t [$f read]; $f close}]} { return 0 }
+    expr {![regexp {"job":\{"active":1} $t]}
+}
+
+proc md5_of {fn} {
+    if {[catch {exec md5sum $fn} r]} { return "" }
+    lindex $r 0
+}
+
+# ---------- 16K strain gauge board firmware (opt-in "gaugefw") ----------
+# Images: mod/gaugefw/<n>_<name>/upgrade_cbd_app_lcd_strain_gauge_1.1.0.bin + MD5SUMS (tools/build_mod.sh, tools/gauge_fw.py). The app sends
+# the resources file to the board's bootloader at every boot: installing = replacing that file, the board takes it at the next power cycle.
+set gf_res /customer/resources/upgrade_cbd_app_lcd_strain_gauge_1.1.0.bin
+set gf_dir [file join $moddir gaugefw]
+proc gf_images {} {
+    global gf_dir
+    set d {}
+    catch {
+        set f [open $gf_dir/MD5SUMS r]
+        foreach line [split [$f read] "\n"] {
+            if {[regexp {^([0-9a-f]{32})  ([0-9a-z_]+)/upgrade_cbd_app_lcd_strain_gauge_1\.1\.0\.bin$} $line -> m n]} {
+                regsub {^[0-9]+_} $n "" k
+                dict set d $k [list $m [expr {$k eq "stock" ? "" : "$gf_dir/$n/upgrade_cbd_app_lcd_strain_gauge_1.1.0.bin"}]]
+            }
+        }
+        $f close
+    }
+    return $d
+}
+proc gf_state {md5} {
+    foreach {k v} [gf_images] { if {[lindex $v 0] eq $md5} { return $k } }
+    return unknown
+}
+proc gf_info {} {
+    global gf_res csvdir
+    set ims [gf_images]
+    set have [expr {[file exists $gf_res] && [dict size $ims] > 0}]
+    set md5 [expr {[file exists $gf_res] ? [md5_of $gf_res] : ""}]
+    set list {}
+    foreach {k v} $ims { if {$k ne "stock"} { lappend list "\"$k\"" } }
+    set bak [file exists $csvdir/gaugefw_backup/[file tail $gf_res]]
+    return "{\"avail\":[expr {$have ? "true" : "false"}],\"md5\":\"$md5\",\"state\":\"[gf_state $md5]\",\"images\":\[[join $list ,]\],\"backup\":[expr {$bak ? "true" : "false"}],\"optin\":[expr {[optin_has gaugefw] ? "true" : "false"}],\"idle\":[expr {[printer_idle] ? "true" : "false"}]}"
+}
+# install image k (or "stock" = the backup made before the first install); "" = ok, else the reason
+proc gf_install {k} {
+    global gf_res csvdir
+    set ims [gf_images]
+    set bakdir $csvdir/gaugefw_backup
+    set bak $bakdir/[file tail $gf_res]
+    if {![file exists $gf_res]} { return "no strain gauge firmware file on this printer" }
+    if {$k eq "stock"} {
+        if {![file exists $bak]} { return "no backup of the original file" }
+        set src $bak
+        set want [md5_of $bak]
+    } else {
+        if {![dict exists $ims $k] || $k eq "stock"} { return "unknown image" }
+        lassign [dict get $ims $k] want src
+        if {[md5_of $src] ne $want} { return "the image does not match its MD5SUMS" }
+    }
+    # the first install keeps the original file (never overwritten later)
+    if {![file exists $bak]} {
+        file mkdir $bakdir
+        file copy $gf_res $bak.new
+        if {[md5_of $bak.new] ne [md5_of $gf_res]} { file delete $bak.new; return "backup failed" }
+        file rename $bak.new $bak
+        log "gauge firmware: original backed up ([md5_of $bak])"
+    }
+    file copy -force $src $gf_res.new
+    if {[md5_of $gf_res.new] ne $want} { file delete $gf_res.new; return "copy failed (md5)" }
+    file rename -force $gf_res.new $gf_res
+    catch {exec sync}
+    if {[md5_of $gf_res] ne $want} { return "read back failed" }
+    log "gauge firmware: $k installed ($want), takes effect after a power cycle"
+    return ""
+}
+
+# ---------- diagnostics (read only, login) ----------
+# a fixed list of shell snippets per topic; each runs with stderr merged, its output cut to 8 KB
+proc diag_run {title sh} {
+    catch {exec sh -c "{ $sh ; } 2>&1 | tail -c 8192"} r
+    regsub {\n?child process exited abnormally$} $r "" r
+    return "### $title\n[string trimright $r]\n\n"
+}
+# one TCP request with a short read window (the printer's own address as the browser reached it)
+proc diag_tcp {host port req} {
+    if {[catch {socket stream $host:$port} s]} { return "connect to $host:$port failed: $s" }
+    set out ""
+    catch {
+        $s puts -nonewline $req; $s flush; $s ndelay 1
+        for {set i 0} {$i < 15} {incr i} {
+            after 100
+            if {![catch {$s read} d]} { append out $d }
+            if {[string length $out] > 0 && [$s eof]} break
+        }
+    }
+    catch {$s close}
+    if {$out eq ""} { return "connected to $host:$port, no answer within 1.5 s" }
+    return [string range $out 0 1500]
+}
+proc diag_report {topic host} {
+    global moddir csvdir mfile
+    set L /media/mmcblk0p2
+    set r "saturn4-fw diagnostics: $topic, [clock format [clock seconds] -format {%Y-%m-%d %H:%M:%S} -gmt 1] UTC\n\n"
+    if {$topic in {camera all}} {
+        append r [diag_run "camera relay (sgcam) files" "ls -l $moddir/sgcam $moddir/sgcam_disable"]
+        append r [diag_run "camera processes" "ps | grep -i -e sgcam -e rtsp -e aic -e camera -e video | grep -v grep"]
+        append r "### sgcam /status (port 8091)\n[diag_tcp $host 8091 "GET /status HTTP/1.0\r\nHost: $host\r\n\r\n"]\n\n"
+        append r "### app RTSP server (port 554, OPTIONS)\n[diag_tcp $host 554 "OPTIONS rtsp://$host:554/ RTSP/1.0\r\nCSeq: 1\r\n\r\n"]\n\n"
+        append r [diag_run "sgcam log (last 40 lines)" "tail -n 40 /tmp/sgcam.log"]
+        append r [diag_run "video devices" "ls -l /dev/video* /dev/v4l 2>&1; for d in /sys/class/video4linux/*; do \[ -e \$d/name \] && echo \"\$d: \$(cat \$d/name)\"; done"]
+        append r [diag_run "USB devices" "for d in /sys/bus/usb/devices/*; do \[ -f \$d/idVendor \] && echo \"\$(basename \$d) \$(cat \$d/idVendor):\$(cat \$d/idProduct) \$(cat \$d/manufacturer 2>/dev/null) \$(cat \$d/product 2>/dev/null) speed=\$(cat \$d/speed 2>/dev/null)\"; done"]
+        append r [diag_run "USB video interfaces (UVC, class 0e)" "grep -l 0e /sys/bus/usb/devices/*/bInterfaceClass 2>/dev/null || echo none"]
+        append r [diag_run "video drivers" "lsmod | grep -e uvc -e videobuf"]
+        # the Wi-Fi driver floods the kernel log (AICWFDBG, eapol keys): left out
+        append r [diag_run "kernel messages (usb / video / camera)" "dmesg | grep -v -e AICWF -e eapol -e '^key:' | grep -i -e usb -e uvc -e video -e camera -e sensor -e isp -e vif | tail -n 50"]
+        append r [diag_run "app log lines (camera / aic / rtsp)" "cat $L/log $L/log1 $L/log2 $L/log/* 2>/dev/null | grep -a -i -e camera -e aic -e rtsp -e video -e uvc -e snapshot | tail -n 50"]
+        set cam ""
+        catch {
+            lassign [mach_read $mfile] ok json
+            foreach k {aic_enable aic_capture_position aic_tlp_switch aic_tlp_interval_layers} {
+                if {[regexp "\"$k\":(\[-0-9.\]+)" $json -> v]} { append cam "$k = $v\n" }
+            }
+        }
+        append r "### camera settings in the machine file (I208 / I209)\n[expr {$cam eq "" ? "not found" : $cam}]\n"
+    }
+    if {$topic in {network all}} {
+        append r [diag_run "interfaces" "ifconfig"]
+        append r [diag_run "routes" "route -n"]
+        append r [diag_run "DNS" "cat /etc/resolv.conf"]
+        append r [diag_run "listening ports" "netstat -ltnu 2>/dev/null || cat /proc/net/tcp"]
+        append r [diag_run "wireless" "cat /proc/net/wireless; iwconfig 2>/dev/null"]
+    }
+    if {$topic in {system all}} {
+        append r [diag_run "versions" "cat $moddir/VERSION $moddir/BUILD $moddir/TARGET; uname -a"]
+        append r [diag_run "uptime, load, memory" "uptime; cat /proc/loadavg; free"]
+        append r [diag_run "disks" "df -h"]
+        append r [diag_run "processes" "ps"]
+        append r [diag_run "kill switches (mod/*_disable)" "ls -l $moddir/*_disable 2>/dev/null || echo none"]
+        append r [diag_run "mod logs (/tmp/*.log, last 15 lines each)" "for f in /tmp/*.log; do echo \"-- \$f\"; tail -n 15 \$f; done"]
+        append r [diag_run "kernel messages (last 40)" "dmesg | tail -n 40"]
+        append r [diag_run "opt-in features" "cat $csvdir/optin.txt 2>/dev/null || echo none"]
+    }
+    if {$topic in {gauge all}} {
+        append r [diag_run "gauge firmware file" "ls -l /customer/resources/upgrade_cbd_app_lcd_strain_gauge_*.bin; md5sum /customer/resources/upgrade_cbd_app_lcd_strain_gauge_*.bin; ls -l $csvdir/gaugefw_backup 2>/dev/null"]
+        append r [diag_run "app log lines (gauge / ymodem / mcu)" "cat $L/log $L/log1 $L/log2 $L/log/* 2>/dev/null | grep -a -i -e ymodem -e mcu -e strain -e 'read data' -e 'read timeout' | tail -n 50"]
+    }
+    if {$topic in {logs all}} {
+        append r [diag_run "app log files" "ls -l $L/log* $L/log/ 2>/dev/null"]
+        append r [diag_run "app log (last 80 lines)" "f=\$(ls -t $L/log $L/log1 $L/log2 $L/log/* 2>/dev/null | head -n 1); echo \"-- \$f\"; tail -n 80 \$f"]
+    }
+    return $r
+}
+
+# ---------- terminal (opt-in "terminal", login; one command at a time, no input) ----------
+# The command runs as root in sh (output = stdout + stderr) from the working folder of the last command; "cd" carries on.
+# GET /api/term?off=N returns the output from byte N on, the state in headers. A command is stopped after 10 minutes.
+set term_dir /tmp/sgterm
+set term_pid 0
+set term_cwd /
+set term_tmr ""
+proc term_running {} {
+    global term_pid term_dir
+    if {!$term_pid} { return 0 }
+    catch {wait -nohang $term_pid}
+    if {[file exists $term_dir/rc]} { return 0 }
+    if {[catch {set f [open /proc/$term_pid/stat r]; set st [$f read]; $f close}]} { return 0 }
+    expr {![regexp {^[0-9]+ \(.*\) Z} $st]}
+}
+# the process and all its children (by the parent pid in /proc/<pid>/stat)
+proc term_tree {pid} {
+    set kids {}
+    foreach d [glob -nocomplain -directory /proc {[0-9]*}] {
+        if {![catch {set f [open $d/stat r]; set st [$f read]; $f close}] && [regexp {\) [A-Z] ([0-9]+)} $st -> pp] && $pp == $pid} {
+            lappend kids {*}[term_tree [file tail $d]]
+        }
+    }
+    return [concat $pid $kids]
+}
+proc term_kill {} {
+    global term_pid term_tmr
+    if {$term_tmr ne ""} { catch {after cancel $term_tmr}; set term_tmr "" }
+    if {[term_running]} {
+        foreach p [term_tree $term_pid] { catch {exec kill -9 $p} }
+        catch {wait -nohang $term_pid}
+        log "terminal: command stopped"
+    }
+}
+proc term_start {line} {
+    global term_dir term_pid term_cwd term_tmr csvdir
+    file mkdir $term_dir
+    foreach n {out rc cwd} { file delete $term_dir/$n }
+    set f [open $term_dir/cmd.sh w]; $f puts $line; $f close
+    set f [open $term_dir/run.sh w]
+    $f puts "trap 'rc=\$?; pwd > $term_dir/cwd; echo \$rc > $term_dir/rc' EXIT"
+    $f puts "cd \"\$(cat $term_dir/wd)\" 2>/dev/null || cd /"
+    $f puts ". $term_dir/cmd.sh"
+    $f close
+    set f [open $term_dir/wd w]; $f puts -nonewline $term_cwd; $f close
+    set term_pid [lindex [exec sh -c "sh $term_dir/run.sh > $term_dir/out 2>&1 < /dev/null" &] 0]
+    set term_tmr [after 600000 term_kill]
+    # audit trail: every command with its time (the page says so)
+    catch {set a [open $csvdir/terminal.log a]; $a puts "[clock format [clock seconds] -format {%Y-%m-%d %H:%M:%S} -gmt 1] $term_cwd\$ [string map {\n { ; }} $line]"; $a close}
+}
+proc term_poll {c off} {
+    global term_dir term_cwd
+    set run [term_running]
+    if {!$run && [file exists $term_dir/cwd]} {
+        catch {set f [open $term_dir/cwd r]; set w [string trim [$f read]]; $f close; if {$w ne ""} { set term_cwd $w }}
+    }
+    set rc ""
+    catch {set f [open $term_dir/rc r]; set rc [string trim [$f read]]; $f close}
+    set d ""
+    set size 0
+    if {[file exists $term_dir/out]} {
+        set size [file size $term_dir/out]
+        if {$off < $size} { set f [open $term_dir/out r]; $f seek $off; set d [$f read 65536]; $f close }
+    }
+    set next [expr {$off + [string bytelength $d]}]
+    reply $c 200 $d "text/plain; charset=utf-8" [list X-Run $run X-Rc $rc X-Cwd [string map {\r {} \n {}} $term_cwd] X-Off $next X-Size $size Access-Control-Expose-Headers "X-Run, X-Rc, X-Cwd, X-Off, X-Size"]
+}
+
 proc handle {c method path query host body origin} {
-    global csvdir page mfile mbakdir mach_keys livedir stockscript cfwscript cfwstage stock_ver sess sess_ttl req_tok
+    global csvdir page mfile mbakdir mach_keys livedir stockscript cfwscript cfwstage stock_ver sess sess_ttl req_tok optin_feats
     if {$method eq "OPTIONS"} { return [reply $c 204 ""] }
     # every write needs a login, except the login itself, the logout and the browser clock (only while it is unset)
     if {$method eq "POST" && [lsearch {/api/login /api/logout /api/clock} $path] < 0 && ![sess_left 1]} {
@@ -879,6 +1148,58 @@ proc handle {c method path query host body origin} {
             log "clock set from the browser: $t"
             reply $c 200 {{"ok":true,"set":true}}
         }
+        "GET /api/optin" { reply $c 200 [optin_json] }
+        "POST /api/optin" {
+            if {$origin ne "http://$host:3030"} { return [err $c 403 "open the printer dashboard to change this"] }
+            set pa [take_auth $body]
+            if {![regexp {^([a-z0-9]+) (on|off)$} [string trim [lindex $pa 0]] -> k v] || $k ni $optin_feats} { return [err $c 400 "bad request"] }
+            if {$v eq "on"} {
+                set m [auth_check [lindex $pa 1]]
+                if {$m ne ""} { return [err $c 403 $m] }
+            }
+            optin_set $k [expr {$v eq "on"}]
+            if {$v eq "off" && $k eq "terminal"} { term_kill }
+            log "opt-in $k $v"
+            reply $c 200 "{\"ok\":true,\"optin\":[optin_json]}"
+        }
+        "GET /api/gaugefw" { reply $c 200 [gf_info] }
+        "POST /api/gaugefw" {
+            if {$origin ne "http://$host:3030"} { return [err $c 403 "open the printer dashboard to install this"] }
+            set pa [take_auth $body]
+            if {![regexp {^INSTALL ([a-z0-9]+)$} [string trim [lindex $pa 0]] -> k]} { return [err $c 400 "confirmation text required"] }
+            if {![optin_has gaugefw]} { return [err $c 403 "switch on the opt-in for the gauge firmware first"] }
+            set m [auth_check [lindex $pa 1]]
+            if {$m ne ""} { return [err $c 403 $m] }
+            if {![printer_idle]} { return [err $c 409 "the printer is printing"] }
+            set m [gf_install $k]
+            if {$m ne ""} { log "gauge firmware $k: $m"; return [err $c 500 [json_esc $m]] }
+            reply $c 200 "{\"ok\":true,\"info\":[gf_info]}"
+        }
+        "GET /api/diag" {
+            if {[sess_left 0] <= 0} { return [err $c 401 "login required"] }
+            if {![regexp {(^|&)t=([a-z]+)(&|$)} $query -> - t] || $t ni {camera network system gauge logs all}} { return [err $c 400 "bad topic"] }
+            reply $c 200 [diag_report $t $host] "text/plain; charset=utf-8"
+        }
+        "GET /api/term" {
+            if {[sess_left 0] <= 0} { return [err $c 401 "login required"] }
+            if {![optin_has terminal]} { return [err $c 403 "the terminal is not switched on"] }
+            set off 0
+            regexp {(^|&)off=([0-9]+)(&|$)} $query -> - off
+            term_poll $c $off
+        }
+        "POST /api/term" {
+            if {$origin ne "http://$host:3030"} { return [err $c 403 "open the printer dashboard to use the terminal"] }
+            if {![optin_has terminal]} { return [err $c 403 "the terminal is not switched on"] }
+            set line [string trim $body]
+            if {$line eq ""} { return [err $c 400 "empty command"] }
+            if {[term_running]} { return [err $c 409 "a command is still running"] }
+            term_start $line
+            reply $c 200 {{"ok":true}}
+        }
+        "POST /api/term/kill" {
+            term_kill
+            reply $c 200 {{"ok":true}}
+        }
         "POST /api/calib" {
             if {![regexp {(^|&)k=(-?[0-9.]+)(&|$)} $query -> - k] || ![valid_k $k]} {
                 return [err $c 400 "bad k"]
@@ -890,7 +1211,7 @@ proc handle {c method path query host body origin} {
             reply $c 200 "{\"ok\":true,\"id\":\"[send_cmd "k $k"]\"}"
         }
         default {
-            if {$path in {/ /index.html /api/ping /api/telnet /api/cfw/info /api/cfw/stage /api/cfw/apply /api/cfw/clear /api/stock/check /api/stock/restore /api/password /api/cmd /api/calib /api/slow /api/slowdel /api/resin /api/resindel /api/fprof /api/profdel /api/flex /api/machine /api/machine/restore /api/machine/delete /api/logdel /api/tldel /api/clock}} {
+            if {$path in {/ /index.html /api/ping /api/telnet /api/cfw/info /api/cfw/stage /api/cfw/apply /api/cfw/clear /api/stock/check /api/stock/restore /api/password /api/cmd /api/calib /api/slow /api/slowdel /api/resin /api/resindel /api/fprof /api/profdel /api/flex /api/machine /api/machine/restore /api/machine/delete /api/logdel /api/tldel /api/clock /api/optin /api/gaugefw /api/diag /api/term /api/term/kill}} {
                 err $c 405 "method not allowed"
             } else {
                 err $c 404 "not found"

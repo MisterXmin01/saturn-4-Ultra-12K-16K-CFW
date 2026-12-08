@@ -77,6 +77,18 @@ the other files into one translation unit (static, no headers).
 * `sgwebd.tcl` (Jim Tcl) validates commands against a whitelist, keeps login sessions in memory (token header
   `X-SG-Token`, password = the root password), writes settings files and hands the commands to the library.
   `machlib.tcl` / `machguard.tcl` read, write and guard `machine_param_ref.bin` (22/23-byte header + JSON + CRC).
+* Opt-in features (`sgwebd` `/api/optin`, stored in `sglog/optin.txt`): anything that may not be fully revertable or that
+  opens the printer wider stays locked until the owner switches it on in the Developer card (printer password + a list
+  of what it means). Now: `gaugefw` (16K strain gauge board firmware installer, `/api/gaugefw`, images made at build
+  time by `tools/build_mod.sh` + `tools/gauge_fw.py` into `mod/gaugefw/`, original kept in `sglog/gaugefw_backup/`) and
+  `terminal` (`/api/term`: one shell command at a time as root, no input, 10 min limit, every command appended to
+  `sglog/terminal.log`). A new one: `optin_feats` in `sgwebd.tcl`, a row in the Developer card, `OI_TXT` in the page.
+* `GET /api/diag?t=camera|network|system|gauge|logs|all` (login): fixed read-only shell snippets + TCP probes of
+  sgcam (:8091) and the app's RTSP server (:554); the page's Diagnostics card adds findings from the report.
+* Machine settings card: `MALL` in the page maps every `M5000` line of Elegoo's machine .gcode to the app's JSON key
+  (`ax0.`/`ax1.` = `axis_params[0/1]`, `rp.` = `rotate_param`, `[i]` = array element; keys from the app's strings,
+  the axis/rotate layout is not checked on a printer yet: a key not found shows "–"). Only `MSET` / `MTILT` rows write.
+* Print report (Job history card, chart button): built in the browser from the job CSV (pull = −g_min per layer).
 * `stock_restore.sh` reads `/customer/mod/TARGET` (emitted by `tools/targets.py`), verifies the target-specific
   cached stock image, and arms U-Boot's own recovery (`EMMCUpgradeEnable`).
 

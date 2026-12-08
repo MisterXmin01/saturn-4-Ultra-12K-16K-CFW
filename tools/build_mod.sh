@@ -76,6 +76,14 @@ fi
 tools/build_sgcam.sh > "$B/build_sgcam.log"
 cp build/sgcam/sgcam.stripped "$EXTRA/mod/sgcam"
 chmod 755 "$EXTRA/mod/sgcam"
+# 16K strain gauge board firmware images (opt-in installer of the dashboard, sgwebd /api/gaugefw): made here from the stock file of
+# the unpacked image (never committed); gauge_fw.py refuses any file other than the known stock 1.1.0, then no images are shipped.
+GSTOCK="$WORK/fs/customer/resources/upgrade_cbd_app_lcd_strain_gauge_1.1.0.bin"
+if [ -f "$GSTOCK" ] && $PY tools/gauge_fw.py build "$GSTOCK" "$EXTRA/mod/gaugefw" > "$B/gauge_fw.log" 2>&1; then
+    echo "== gauge firmware images: $(ls "$EXTRA/mod/gaugefw" | tr '\n' ' ')"
+else
+    rm -rf "$EXTRA/mod/gaugefw"; echo "== gauge firmware images: none (no stock 1.1.0 file in $WORK, see $B/gauge_fw.log)"
+fi
 STATE="$(realpath "$B")/customer.fakeroot"
 # copy stock tree + overlay inside one fakeroot session -> state file with root owners
 fakeroot -i "$WORK/fs/customer.fakeroot" -s "$STATE" -- sh -euc '
