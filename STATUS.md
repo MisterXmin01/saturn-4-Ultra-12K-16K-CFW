@@ -21,3 +21,5 @@
 ## Next Steps
 1. **Dynamic Tilt Telemetry & Live Verification:** Optional per-layer stop-reason tags (`shortened`, `gate`, `base`, `full`, `slow`, `obs`) + CSV fields, and live print verification/tuning on 12K Rev B (`V1.5.4B`) for single-object center and multi-part plates.
 2. **12K Dashboard Cleanup:** Hide unused vat heater cards when `HAS_HEATER=0`.
+3. **16K gauge at 40 Hz:** board patch + probe/revert images built (`tools/gauge_fw.py`, notes in `docs/strain_gauge_board_fw.txt` "40 Hz PATCH"), NOT flashed. Next: owner's go for step 1 (probe image) on the 16K Rev B; stage 2 in libsgtap = shorten chitu's partial-frame usleep (Rev B RA `0x7ea68`) for >= 40/s, runtime NRISE 4 and gauge sync off when the gauge is fast.
+4. **Dynamic Retract (force-limited tilt release):** design only, see [`docs/dynamic_retract.txt`](docs/dynamic_retract.txt). Read-only RE first (is-idle op / move timeout, stock ramp registers, hold current), then `sgfl.c` + host test, VMAX arbiter in `sgtilt.c`, observe mode on 12K Rev B.

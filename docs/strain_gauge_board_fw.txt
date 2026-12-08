@@ -43,3 +43,58 @@ HOW THE BOARD IS FLASHED AND WHY IT IS "UP TO DATE" (read-only, 2026-10-24: chit
   what it does with an invalid application cannot be established from the files. A changed image can only be tried on the real board.
 - A recovery path would exist only if the bootloader stays in YMODEM-receive mode with an invalid application and chitu keeps sending the file: then restoring the stock file by a USB
   update of the customer volume would re-flash it at the next boot. NOT verified.
+
+40 Hz PATCH (built 2026-12-07, NOT flashed yet) - tools/gauge_fw.py
+=====================================================================
+Same file on 16K Rev B V1.5.7B (md5 b6979fd4..., byte-identical to V1.5.9). The board app has NO YMODEM code (its UART handler only parses
+"01 03 crc"): the YMODEM answers at boot (ACK, 'C', CAN) come from the BOOTLOADER, and chitu does not reset the board before sending
+(0x81bb4 -> 0x7ebb0 right after start-up). So a re-flash never depends on the installed app working; it depends only on the bootloader
+taking the header.
+PATCH (code only, 3 sites, checked against the stock bytes by the tool):
+- sampler 0x08004ae0 (60 bytes incl. literal): WriteConfig(0x1C) = 40 Hz / PGA 128 / channel A ONCE, then the ADC runs continuously; a sample is
+  read only when PA6 (DOUT/DRDY) is already low -> the main loop never blocks, the UART answer is immediate (latest sample, <= 25 ms old).
+  No sample for 80 ms (boot, ADC back at its 10 Hz default, stall) -> WriteConfig + blocking Read again (self-correcting). RAM: latest
+  0x200000d0 (read by the answer 0x08004acc, as before), time of the last sample 0x200000dc (was the 101 ms throttle); 0x200000bc unused now.
+- Read() 0x080048b6 and WriteConfig() 0x08004998: their first call 'PA6 = output' -> NOPs (they then set PA6 = input with pull-up as before):
+  Read() is now entered while the ADC drives DOUT low, the MCU must not drive it high. After each Read/WriteConfig the sampler sets PA6 = input.
+- Header: version byte 6 bumped, MD5 field recomputed; size and date unchanged. Verified: capstone disassembly of all three sites.
+IMAGES (tools/gauge_fw.py build STOCK build/gauge_fw [--ver N], default N 6; all installed under the stock file name):
+  1_probe  stock code, header 1.1.6  md5 c232b499c6745ee026843c8227870911   (bootloader test: behaviour unchanged)
+  2_40hz   40 Hz,      header 1.1.7  md5 5f37676da74d7dfd86f08de5aadaa401
+  3_revert stock code, header 1.1.8  md5 3ae2cca4db1cb0109b7916ee6b4db731   (stands to 2_40hz as 2_40hz stood to 1_probe)
+  stock    stock code, header 1.1.5  md5 b6979fd45a811fac2e7a1e74742c9ef9
+
+CHITU SIDE (16K Rev B V1.5.7B, read-only RE; V1.5.9 has the same structure at other addresses)
+- Poll loop (thread 0x80d68, "cs1237" module): request 0x7e904 = write "01 03 crc"; select() 1 s; read; if <= 4 bytes so far usleep(10 ms)
+  (bl 0x7ea64) and read again; valid frame -> usleep(10 ms) (0x7eb50); thread: process, usleep(10 ms) (0x80e84), next request.
+  => poll period = reply latency + ~30 ms. Stock: 167 + 30 = 197 ms. With the 40 Hz board (reply < 2 ms): ~31 ms = ~32 readings/s (ESTIMATE).
+  >= 40/s needs the partial-frame usleep shortened (libsgtap usleep wrapper, return address 0x7ea68 on Rev B): ~22 ms = ~45/s.
+- Per reading: spike filter |delta| > 200000 (as 12K); "stuck" counter S+0x70: > 41 identical values in a row -> health flag S+0x74 = 0
+  (0x2fdcf8, getter 0x811e8). Isolated repeats (polling faster than sampling) do not trip it; a stalled board still does (as stock).
+- Consumers read the LATEST value (0x8119c): the sg routine 0x7da40 (calibrate / probe / level, its own 10 ms loop), the foreign-matter guard
+  0x53ab8, 0x47dbc. Rate-independent; they only react sooner (probe / level stop earlier -> the levelled Z zero can shift by up to
+  speed x ~0.15 s: compare LEVELS.csv before / after). Noise ~2x (~0.7 g rms) vs thresholds of 55 g / 4 kg.
+- Recorder P+0x380: 2 slots (0 exposure, 1 lift) x 1024 records, bounded (no overflow; 1024 = ~25 s at 40/s). After each lift 0x813d8 logs
+  "layer %d, avg %d, peak %d, diff %d" and returns |min of the lift slot|; 0x7aab4: if that peak < machine +0x228 for more than machine +0x22c
+  layers in a row -> state 6 (stock print-failure alarm). A faster rate only measures the peak better.
+- Per reading a typed message (id 0xf1) goes to the app's message bus (0xead00, queued + 1-byte wake): 8x more messages -> watch CPU / RAM.
+- 12K chitu already runs the same app logic at 40 Hz, and libsgtap's own code is time-based (dynamic wait, tare) and runs at 40 Hz on 12K.
+  16K-only leftovers in libsgtap (stage 2): SP_DL_NRISE / DL_NRISE 2 (16K #ifdef), the gauge sync (GSYNC, assumes ~197 ms; at ~31 ms it delays
+  each release by <= ~0.2 s for nothing: switch it off during the trial), live.json LIVE_N 20 readings (= 0.5 s at 40/s).
+
+RISKS / UNKNOWNS
+- The bootloader's accept rule (header version? MD5? date?) is unknown: a refusal (CAN) changes nothing. Whatever rule takes 2_40hz also takes
+  3_revert (same fields changed in the same direction). 1_probe tests the rule with zero behaviour change.
+- Power loss during the ~1.5 s flash at boot: unknown bootloader behaviour (chitu re-sends the file at every boot).
+- If the patched code misbehaves, chitu reads constant / no values -> calibrate fails, no print; Linux, telnet and the dashboard still work -> revert.
+- A full "Return to stock" or a CFW update puts the stock file (header 1.1.5) back: a bootloader that only takes newer headers keeps whatever
+  runs on the board. To be really stock again: flash 3_revert FIRST, then return to stock.
+
+PROCEDURE (only with the owner's go; one step per power cycle, a FULL power cycle each time)
+0. Backup: cp /customer/resources/upgrade_cbd_app_lcd_strain_gauge_1.1.0.bin /media/mmcblk0p2/sglog/live_backup_<date>/ (+ md5sum).
+1. Install 1_probe: TPUT upload to <name>.new, md5sum = MD5SUMS, mv <name>.new <name>, sync; power cycle. Check log1/log2: "ymodem_init",
+   "ymodem_transmit %d" (compare with the stock boot), no "No response from MCU"; gauge still ~5/s and levelling OK.
+   Taken = the bootloader accepts a newer header. Refused = stop here and rethink (nothing changed).
+2. Install 2_40hz the same way; power cycle. Check: readings/s (live.json / CSV counts), "read data:%d" every 5 s, no "read timeout",
+   chitu CPU / RAM, then a dry run: calibrate, probe, level (LEVELS.csv Z zero vs before), foreign-matter guard, a few layers.
+3. Revert at any time: install 3_revert, power cycle (and put the stock file back afterwards if wanted).

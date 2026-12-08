@@ -1,0 +1,91 @@
+DYNAMIC RETRACT = FORCE-LIMITED TILT RELEASE (design, NOT built, 2026-12-07)
+============================================================================
+Goal (user): while the plate is pulled off the FEP, watch the pull (peel) force and never pull harder than a set
+maximum. It must act in real time inside the move, not layer to layer.
+
+"Retract" here = the RELEASE move of the tilt (X) axis, 0 -> 140 deg. That is where the peel force builds up (Dynamic Lift and
+Dynamic Tilt measure it there; peaks 0.1 .. 7 kg, docs/dynamic_wait.txt). The Z axis is moved by the app's own axis_move (SG_Z_MOVE),
+whose step generator is not reverse-engineered, so Z cannot be slowed mid-move without a lot more RE: not part of this design.
+
+1. WHAT IS ALREADY REAL TIME (nothing new is needed in the motion stack itself)
+- sgtilt.c tilt_thread polls every T_POLL_US = 4 ms while a release is armed (t_poll -> dl_poll, sp_poll), under the app's SPI
+  mutex, and writes the TMC5130 ramp register VMAX in the middle of a move. The chip's own ramp generator applies a new VMAX at
+  once with its AMAX/DMAX ramp. In positioning mode VMAX can be changed at any time: lower = slow down, 0 = stop on the ramp,
+  > 0 again = continue to the same XTARGET.
+- Already used live: Dynamic Lift (VMAX switch to the fast speed after separation) and Dynamic Tilt (VMAX = 0 braking).
+- So the actuator side is a velocity command at ~250 Hz. The limit comes from the FORCE SENSOR:
+    16K: gauge board, one reading every ~197 ms, each ~170 ms old when it arrives (docs/strain_gauge_protocol.txt,
+         docs/strain_gauge_board_fw.txt). Event -> first reading that shows it: up to ~0.35 s.
+    12K: CS1237 read directly at 40 Hz (docs/port_12k.txt). Event -> reading: ~25 ms conversion + the app's read cadence
+         (not measured yet; estimate 30-60 ms).
+
+2. WHY THE SENSOR DELAY DECIDES EVERYTHING
+Force overshoot after the limit is crossed, with s = force rise per degree while pulling (g/deg), v = tilt speed (deg/s),
+tau = sensor dead time (s), a = deceleration of the chip ramp (deg/s^2):
+    overshoot ~= s * (v * tau + v^2 / (2 a))
+Example with s = 300 g/deg (PLACEHOLDER: phase 0 measures it), braking term left out:
+                     v = 36 deg/s     v = 10 deg/s    v = 3 deg/s
+    16K, tau 0.35 s     ~3.8 kg          ~1.0 kg        ~0.3 kg
+    12K, tau 0.05 s     ~0.5 kg          ~0.15 kg       ~0.05 kg
+=> 12K: a real-time force limit works at normal speeds. 16K: a reactive limit only works when the move is already slow near the
+   limit, so it needs feed-forward (section 4). On 16K this limit comes from the sensor's physics, and no code change fixes it.
+
+3. CONTROL LAW (force governor, runs on every new gauge reading, applied by the 4 ms thread)
+F = pull force in g (positive number = pulling; the gauge gives negative values for a peel, relative to the mean of the readings
+just before the release, as dl.base_raw). H = FMAX - F = headroom. Largest speed whose predicted stop force stays <= FMAX:
+    s * v^2 / (2a) + s * tau * v = H   ->   v_allow = a * ( sqrt(tau^2 + 2 H / (s a)) - tau )
+    v_cmd = clamp(v_allow, V_CREEP, v_wanted)      v_wanted = what the profile / two-stage fix / Dynamic Lift asks now
+- s from a least-squares slope of the last readings over angle (as sgpeel.c), floored with s_prior = the rise slope learned on
+  the previous layers (layers are alike). s <= 0 (force flat or falling = peeling off / separated) -> v_allow = v_wanted.
+- H <= 0 -> "hold": V_CREEP (slow crawl, default 1-2 deg/s, never 0 until the points in 5 are known). Under a constant pull the
+  peel front creeps and F relaxes; when F < FMAX - HYST the governor gives speed back by itself.
+- HOLDMAX: after this time over the limit, keep going at V_CREEP and count an "over-limit" layer (the print never stalls).
+- Separation (sgdl.c detector: peak >= 100 g then rising readings) ends the limiting for the rest of the release.
+- Hysteresis on VMAX writes (only when the request changes by > ~5 %) so the 4 ms thread does not spam SPI writes.
+
+4. 16K: FEED-FORWARD SO THE SLOW SENSOR IS ENOUGH
+- Previous layer's F(angle) curve: the angle where the rise starts and its slope repeat from layer to layer. Slow to the speed the
+  table above allows BEFORE that angle (minus a margin), then let the governor run.
+- Dynamic Lift already learns a start speed per job from the peaks; keep it as the outer loop. With the limiter active the
+  peaks are capped, so Dynamic Lift must treat "limiter slowed or held" as peak > LIMIT (else it keeps raising the start speed).
+- 40 Hz gauge board patch BUILT (tools/gauge_fw.py, docs/strain_gauge_board_fw.txt "40 Hz PATCH"): continuous 40 Hz, immediate
+  answers; chitu then polls ~32/s (~45/s with its partial-frame usleep shortened by libsgtap). Not flashed yet; with it the 16K
+  dead time drops from ~0.35 s to ~0.05 s and the 12K numbers of section 2 apply.
+
+5. MUST BE ANSWERED BEFORE ANY BUILD (read-only RE on work/ + one dry run per target)
+a) How the app decides a tilt move is over: is-idle op [7] (V1.5.9 0x853c8) and its caller. If it tests standstill (stst)
+   rather than position = target, a VMAX = 0 hold would end the move early (the app would start the return). Also: any timeout
+   on the move (Dynamic Lift's 10 deg/s releases, ~14 s, are known to be accepted; longer is unknown).
+b) The ramp registers the stock move op writes (A1, V1, AMAX, DMAX, D1, VSTART, VSTOP): the braking term in section 2.
+c) Hold current: the machine setting IHOLD is 0. At standstill the driver drops to 0 current after TPOWERDOWN, and a peel pull
+   of several kg could turn the vat back (lost steps, wrong return). That is why the hold is a crawl, not VMAX = 0. A real stop
+   would need a temporary IHOLD <= IRUN (user rule: never above the run current setting) and a restore.
+d) Dead time tau per target: record angle + force at the full gauge rate and fit the delay (12K: also the app's read cadence).
+e) s (g/deg) on real layers: same recording.
+
+6. IMPLEMENTATION MAP (same pattern as Dynamic Lift / Dynamic Tilt)
+- mods/src/sgtap/sgfl.c: pure C, no libm, no app memory (fl_cfg, fl_det, fl_start, fl_feed(g, deg, t_us) -> v request,
+  flags hold / over / separated). Host test sgfltest.c: FEP model (spring up to adhesion, creep under load) + sensor model
+  (5 Hz/170 ms and 40 Hz/30 ms) -> checks the overshoot stays within the table and that the print never stalls.
+- sglog.c: sg_hist_since with time stamps (hist[].ts exists): age of the newest reading, staleness watchdog.
+- sgtilt.c:
+  * VMAX ARBITER first: today t_poll (SW), dl_poll (DL), sp_poll (DLU, SPB, restore) each write R_VMAX. Replace with one
+    t_vmax_req(src, v) that writes min(requests); Dynamic Tilt's brake (0) wins over everything. Without this the limiter and
+    Dynamic Lift's speed switch fight over VMAX.
+  * fl_arm next to dl_arm / sp_arm (release moves of a printing layer only), fl_poll in t_poll after dl_poll. Same guards as
+    today: move generation t_tgen, XTARGET read back == armed target before every write (an app retarget cancels), deadline.
+  * Never writes XTARGET, never raises VMAX above what the app or the other modules asked: the move can only get slower.
+  * No new gauge reading for > 2 poll periods (16K 0.4 s, 12K 0.1 s): give up for this release, VMAX back to v_wanted (= stock).
+  * TILTTRACE rows "FL,x,v_req,g"; per release: peak, slowed ms, hold ms, over-limit -> live.json + job CSV.
+- Settings <csvdir>/FORCELIM "MODE FMAX_G HYST_G VCREEP HOLDMAX_S TAU_MS" (MODE 0 off, 1 observe = compute + log, write nothing,
+  2 on). Command "forcelim ..." needs the whitelist entry in sgwebd.tcl AND the parser (sgweb.c run_cmd). Kill switch
+  /customer/mod/sgfl_disable. Dashboard: a tab in the Tilt Control card, controls in WRITE_SEL, "?" note.
+- Precedence: kill switch > Dynamic Tilt brake > force limit > slow layers / Dynamic Lift / two-stage speed.
+
+7. ORDER OF WORK
+0. RE points 5a-5c (read-only), sgfl.c + sgfltest.c on the host.
+1. Observe mode on the 12K Rev B test printer (dry run, then a real print): logs what the governor WOULD do; fit tau and s (5d, 5e).
+2. Mode "on" on 12K with a high FMAX first, then lower it; compare peaks and release times with Dynamic Lift alone.
+3. 16K: observe mode + feed-forward; decide about the gauge board rate only after that.
+Optional research: TMC5130 StallGuard2 load value (DRV_STATUS bits 9:0, a single read; only valid in SpreadCycle, StealthChop is
+in use) as a second load signal at the motor, updated about once per full step (~50 ms at 36 deg/s).
