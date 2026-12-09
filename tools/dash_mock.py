@@ -20,6 +20,14 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GOO_SIZE = 195477 + 64
 
 
+def mach_bytes():
+    """A small fake machine_param_ref.bin: header without '{', JSON, 5 trailing bytes (only some keys: the rest shows 'not found')."""
+    j = {"i_hold": 8, "i_run": 20, "acceleration": 800, "z_i_hold": 10, "z_i_run": 24,
+         "axis_params": [{"max_position": 220.0, "max_speed": 20.0, "distance_per_step": 0.000625, "stepper_direction": 1},
+                         {"max_position": 140.0, "max_speed": 144.0, "distance_per_step": 0.05625, "stepper_direction": -1}]}
+    return b"\x00\x01" + b"\x00" * 20 + json.dumps(j).encode() + b"\x00" * 5
+
+
 def goo_bytes(lh=0.06, expo=2.5, bexpo=30.0, bcount=5, layers=1200):
     """a .goo V3 file: header only (+ padding), the fields the page reads at their offsets (tools/goo_info.py)"""
     b = bytearray(GOO_SIZE)
@@ -47,6 +55,7 @@ class State:
         self.files = {"/media/mmcblk0p3/": {"benchy_0.06mm.goo": (now - 3600, goo_bytes()),
                                             "cube_0.05mm.goo": (now - 7200, goo_bytes(lh=0.05, expo=2.2)),
                                             "old.ctb": (now - 86400, b"\0" * 2048)},
+                      "/media/mmcblk0p1/": {"machine_param_ref.bin": (now - 9000, mach_bytes())},
                       "/media/mmcblk0p2/sglog/resins/": {"Test Grey.txt": (now - 600, b"bottom 6\ntransition 4\n20 25000 1500 0 0\n50 30000 2500 5000 3000\n100 40000 4000 0 0\n")}}
 
     def ui(self):

@@ -2281,7 +2281,8 @@ function render() {
   // force (live.json)
   const last = readings[readings.length - 1];
   $("g").textContent = last ? fmtG(grams(last[2])) : "–";
-  $("raw").innerHTML = last ? `raw ${last[2].toLocaleString("en-US")}<br>${clock(last[1])}` : "";
+  { const rs = rateNow();
+    $("raw").innerHTML = last ? `raw ${last[2].toLocaleString("en-US")}<br>${clock(last[1])}` + (rs != null ? `<br><span title="Readings per second from the force sensor (last 10 s). Stock board: about 5; 40 Hz board: about 30">${rs.toFixed(1)} readings/s</span>` : "") : ""; }
   const jobCsv = L && L.job.csv;
   const jobR = readings.filter(r => r[5] && r[5] === jobCsv);
   if (L && L.ref && jobR.length) {
@@ -2580,6 +2581,8 @@ setInterval(() => {
 
 // ---------- live force: /tmp/sgweb/live.json (libsgtap, every 0.5 s) ----------
 let liveSame = 0;                                  // polls without a new live.json
+const RATE = [];                                         // [live.json now, seq]: readings/s on the Force card
+const rateNow = () => { if (RATE.length < 3) return null; const a = RATE[0], b = RATE[RATE.length - 1]; return b[0] - a[0] >= 3 ? (b[1] - a[1]) / (b[0] - a[0]) : null; };
 async function pollLive() {
   try {
     const r = await fetch(LIVE + "?" + Date.now(), {cache: "no-store"});
@@ -2599,6 +2602,10 @@ async function pollLive() {
     if (readings.length && readings[0][1] < readings[readings.length - 1][1] - 900)
       readings = readings.filter(x => x[1] >= readings[readings.length - 1][1] - 900);
     fxClass(j.flex);
+    if (typeof j.seq === "number") {                       // readings per second from the logger's running count (last ~10 s)
+      RATE.push([j.now, j.seq]);
+      while (RATE.length > 2 && RATE[0][0] < j.now - 10) RATE.shift();
+    }
     L = j;
     fcSave(false);
     if (j.heat && j.heat.t != null && (!temps.length || temps[temps.length - 1][0] !== j.now)) {
@@ -6148,8 +6155,17 @@ $("mcancel").addEventListener("click", () => { MS.parsed = null; MS.sel = new Se
 $("mdl").addEventListener("click", async () => {
   try {
     const sv = await msSaved(), lv = msLive(), tl = L && L.tilt && L.tilt.prof ? L.tilt : null, out = [];
-    for (const d of MSET) out.push(`M5000 I${d.g} ${d.l}${lv ? lv[d.key] : msSv(sv, d.key)}\t;${d.name}`);
-    if (tl) { for (const l of MTILT) out.push(`M5000 I200 ${l}${tl.prof[MTILT.indexOf(l)].toFixed(6)}\t;${mtName(l)}`); out.push(`M5000 I201 E${tl.n}\t;Tilt N`); }
+    out.push(";Machine settings of this printer, read from " + MS_FILE + " (" + new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC)");
+    out.push(";Part 1: the lines this page can change (upload this file to apply edits to them)");
+    const done = new Set();
+    for (const d of MSET) { out.push(`M5000 I${d.g} ${d.l}${lv ? lv[d.key] : msSv(sv, d.key)}\t;${d.name}`); done.add(d.code); }
+    if (tl) { for (const l of MTILT) { out.push(`M5000 I200 ${l}${tl.prof[MTILT.indexOf(l)].toFixed(6)}\t;${mtName(l)}`); done.add("I200 " + l); } out.push(`M5000 I201 E${tl.n}\t;Tilt N`); done.add("I201 E"); }
+    out.push(";Part 2: every other setting of the machine file with its saved value (for reference; this page leaves these lines alone)");
+    for (const e of MALL) {
+      if (done.has(e[0])) continue;
+      const v = sv ? msGet(sv, e[1]) : undefined, m = e[0].match(/^(I\d+(?: A\d+)?) ([A-Z])$/);
+      out.push(v === undefined || v === null || typeof v === "object" || !m ? `;M5000 ${e[0]} ?\t;${e[2]} (not found in the saved file)` : `M5000 ${m[1]} ${m[2]}${v}\t;${e[2]}`);
+    }
     out.push("M5999 I0\t;Save machine parameters");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([out.join("\n") + "\n"], {type: "text/plain"}));
