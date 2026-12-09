@@ -27,6 +27,11 @@
 #   POST /api/machine     body "<label>\n<name value>\n..." (settings of machlib.tcl mach_keys, ints in range):
 #                          backup of the saved machine settings file (last 10 in sglog/machine_backups/), the
 #                          values patched into it, its CRC recomputed, written + read back -> {"ok":true,"n":..,"backup":".."}
+#   POST /api/machine/set body "<label>\n<spec value>\n...[\nauth:<password>]": ANY number of the saved file (settings panel);
+#                          spec = name | ax0.name | ax1.name | rp.name, optionally [i] (machlib.tcl mach_patch_path); whole numbers where
+#                          the app keeps ints, the mach_keys ranges; settings of mach_critical need the password. Backup, CRC, written +
+#                          read back as /api/machine -> {"ok":true,"n":..,"backup":"..","crit":0|1}. The page then sends cmd "mreload"
+#                          (libsgtap: the app's own loader reads the file into the live settings).
 #   POST /api/machine/restore  body "<backup file name>": the backup (CRC checked) becomes the saved file
 #   POST /api/machine/delete body "<backup file name>": deletes that backup from sglog/machine_backups
 #   POST /api/tldel        body "<job log name>\n...": deletes only the time-lapse of those jobs (the logs stay)
@@ -892,6 +897,7 @@ proc handle {c method path query host body origin} {
             } elseif {[regexp {^(slowlayers|tilt2|joblog) [01]$} $cmd]} {
             } elseif {[regexp {^slowbeep (0|1|test)$} $cmd]} {
             } elseif {[regexp {^gaugerate (0|40|80|120)$} $cmd]} {
+            } elseif {$cmd eq "mreload"} {
             } elseif {[regexp {^heatmode [012]$} $cmd]} {
             } elseif {$cmd eq "finok" || [regexp {^(light|sound) [01]$} $cmd]} {
             } elseif {$cmd eq "lcdoff"} {
@@ -1049,6 +1055,52 @@ proc handle {c method path query host body origin} {
             file rename -force $tmp $mfile
             log "machine settings: [expr {[llength $pairs] / 2}] changed ($pairs), backup $bak"
             reply $c 200 "{\"ok\":true,\"n\":[expr {[llength $pairs] / 2}],\"backup\":\"$bak\"}"
+        }
+        "POST /api/machine/set" {
+            set pa [take_auth $body]
+            set lines [split [string trim [lindex $pa 0]] \n]
+            set label [string trim [lindex $lines 0]]
+            set pairs {}
+            set crit 0
+            foreach l [lrange $lines 1 end] {
+                set l [string trim $l]
+                if {$l eq ""} continue
+                if {![regexp {^([a-z0-9_.]+(\[[0-9]\])?) (-?[0-9]+(\.[0-9]+)?)$} $l -> k ki v vf]} {
+                    return [err $c 400 "bad setting line"]
+                }
+                if {[dict exists $mach_keys $k]} {
+                    lassign [dict get $mach_keys $k] lo hi
+                    if {$v < $lo || $v > $hi} { return [err $c 400 "$k outside $lo..$hi"] }
+                }
+                if {[mach_critical $k]} { set crit 1 }
+                lappend pairs $k $v
+            }
+            if {[llength $pairs] == 0 || [llength $pairs] > 400} { return [err $c 400 "no settings"] }
+            if {$crit} {
+                set m [auth_check [lindex $pa 1]]
+                if {$m ne ""} { return [err $c 403 $m] }
+            }
+            lassign [mach_read $mfile] ok json crc
+            if {!$ok} { return [err $c 400 "the saved settings file is not valid, nothing written"] }
+            set njson $json
+            set chg {}
+            foreach {k v} $pairs {
+                if {[catch {mach_patch_path $njson $k $v} r]} { return [err $c 400 $r] }
+                lassign $r njson old
+                lappend chg "$k $old->$v"
+            }
+            set bak [mach_backup $label]
+            set tmp [file dirname $mfile]/.machine_tmp
+            if {[catch {
+                mach_write $mfile $njson $tmp
+                lassign [mach_read $tmp] ok2 j2 c2
+            } e] || !$ok2 || $j2 ne $njson} {
+                catch {file delete $tmp}
+                return [err $c 500 "check after writing failed, nothing changed"]
+            }
+            file rename -force $tmp $mfile
+            log "machine settings (panel): [expr {[llength $pairs] / 2}] changed ([join $chg {, }]), backup $bak"
+            reply $c 200 "{\"ok\":true,\"n\":[expr {[llength $pairs] / 2}],\"backup\":\"$bak\",\"crit\":$crit}"
         }
         "POST /api/machine/restore" {
             set name [string trim $body]

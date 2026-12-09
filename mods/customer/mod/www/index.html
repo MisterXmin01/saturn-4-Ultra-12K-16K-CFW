@@ -763,6 +763,12 @@
   .mvrow .cd { color: var(--muted); font-size: 12px; font-family: "Roboto Mono", monospace; overflow-wrap: anywhere; }
   .mvrow b { font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; max-width: 22ch; }
   .mvhead { font-weight: 500; margin-top: 14px; }
+  .mvrow input { width: 12ch; margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  .mvrow.chg input { border-color: var(--green); }
+  .mvrow.bad input { border-color: var(--errtxt); }
+  .mvrow .lk { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-left: 6px; white-space: nowrap; }
+  .mvtopic { font-weight: 500; margin-top: 16px; padding: 4px 0; display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+  #mvbar { position: sticky; bottom: 0; background: var(--card); padding: 8px 0; border-top: 1px solid var(--line); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; z-index: 2; }
   .mnote { background: var(--mbg); border: 1px solid var(--warn); border-radius: 8px; padding: 8px 10px; font-size: 13px; color: var(--mnotetxt); }
   .mchk div { margin: 2px 0; }
   .mchk .ok { color: var(--gtxt); }
@@ -1821,11 +1827,13 @@
       <label class="btn" for="mup">Upload .gcode</label>
       <input type="file" id="mup" accept=".gcode,.txt" hidden>
       <button class="btn" id="mdl">Download current</button>
-      <button class="btn" id="mviewbtn" aria-expanded="false" aria-controls="mview">Show all saved settings</button>
+      <button class="btn" id="mviewbtn" aria-expanded="false" aria-controls="mview">All settings (edit)</button>
     </div>
     <div id="mview" hidden style="margin-top: 10px">
       <input type="search" id="mvq" placeholder="Filter (name, code or key)" aria-label="Filter the saved settings" style="width: 100%; box-sizing: border-box">
       <div id="mvlist"></div>
+      <div id="mvbar"><span class="sub" id="mvn" style="flex: 1; min-width: 12ch">No changes</span>
+        <button class="btn" id="mvundo" disabled>Undo changes</button><button class="btn primary" id="mvsave" disabled>Save and apply</button></div>
     </div>
     <div class="mchk sub" id="mchk" role="status" style="margin-top: 10px"></div>
     <div id="mtblwrap" hidden>
@@ -2702,7 +2710,7 @@ async function authPoll() {
 // Every control that writes to the printer (through sgwebd): greyed while logged out, a click opens the login dialog instead.
 // Draft edits (dial steps, number boxes) and the controls that only open a card stay usable. Not covered: the app's own
 // print control, file delete and upload (SDCP on :3030).
-const WRITE_SEL = ["#pfinok", "#lightsw", "label:has(#lightsw)", "#soundsw", "label:has(#soundsw)", "#tare", "#auto", "label:has(#auto)", "#heatapply", "#dwapply", "#dwm2", "#dwn", "#dwg2", "#dww2", "#dwng", "#uapply", "#setsave", "#setrestore", "#setdef",
+const WRITE_SEL = ["#mvsave", "#mvlist input", "#pfinok", "#lightsw", "label:has(#lightsw)", "#soundsw", "label:has(#soundsw)", "#tare", "#auto", "label:has(#auto)", "#heatapply", "#dwapply", "#dwm2", "#dwn", "#dwg2", "#dww2", "#dwng", "#uapply", "#setsave", "#setrestore", "#setdef",
   "#dlon", "label:has(#dlon)", "#dlapply", "#dlreset", "#xmminus", "#xmplus", "#xmgo", '[data-xm]:not([data-xm="c"])', "#exapply", "#exrevert", "#exsw", "#rpsw", "label:has(#rpsw)", "#rpsave", "#rpnew", "#rpdel", "#rpadd", "#rpcancel", "label:has(#exsw)", "#mxsw", "label:has(#mxsw)", "#mxfrom", "#mxfromm", "#mxfromp", "#jlsw", "label:has(#jlsw)", "#mxstate", "#qmap input", "#qmap button", "#dwstate", "#hstate", "#gsstate", "#dlstate", "#exstate", "#fxstate", "#tcstate",
   "#fxsw", "#fxoff", "#fxon", "#slapply", "#tapply", "#tcon", "label:has(#tcon)", "#gsapply", "#gssearch", "#slbeep", "label:has(#slbeep)", "#slbtest",
   "#slsave", "#sldel", "#hdel", "#htldel", "#mapply", "#calopen", "#calapply", "#logall", "#pwchange", "#cfwup", "#stockrestore", "#telsw", "label:has(#telsw)",
@@ -6190,17 +6198,99 @@ function msLeaves(o, pre, out) {
   if (o && typeof o === "object") { for (const [k, v] of Object.entries(o)) msLeaves(v, Array.isArray(o) ? `${pre}[${k}]` : pre ? pre + "." + k : k, out); return out; }
   out.push([pre, String(o)]); return out;
 }
+// ---- all settings, editable (POST /api/machine/set + cmd "mreload"): sorted by topic, the important ones need the printer password ----
+const MS_INTS = new Set("after_n_layer_x_time_fast_mode after_n_layer_x_time_slow_mode aic_enable aic_tlp_interval_layers aic_tlp_snapshot_int aic_tlp_snapshot_time aic_tlp_switch beep_frequency beep_volume before_n_layer_x_time_fast_mode before_n_layer_x_time_slow_mode complete_ctrl_mode endstop_mode feed_in_speed feed_out_speed first_starting first_use_test home_direction i_change_interval i_change_time i_hold i_run indicate_light_pwm indicate_light_pwm_frequency layer_n_value lock_screen_time mainboard_fan_ctrl_mode mainboard_fan_pwm mainboard_fan_pwm_frequency motor_sync_mode pausing_ctrl_mode print_estimate_reserved_time print_file_check printing_level_mode probe_resin_flag sg_calibrate_cool_time sg_calibrate_disturbance_threshold sg_calibrate_max_cool_time sg_foregin_release_ths sg_foregin_triger_ths sg_leveing_ths sg_level_zero sg_release_max_count sg_release_ths sg_resin_probe_c_enable sg_resin_probe_c_max_ths sg_resin_probe_c_min_ths sg_resin_probe_c_time sg_resin_probe_ths sg_resin_zero sg_zero standby_gray_time standby_time stepper_direction stoping_ctrl_mode tank_heat_mode_xz tank_heat_once_time_limit tank_heat_temperature_range tank_heat_temperature_range2 tank_heat_wait_time tank_heat_x_gap_time tank_heat_x_position tank_heat_x_speed tank_heat_z_gap_time tank_heat_z_position_max tank_heat_z_position_min tank_heat_z_speed tank_pre_heat_max_time tank_pre_heat_temperature_target tank_temperature_detection_state tank_temperature_max_limit tank_temperature_mod_10_20 tank_temperature_mod_1_10 tank_temperature_mod_20_ tank_temperature_target temp_factory_max temp_factory_min temp_mode temperature_detection_state temperature_max_limit uv_light_ctrl_mode uv_light_fan_ctrl_mode uv_light_fan_pwm uv_light_fan_pwm_frequency uv_light_pwm uv_light_pwm_frequency x_home_move_to_zero z_home_move_to_zero z_i_hold z_i_run zero_mode endstop_polarity".split(" "));     // whole-number settings (the app's settings table)
+// = sgwebd.tcl mach_critical: axis mechanics, release mechanics, safety limits, sensor zeros, first-start flags
+const msCrit = k => /^(ax[01]|rp)\./.test(k) || /^(acceleration|deceleration|temperature_max_limit|tank_temperature_max_limit|temp_factory_max|temp_factory_min|temperature_detection_state|tank_temperature_detection_state|sg_zero|sg_resin_zero|sg_level_zero|manual_x_max_zero|first_starting|first_use_test|print_file_check|sg_calibrate_[a-z_]+|sg_release_ths|sg_release_max_count|sg_foregin_release_ths)$/.test(k);
+const MTOPIC = [
+  ["Z axis", /^I[05] A0 /], ["Tilt axis (X)", /^I[05] A1 /], ["Motors", /^I6 /], ["Release (tilt) profile", /^I20[012] |^I21[01] /],
+  ["Lift, pause and stop", /^I1 /], ["Fans, light and beeper", /^I[23] |^I4 [A-F]$/], ["Screen and resin volume", /^I4 /],
+  ["Temperature and heating", /^I[78] |^I215 /], ["Strain gauge: calibration, resin check, levelling", /^I20[3-6] /],
+  ["Camera and time-lapse", /^I20[89] /], ["Print-time estimate", /^I212 /], ["Other settings", /./]];
+const MV = {edit: new Map()};                         // spec -> typed text
+// a leaf path of the saved file -> the spec sgwebd takes (null = not writable this way)
+function msSpec(J, path) {
+  let m = path.match(/^axis_params\[([01])\]\.([a-z][a-z0-9_]*)$/); if (m) return `ax${m[1]}.${m[2]}`;
+  m = path.match(/^rotate_param(?:\[0\])?\.([a-z][a-z0-9_]*)$/); if (m) return "rp." + m[1];
+  m = path.match(/^([a-z][a-z0-9_]*)$/); if (m && msFind(J, m[1]).length === 1) return m[1];
+  return null;
+}
+const msKeyOf = spec => spec.replace(/^(ax[01]|rp)\./, "").replace(/\[\d\]$/, "");
+function msChk(spec, t) {
+  const v = t.trim();
+  if (!/^-?\d+(\.\d+)?$/.test(v)) return "a number";
+  if (MS_INTS.has(msKeyOf(spec)) && !/^-?\d+$/.test(v)) return "a whole number";
+  const d = MSET.find(x => x.key === spec);
+  if (d && (+v < d.lo || +v > d.hi)) return `${d.lo} to ${d.hi}`;
+  return Math.abs(+v) > 1e7 ? "too large" : "";
+}
 function msViewRender() {
   const J = MS.saved; if (!J) return;
   const q = MS.vq.trim().toLowerCase(), hit = (...t) => !q || t.some(x => String(x).toLowerCase().includes(q));
-  const used = new Set(MALL.map(e => e[1].replace(/^(ax[01]|rp)\./, "").replace(/\[\d\]$/, "")));
-  const a = MALL.filter(e => hit(e[0], e[1], e[2])).map(e => `<div class="mvrow"><div><div>${esc(e[2])}</div><div class="cd">M5000 ${esc(e[0])}${e[1] ? " · " + esc(e[1]) : ""}</div></div><b>${msNum(msGet(J, e[1]))}</b></div>`);
-  const b = msLeaves(J, "", []).filter(([k]) => !used.has(k.replace(/^.*\./, "").replace(/\[\d+\]$/, ""))).filter(([k, v]) => hit(k, v))
-    .map(([k, v]) => `<div class="mvrow"><div class="cd" style="font-size: 13px">${esc(k)}</div><b>${MS_SECRET.test(k) ? "(hidden)" : esc(v)}</b></div>`);
-  $("mvlist").innerHTML = `<div class="mvhead">Settings of the machine .gcode (${a.length})</div>` + (a.join("") || `<div class="sub">No match</div>`) +
-    `<div class="mvhead">Other values in the saved file (${b.length})</div>` + (b.join("") || `<div class="sub">No match</div>`) +
-    `<div class="desc">Read from ${MS_FILE}. "–" = not found in this file's layout. Cloud and account values are not shown.</div>`;
+  const busy = !!(L && L.job && L.job.active), rows = [], seen = new Set();
+  for (const e of MALL) {
+    if (!e[1]) continue;
+    const v = msGet(J, e[1]); seen.add(msKeyOf(e[1]));
+    rows.push({spec: e[1], name: e[2], code: "M5000 " + e[0], v, topic: MTOPIC.findIndex(t => t[1].test(e[0]))});
+  }
+  for (const [path, val] of msLeaves(J, "", [])) {
+    const sp = msSpec(J, path); if (!sp || seen.has(msKeyOf(sp)) || MS_SECRET.test(path) || /_num$/i.test(path)) continue;
+    const v = val === "true" ? 1 : val === "false" ? 0 : /^-?\d+(\.\d+)?(e[-+]?\d+)?$/i.test(val) ? +val : undefined;
+    if (v === undefined) continue;
+    rows.push({spec: sp, name: path.replace(/_/g, " "), code: sp, v, topic: MTOPIC.length - 1, extra: true});
+  }
+  let html = "";
+  MTOPIC.forEach((t, ti) => {
+    const r = rows.filter(x => x.topic === ti && hit(x.name, x.code, x.spec)); if (!r.length) return;
+    const nc = r.filter(x => MV.edit.has(x.spec)).length;
+    html += `<div class="mvtopic"><span>${esc(t[0])}</span><span class="sub">${r.length} settings${nc ? ` · ${nc} changed` : ""}</span></div>` + r.map(x => {
+      const crit = msCrit(x.spec), ed = MV.edit.get(x.spec), have = typeof x.v === "number";
+      const err = ed !== undefined ? msChk(x.spec, ed) : "", off = !have || (crit && busy);
+      return `<div class="mvrow${ed !== undefined ? err ? " bad" : " chg" : ""}"><div><div>${esc(x.name)}${crit ? `<span class="lk" title="Needs the printer password${busy ? "; not while printing" : ""}">password</span>` : ""}</div>` +
+        `<div class="cd">${esc(x.code)}${!x.extra && x.code.indexOf(x.spec) < 0 ? " · " + esc(x.spec) : ""}${err ? ` · <span style="color: var(--errtxt)">${err}</span>` : ""}</div></div>` +
+        (have ? `<input class="dfield" data-mv="${esc(x.spec)}" inputmode="decimal" value="${esc(ed !== undefined ? ed : msNum(x.v))}" aria-label="${esc(x.name)}"${off ? " disabled" : ""}>` : `<b title="Not found in this file's layout">–</b>`) + `</div>`;
+    }).join("");
+  });
+  $("mvlist").innerHTML = (html || `<div class="sub">No match</div>`) +
+    `<div class="desc">Saved in ${MS_FILE} (a backup of the file first, last 10 kept), then the printer's own loader makes them live at once. Axis values (steps, directions, limits, zero) and PWM frequencies the app sets up only when it starts: restart the printer for those. Settings marked "password" need the printer password and are locked while printing. Cloud and account values are not shown.</div>`;
+  mvBar();
 }
+function mvBar() {
+  const n = MV.edit.size, bad = [...MV.edit].some(([k, v]) => msChk(k, v)), crit = [...MV.edit.keys()].some(msCrit);
+  $("mvn").textContent = n ? `${n} changed${crit ? " (password needed)" : ""}${bad ? " · fix the red fields" : ""}` : "No changes";
+  $("mvsave").disabled = !n || bad || !AUTH.in; $("mvundo").disabled = !n;
+}
+$("mvlist").addEventListener("input", e => {
+  const i = e.target.closest("input[data-mv]"); if (!i) return;
+  const k = i.dataset.mv, orig = msGet(MS.saved, k) ?? (() => { const h = msFind(MS.saved, msKeyOf(k)); return h.length === 1 ? +h[0] : undefined; })();
+  const v = i.value.trim();
+  if (v !== "" && /^-?\d+(\.\d+)?$/.test(v) && orig !== undefined && msEq(+v, +orig)) MV.edit.delete(k); else MV.edit.set(k, i.value);
+  const row = i.closest(".mvrow"), err = MV.edit.has(k) ? msChk(k, i.value) : "";
+  row.classList.toggle("chg", MV.edit.has(k) && !err); row.classList.toggle("bad", !!err); i.title = err ? "Needs " + err : "";
+  mvBar();
+});
+$("mvundo").addEventListener("click", () => { MV.edit.clear(); msViewRender(); });
+$("mvsave").addEventListener("click", async () => {
+  const ch = [...MV.edit].map(([k, v]) => [k, v.trim()]), crit = ch.some(([k]) => msCrit(k));
+  if (!ch.length || ch.some(([k, v]) => msChk(k, v))) return;
+  if (crit && L && L.job && L.job.active) { toast("Settings marked password can't be changed while printing", true); return; }
+  const list = `<ul class="sub" style="margin: 6px 0 0 18px; padding: 0">${ch.map(([k, v]) => `<li>${esc(k)}: ${msNum(msGet(MS.saved, k))} → ${esc(v)}</li>`).join("")}</ul>`;
+  if (!await ask({title: `Save ${ch.length} setting${ch.length > 1 ? "s" : ""}?`, ok: "Save and apply",
+      body: list + (crit ? pwBox("mvpw", "Printer password (some of these are protected)", "current-password") + `<div class="derr" data-err></div>` : ""),
+      init: () => { if (crit) { $("mvpw").focus(); pwEnter(["mvpw"]); } },
+      check: () => crit && !$("mvpw").value ? "Enter the printer password" : ""})) { if (crit) pwTake("mvpw"); return; }
+  const body = "panel\n" + ch.map(([k, v]) => k + " " + v).join("\n");
+  const b = $("mvsave"); b.disabled = true;
+  try {
+    const j = await helper("/api/machine/set", crit ? withAuth(body, pwTake("mvpw")) : body);
+    let live = "";
+    if (L && L.mach && L.mach.rl) {
+      try { await cmd("mreload"); live = " and live"; } catch (e) { live = " (live update failed: " + e.message + "; they apply at the next start)"; }
+    } else live = " (they apply at the next start of the printer)";
+    toast(`${j.n} setting${j.n > 1 ? "s" : ""} saved${live}. Backup ${j.backup}`);
+    MV.edit.clear(); MS.saved = await msSaved(); msViewRender(); loadMachBaks();
+  } catch (e) { toast("Settings: " + e.message, true); mvBar(); }
+});
 async function msView() {
   try { MS.saved = await msSaved(); }
   catch (e) { $("mvlist").innerHTML = `<div class="mchk"><div class="er">Could not read the printer's saved settings: ${esc(e.message)}</div></div>`; return; }
@@ -6208,7 +6298,7 @@ async function msView() {
 }
 $("mviewbtn").addEventListener("click", () => {
   MS.view = !MS.view; $("mview").hidden = !MS.view; $("mviewbtn").setAttribute("aria-expanded", MS.view);
-  $("mviewbtn").textContent = MS.view ? "Hide saved settings" : "Show all saved settings";
+  $("mviewbtn").textContent = MS.view ? "Hide all settings" : "All settings (edit)";
   if (MS.view) msView();
 });
 $("mvq").addEventListener("input", () => { MS.vq = $("mvq").value; msViewRender(); });

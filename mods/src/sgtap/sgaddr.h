@@ -314,6 +314,9 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_GR_PART      0x7ea68u        /* gauge poll: usleep(10 ms) after a partial frame (return address) */
 #define SG_GR_FRAME     0x7eb54u        /* gauge poll: usleep(10 ms) after a valid frame */
 #define SG_GR_POLL      0x80e88u        /* gauge poll thread: usleep(10 ms) before the next request */
+#define SG_MLOAD        0x66eacu        /* the app's machine settings loader int f(const char *path) (file -> 0x34a6c0 -> live 0x39fa30) */
+#define SG_MLOCK        0x2fd64cu       /* its mutex (held around every load and save) */
+#define SG_MPATH        0x34b554u       /* its path buffer (machine_param_ref.bin) */
 #define SG_TILT_PORTED  1
 #define SG_T_OBJS       0x2fed30u
 #define SG_T_OPS_ROM    0x210238u
@@ -391,6 +394,11 @@ static const struct { uint32_t a, w; } lt_sig_target[] = {   /* sgui.c light: th
     {0xb2498, 0xebff580e}, {0xb249c, 0xe3a00001}, {0xb24a0, 0xebff35e6}, {0x7fc40, 0xe3500001}, {0x7fc44, 0x8a000013},
     {0x7fc48, 0xe52de004}, {0x7fc4c, 0xe24ddf43}, {0x7fc50, 0xe3a0c009}, {0x884d8, 0xe3510000}, {0x884e0, 0xe30136b0},
     {0x884e4, 0xe340302e}, {0x884e8, 0xe7930180},
+};
+static const struct { uint32_t a, w; } ml_sig_target[] = {   /* sgmach.c reload: loader entry, its copy to the live struct, the boot call */
+    {0x66eac, 0xe2503000}, {0x66eb0, 0xe92d4ff0}, {0x66eb4, 0xe24ddda1},
+    {0x67058, 0xe30a56c0}, {0x6705c, 0xe3405034}, {0x67060, 0xe30f4a30}, {0x67064, 0xe3404039},
+    {0x68474, 0xe30d064c}, {0x68478, 0xe340002f}, {0x68480, 0xe30b0554}, {0x68484, 0xe3400034}, {0x68488, 0xebfffa87},
 };
 static const struct { uint32_t a, w; } gr_sig_target[] = {   /* sgsys.c gauge rate: movw r0, #10000; bl usleep@plt at each call site */
     {0x7ea60, 0xe3020710}, {0x7ea64, 0xebfe66cb},
@@ -494,6 +502,9 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_GR_PART      0x7e938u        /* gauge poll: usleep(10 ms) after a partial frame (return address) */
 #define SG_GR_FRAME     0x7ea24u        /* gauge poll: usleep(10 ms) after a valid frame */
 #define SG_GR_POLL      0x80d58u        /* gauge poll thread: usleep(10 ms) before the next request */
+#define SG_MLOAD        0x66d7cu        /* the app's machine settings loader int f(const char *path) (file -> 0x34a6c0 -> live 0x39fa30) */
+#define SG_MLOCK        0x2fd64cu       /* its mutex (held around every load and save) */
+#define SG_MPATH        0x34b554u       /* its path buffer (machine_param_ref.bin) */
 #define SG_TILT_PORTED  1
 #define SG_T_OBJS       0x2fed30u
 #define SG_T_OPS_ROM    0x210108u
@@ -572,6 +583,11 @@ static const struct { uint32_t a, w; } lt_sig_target[] = {   /* sgui.c light: th
     {0xb2368, 0xebff580e}, {0xb236c, 0xe3a00001}, {0xb2370, 0xebff35e6}, {0x7fb10, 0xe3500001}, {0x7fb14, 0x8a000013},
     {0x7fb18, 0xe52de004}, {0x7fb1c, 0xe24ddf43}, {0x7fb20, 0xe3a0c009}, {0x883a8, 0xe3510000}, {0x883b0, 0xe30136b0},
     {0x883b4, 0xe340302e}, {0x883b8, 0xe7930180},
+};
+static const struct { uint32_t a, w; } ml_sig_target[] = {   /* sgmach.c reload: loader entry, its copy to the live struct, the boot call */
+    {0x66d7c, 0xe2503000}, {0x66d80, 0xe92d4ff0}, {0x66d84, 0xe24ddda1},
+    {0x66f28, 0xe30a56c0}, {0x66f2c, 0xe3405034}, {0x66f30, 0xe30f4a30}, {0x66f34, 0xe3404039},
+    {0x68344, 0xe30d064c}, {0x68348, 0xe340002f}, {0x68350, 0xe30b0554}, {0x68354, 0xe3400034}, {0x68358, 0xebfffa87},
 };
 static const struct { uint32_t a, w; } gr_sig_target[] = {   /* sgsys.c gauge rate: movw r0, #10000; bl usleep@plt at each call site */
     {0x7e930, 0xe3020710}, {0x7e934, 0xebfe6717},

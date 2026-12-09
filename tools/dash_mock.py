@@ -13,19 +13,52 @@ Serves, on 127.0.0.1 (standard library only):
 Then e.g.:  chrome --headless --window-size=390,2400 --screenshot=out.png http://127.0.0.1:3030/customer/mod/www/index.html
 Nothing here talks to a real printer.
 """
-import argparse, base64, hashlib, json, os, socket, struct, threading, time, urllib.parse
+import argparse, base64, hashlib, json, os, re, socket, struct, threading, time, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GOO_SIZE = 195477 + 64
 
 
+MACH = {"axis_params_Num": 2,
+        "axis_params": [{"max_position": 230, "max_speed": 20, "distance_per_step": 0.000625, "stepper_direction": 1, "endstop_mode": 1,
+                         "endstop_polarity_num": 2, "endstop_polarity": [0, 0], "home_direction": 1, "home_speed_num": 2, "home_speed": [5, 1],
+                         "home_inverse_distance": 0, "home_return_distance": 5, "zero_position": 0, "zero_mode": 1, "accleration": 7, "v0": 0.05, "dt": 0.001},
+                        {"max_position": 140, "max_speed": 900, "distance_per_step": 0.00703125, "stepper_direction": 1, "endstop_mode": 1,
+                         "endstop_polarity_num": 2, "endstop_polarity": [0, 0], "home_direction": 1, "home_speed_num": 2, "home_speed": [36, 36],
+                         "home_inverse_distance": 0, "home_return_distance": 60, "zero_position": 0, "zero_mode": 1, "accleration": 36, "v0": 36, "dt": 0.001}],
+        "complete_lift_speed": 5, "complete_lift_distance": 80, "complete_ctrl_mode": 0, "manual_control_speed": 10,
+        "mainboard_fan_pwm": 100, "uv_light_fan_pwm": 100, "beep_volume": 50, "standby_time": 300,
+        "i_hold": 12, "i_run": 25, "i_change_interval": 1, "i_change_time": 1000, "acceleration": 36, "deceleration": 36,
+        "rotate_param_Num": 1, "rotate_param": [{"before_n_layer_drop_speed1": 36, "after_n_layer_lift_speed1": 72, "printing_level_mode": 1,
+                                                 "motor_sync_mode": 1, "layer_n_value": 50}],
+        "manual_x_control_speed": 40, "manual_x_max_zero": -10, "rest_time_after_drop": 0, "temperature_max_limit": 70,
+        "tank_temperature_target": 30, "sg_zero": 123456, "sg_leveing_ths": 4000, "sg_foregin_triger_ths": 5000, "z_i_hold": 9, "z_i_run": 18,
+        "aic_enable": True, "first_starting": False, "before_n_layer_x_time_slow_mode": 8420, "after_n_layer_x_time_slow_mode": 4410,
+        "temp_mode": 0, "agora_license": "secret", "EIOT_binded": 0}
+
+
 def mach_bytes():
-    """A small fake machine_param_ref.bin: header without '{', JSON, 5 trailing bytes (only some keys: the rest shows 'not found')."""
-    j = {"i_hold": 8, "i_run": 20, "acceleration": 800, "z_i_hold": 10, "z_i_run": 24,
-         "axis_params": [{"max_position": 220.0, "max_speed": 20.0, "distance_per_step": 0.000625, "stepper_direction": 1},
-                         {"max_position": 140.0, "max_speed": 144.0, "distance_per_step": 0.05625, "stepper_direction": -1}]}
-    return b"\x00\x01" + b"\x00" * 20 + json.dumps(j).encode() + b"\x00" * 5
+    """A fake machine_param_ref.bin: header without '{', compact JSON like the app's, 5 trailing bytes (some keys: the rest shows '–')."""
+    return b"\x00\x01" + b"\x00" * 20 + json.dumps(MACH, separators=(",", ":")).encode() + b"\x00" * 5
+
+
+def mach_set(spec, v):
+    """the mock's /api/machine/set: spec = name | ax0.name | ax1.name | rp.name, optionally [i]"""
+    import re
+    m = re.match(r"^(?:(ax[01]|rp)\.)?([a-z][a-z0-9_]*)(?:\[(\d)\])?$", spec)
+    if not m:
+        raise ValueError("bad setting name " + spec)
+    o = MACH if not m[1] else MACH["rotate_param"][0] if m[1] == "rp" else MACH["axis_params"][int(m[1][2])]
+    if m[2] not in o:
+        raise ValueError("setting %s is not exactly once in the saved file" % m[2])
+    val = float(v) if "." in v else int(v)
+    if m[3] is not None:
+        o[m[2]][int(m[3])] = val
+    elif isinstance(o[m[2]], bool):
+        o[m[2]] = bool(val)
+    else:
+        o[m[2]] = val
 
 
 def goo_bytes(lh=0.06, expo=2.5, bexpo=30.0, bcount=5, layers=1200):
@@ -100,7 +133,7 @@ class State:
                              "rp": {"name": self.resin, "n": 3, "err": 0, "th": 60 if printing else 0, "row": 1 if printing else -1,
                                     "how": 1 if printing else -1, "ib": 32000, "in": 2800, "nb": 6, "nt": 4, "ft": 0, "tz": 0, "um": [20, 50, 100],
                                     "cnt": [0, 0, 0], "miss": [[60, 36]] if printing else []}},
-                    "wait": None, "tilt": None, "zm": None, "wtest": None, "sys": None, "mach": None, "fan": None,
+                    "wait": None, "tilt": None, "zm": None, "wtest": None, "sys": None, "mach": {"ok": 1, "rl": 1, "v": {"i_hold": MACH["i_hold"], "i_run": MACH["i_run"]}}, "fan": None,
                     "flex": None, "spi": None, "mx": None, "layer": None, "disp": None, "ui": self.ui()}
 
     def sdcp_status(self):
@@ -194,6 +227,24 @@ def make_handler(S, page_path, port):
                         S.resin = "" if line == "resin off" else line[6:]
                 threading.Timer(0.3, lambda: S.cmd.update({"id": cid, "res": res})).start()
                 return self.send(200, json.dumps({"id": cid}).encode())
+            if method == "POST" and path == "/api/machine/set":
+                lines = body.decode().split("\n")
+                if any(l.startswith("auth:") and l != "auth:mock" for l in lines):
+                    return self.send(403, b'{"error":"wrong password"}')
+                crit = any(re.match(r"^(ax[01]|rp)\.|^(sg_zero|temperature_max_limit|acceleration|deceleration|manual_x_max_zero|first_starting)\b", l) for l in lines[1:])
+                if crit and not any(l.startswith("auth:") for l in lines):
+                    return self.send(403, b'{"error":"password required"}')
+                n = 0
+                try:
+                    for l in lines[1:]:
+                        if l and not l.startswith("auth:"):
+                            k, v = l.split(" ")
+                            mach_set(k, v)
+                            n += 1
+                except ValueError as e:
+                    return self.send(400, json.dumps({"error": str(e)}).encode())
+                S.files["/media/mmcblk0p1/"]["machine_param_ref.bin"] = (time.time(), mach_bytes())
+                return self.send(200, json.dumps({"ok": True, "n": n, "backup": "20261209_120000_panel.bin", "crit": int(crit)}).encode())
             if method == "POST" and path == "/api/resin":
                 name, _, text = body.decode().partition("\n")
                 S.files["/media/mmcblk0p2/sglog/resins/"][name + ".txt"] = (time.time(), text.encode())

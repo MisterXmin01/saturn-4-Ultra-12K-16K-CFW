@@ -64,6 +64,9 @@ step. Everything below lives in the customer volume (libsgtap, chitu patches, da
   same rules as tools/pack.py --allow-system. docs/BUILDING.md section 5.
 
 STATE 2026-12-09 (code written; compiles with zero warnings in WSL2 Ubuntu 24.04, arm-linux-gnueabihf-gcc 13.3)
+- V1.13: gauge up to 120 readings/s (4_640hz board image + "gaugerate" poll pacing, light slice feed, see
+  docs/strain_gauge_board_fw.txt); every machine setting editable live by topic, protected ones with the password
+  (docs/machine_params.txt "LIVE EDITING"). Not on a printer yet.
   1) Heater mode (sgheat.c / sgwait.c heat_cont_step): "heatmode 0|1|2" saved in <csvdir>/HEATMODE;
      0 stock, 1 all the time, 2 all the time but off while a wait reads the force (dynamic wait / wait
      test settling window). Not the "re-assert mode 2" idea above: our own thermostat on the same mode word

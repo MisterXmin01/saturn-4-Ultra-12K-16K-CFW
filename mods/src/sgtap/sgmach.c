@@ -7,7 +7,12 @@
  * panel). Not saved here: the saved file machine_param_ref.bin is written by sgwebd.tcl with its CRC,
  * and the app's own saver (Tilt card Apply) writes the live struct back, so live and file agree.
  * Code check (V1.5.9): the words of the X motor current ramp 0x817d8 that reads these bytes.
- * Kill switch /customer/mod/sgmach_disable. live.json "mach":{"ok":0|1,"v":{name:value,...}}.
+ * Kill switch /customer/mod/sgmach_disable. live.json "mach":{"ok":0|1,"rl":0|1,"v":{name:value,...}}.
+ * Command "mreload" (16K): the app's own loader reads machine_param_ref.bin again into the live struct, under the app's own
+ * settings mutex (as at boot: lock 0x2fd64c, load(0x34b554), unlock), so EVERY saved setting is live at once (sgwebd writes the
+ * file first, /api/machine/set). Checked by ml_sig_target (loader entry, its copy into the live struct, the boot call). Values the
+ * app copies elsewhere at start (axis steps / zero / limits, PWM frequencies) still need a restart. A bad file changes nothing
+ * (the loader copies only after its CRC and parse are good).
  * Offsets verified by a live dump against machine_param_ref.bin (hold 12, run 29, step 1,
  * interval 1000 ms at +0x101..; level 4000 / foreign 5000 at +0x224 / +0x230; I212 at +0x26c..).
  */
@@ -108,9 +113,51 @@ static void sgmach_cmd(const char *c, char *res, size_t len)
     ms_put(i, (int)v[1]);
 }
 
+#ifdef SG_MLOAD
+static int ml_ok;                    /* 0 = not checked, 1 = ok, -1 = no */
+
+static int ml_check(void)
+{
+    if (!ml_ok) {
+        ml_ok = in_chitu && access("/customer/mod/sgmach_disable", F_OK) != 0 ? 1 : -1;
+        for (unsigned i = 0; ml_ok > 0 && i < sizeof ml_sig_target / sizeof ml_sig_target[0]; i++)
+            if (HW(ml_sig_target[i].a) != ml_sig_target[i].w)
+                ml_ok = -1;
+    }
+    return ml_ok > 0;
+}
+#else
+static int ml_check(void) { return 0; }
+#endif
+
+/* "mreload": the saved file -> the live settings, by the app's own loader */
+static void sgmach_reload(char *res, size_t len)
+{
+#ifdef SG_MLOAD
+    int r;
+    if (SG_READONLY) {
+        snprintf(res, len, "error: read-only test build");
+        return;
+    }
+    if (!ml_check() || !*(const char *)(uintptr_t)SG_MPATH) {
+        snprintf(res, len, "error: live reload not available (other app version or switched off): restart the printer");
+        return;
+    }
+    pthread_mutex_lock((pthread_mutex_t *)(uintptr_t)SG_MLOCK);
+    r = ((int (*)(const char *))(uintptr_t)SG_MLOAD)((const char *)(uintptr_t)SG_MPATH);
+    pthread_mutex_unlock((pthread_mutex_t *)(uintptr_t)SG_MLOCK);
+    if (r < 0)
+        snprintf(res, len, "error: the app did not take the saved file (code %d), live settings unchanged", r);
+    else
+        snprintf(res, len, "ok: saved settings are live");
+#else
+    snprintf(res, len, "error: live reload not available on this printer: restart it");
+#endif
+}
+
 static int sgmach_json(char *buf, size_t len)
 {
-    int n = snprintf(buf, len, ",\"mach\":{\"ok\":%d", ms_check() ? 1 : 0);
+    int n = snprintf(buf, len, ",\"mach\":{\"ok\":%d,\"rl\":%d", ms_check() ? 1 : 0, ml_check());
     if (ms_ok > 0) {
         n += snprintf(buf + n, len - (size_t)n, ",\"v\":{");
         for (int i = 0; i < MS_N && n < (int)len; i++)

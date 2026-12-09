@@ -108,3 +108,13 @@ AI CAMERA, TIMELAPSE, HOMING (I208, I209)
   I209 B 50, C 30, D 10   no-timelapse model height threshold; start height; every N layers
   I209 S 10000, P 70      timelapse snapshot time (ms); interval between snapshots (ms)
   I209 E 0 / F 1          manual homing moves Z / X to zero afterwards
+
+LIVE EDITING OF EVERY SETTING (2026-12-09, 16K V1.5.7B Rev B = V1.5.9 Rev A apart from code addresses)
+- The app keeps a settings table (name, offset, size, type: 3 int, 4 double, 1 array, 2 string) for the parsed copy of the file
+  (0x34a6c0, 127 entries + axis_params 17 + rotate_param 15). Its loader int f(path) (Rev B 0x66eac, Rev A 0x66d7c) reads the file,
+  checks the CRC, parses into that copy and copies field by field (doubles to floats where the app uses floats) into the live
+  struct 0x39fa30. Boot: memcpy(defaults) then lock 0x2fd64c, f(0x34b554), unlock; every save holds the same mutex.
+- libsgtap "mreload" calls the loader the same way (sgmach.c, signature ml_sig_target): a bad file changes nothing. Values the app
+  copies elsewhere at start (axis steps, directions, limits, zero; PWM frequencies) still need a restart.
+- sgwebd POST /api/machine/set writes any number of the file (machlib.tcl mach_patch_path), whole numbers where the table says int,
+  the password for the protected ones (mach_critical); the page's "All settings (edit)" list sorts them by topic.
