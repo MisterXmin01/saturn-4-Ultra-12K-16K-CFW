@@ -763,6 +763,7 @@
   .mvrow .cd { color: var(--muted); font-size: 12px; font-family: "Roboto Mono", monospace; overflow-wrap: anywhere; }
   .mvrow b { font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; max-width: 22ch; }
   .mvhead { font-weight: 500; margin-top: 14px; }
+  .swhint { margin: -2px 0 8px; color: var(--hitagtxt); }
   .mvrow input { width: 12ch; margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
   .mvrow.chg input { border-color: var(--green); }
   .mvrow.bad input { border-color: var(--errtxt); }
@@ -1013,6 +1014,7 @@
     <div id="exwrap"><div id="exchart"></div><div class="tip" id="extip"></div></div>
     <div class="stats" id="extiles"></div>
     <label class="cxhide hsw"><span>Use the times below instead of the file <span class="sub" style="font-weight:400">· bottom / normal layers, until the job ends</span></span><input type="checkbox" id="exsw" role="switch"></label>
+    <div class="sub swhint" id="exswhint" role="status" hidden></div>
     <button class="cxbar" type="button" aria-expanded="false"><span>Settings</span><i>▾</i></button>
     <div class="cx label" style="margin-top: 16px">Set the exposure time of the next layers</div>
     <div class="cx exfields">
@@ -1039,6 +1041,7 @@
     <div class="xmnow"><b id="rpnow">–</b><span class="sub" id="rpsub"></span></div>
     <div class="exban" id="rpban" hidden></div>
     <label class="hsw"><span>Use the selected profile <span class="sub" style="font-weight:400">· off = the times of the print file</span></span><input type="checkbox" id="rpsw" role="switch"></label>
+    <div class="sub swhint" id="rpswhint" role="status" hidden></div>
     <div class="rpbar">
       <div style="flex: 1; min-width: 160px"><label class="label" for="rpsel">Profile</label><select id="rpsel" class="dfield"></select></div>
       <button class="btn" id="rpnew">New</button><button class="btn danger" id="rpdel">Delete</button>
@@ -4353,7 +4356,10 @@ function rpRender() {
   if (mx) ban.push("Multi Exposure is on: switch it off first.");
   if (R.err && act) ban.push("The profile file is missing or has no valid rows.");
   $("rpban").hidden = !ban.length; $("rpban").textContent = ban.join(" ");
-  const sw = $("rpsw"); sw.checked = !!act; sw.disabled = !!(mx || RP.busy || (!act && !RP.list.some(p => p.name === RP.name)));
+  const sw = $("rpsw"), saved = RP.list.some(p => p.name === RP.name); sw.checked = !!act; sw.disabled = !!(mx || RP.busy || (!act && !saved));
+  swHint("rpswhint", act || RP.busy ? "" : mx ? "Multi Exposure is on: switch it off first." : saved ? "" :
+    !RP.list.length ? "No profile saved yet: give it a name, fill in at least one layer-height row with its times, press Save, then switch it on." :
+    RP.isnew || RP.dirty ? "Save this profile first, then switch it on." : "Pick a saved profile above, then switch it on.");
   const sel = $("rpsel"), want = RP.isnew ? "\u0001new" : RP.name;
   const opts = RP.list.map(p => `<option value="${esc(p.name)}">${esc(p.name)}${p.name === act ? "  (in use)" : ""}</option>`).join("") + (RP.isnew ? `<option value="\u0001new">(new profile)</option>` : "");
   if (sel.dataset.h !== opts) { sel.innerHTML = opts || `<option value="">(none yet)</option>`; sel.dataset.h = opts; }
@@ -5053,7 +5059,7 @@ function featRows() {
     })();
     exrows.push({key: "mex", name: "Manual Exposure", on: eon, open: () => exOpen(true),
       val: eon ? [E.bon && !botDone ? `bottom ${exFmt(E.b)}` : "", E.non ? `normal ${exFmt(E.n)}` : ""].filter(Boolean).join(" · ") : E.job ? "times from the file" : "set before or during a print",
-      dis: M && M.on ? "Multi Exposure is on: switch it off first" : !E.mode ? "The app is in a different exposure mode here" : (!eon && !effMem && !((EX.bd && !botDone) || EX.nd) ? (botDone ? "Bottom layers already printed: set a normal exposure time in the Manual Exposure card first" : "Type the exposure times in the Manual Exposure card first") : ""),
+      dis: M && M.on ? "Multi Exposure is on: switch it off first" : !E.mode ? "The app is in a different exposure mode here" : (!eon && !effMem && !((EX.bd && !botDone) || EX.nd) ? (botDone ? "Bottom layers already printed: set a normal exposure time in the Manual Exposure card first" : "Set a bottom or normal time in the Manual Exposure card (− / + or type it), then press Apply: that switches it on") : ""),
       go: () => eon ? featSend("Manual Exposure", ["expo off"], "Manual exposure off: back to the file") : ((EX.bd && !botDone) || EX.nd) ? exApply() : featSend("Manual Exposure", [effMem], "Manual exposure on" + (E.job ? "" : ": from the first layer of the next job"))});
   }
   if (E && E.rp) {
@@ -6838,11 +6844,18 @@ function cxTick() {
     const r = featRows().flatMap(x => x.rows).find(x => x.key === "mex");
     if (r) { sw.checked = !!r.on; sw.disabled = !!r.dis; sw.title = r.dis || ""; } else sw.disabled = true;
   } catch (e) { sw.disabled = true; }
+  swHint("exswhint", sw.disabled && !sw.checked ? sw.title || (L && L.expo ? "" : "Not available with this library") : "");
   const ms = $("mxsw");
   try {                                                                                  // the Multi Exposure switch = its row in the Features list
     const r = featRows().flatMap(x => x.rows).find(x => x.key === "mxe");
     if (r) { ms.checked = !!r.on; ms.disabled = !!r.dis; ms.title = r.dis || ""; } else ms.disabled = true;
   } catch (e) { ms.disabled = true; }
+}
+function swHint(id, why) {
+  const h = $(id); if (!h) return;
+  const t = !AUTH.in ? "Log in to switch this on." : why;
+  if (h.textContent !== t) h.textContent = t;
+  h.hidden = !t;
 }
 // Job logging switch (Developer card): live.json job.log; the printer's answer sets it back on the next refresh
 setInterval(() => { const J = L && L.job, sw = $("jlsw"); sw.disabled = !J || J.log === undefined || !!FEAT.busy; if (J && J.log !== undefined && document.activeElement !== sw) sw.checked = !!J.log; }, 500);
