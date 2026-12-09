@@ -57,7 +57,20 @@ rm -f /tmp/sgcmp.sh
 # variables U-Boot / the app manage themselves: shown, never flagged
 RUNTIME_VARS = {"UpgradeStatus", "UpgradeDone", "EMMCUpgradeEnable", "CurrentVersion", "UpgradeImage",
                 "UsbUpgradeImage", "UpgradeDev", "chitu_factory_mode", "usb_folder"}
-MTDPARTS_SUFFIX = ",0x20000(KEY_CUST),0x60000(LOGO),0x500000(KERNEL),0x500000(RECOVERY),-(UBI)"
+# U-Boot variables that are not in any update script but have a known, harmless origin
+KNOWN_VARS = {
+    "ethaddr": "U-Boot sets it from the chip ID ('env set -f ethaddr 66:66:68:..')",
+    "ethact": "U-Boot network driver", "stdin": "U-Boot console", "stdout": "U-Boot console",
+    "stderr": "U-Boot console", "fileaddr": "last file load (saved by the next saveenv)",
+    "filesize": "last file load (saved by the next saveenv)", "mtddevname": "U-Boot mtdparts command",
+    "mtddevnum": "U-Boot mtdparts command", "mtdids": "U-Boot default env", "partition": "U-Boot default env",
+    "bootdelay": "1 on untouched printers too (docs/live_system.txt)", "shutdown_tip": "set by the app (chitu)",
+    "user_partition_reset": "set by the app (chitu)",
+    "ipaddr": "not in this U-Boot or app: most likely a factory programming leftover; only U-Boot network commands use it",
+    "serverip": "as ipaddr", "netmask": "as ipaddr", "gatewayip": "as ipaddr", "dnsip": "as ipaddr",
+    "Mstarbin": "SigmaStar factory tool stamp (not in this U-Boot or app)",
+}
+MTDPARTS_SUFFIX =",0x20000(KEY_CUST),0x60000(LOGO),0x500000(KERNEL),0x500000(RECOVERY),-(UBI)"
 
 
 def collect(ip, out_path):
@@ -92,11 +105,20 @@ def parse_dump(text):
             k, v = ln.split("=", 1); env[k] = v
     ubi = dict(ln.split(None, 1) for ln in sec.get("ubi", []) if len(ln.split(None, 1)) == 2)
     files, mp, vol = {}, None, None          # files[vol][relpath] = md5
+    binds = {}                               # bind-mounted single files: path -> md5 (the mod's /etc/shadow, /config/hosts)
+    vol_roots = {"/", "/config", "/customer", "/appconfigs", "/parameter"}
     for ln in sec.get("files", []):
         if ln.startswith("##MP "):
             _, mp, dev = ln.split(None, 2)
             vol = dev.split(":", 1)[1] if ":" in dev else ubi.get(os.path.basename(dev), dev)
+            if mp not in vol_roots:
+                vol = None                    # a file bind mount: recorded in binds below
+                continue
             files.setdefault(vol, {}); continue
+        m = re.match(r"([0-9a-f]{32})\s+(.*)$", ln)
+        if m and vol is None and mp and m.group(2) == mp:
+            binds[mp] = m.group(1)
+            continue
         m = re.match(r"([0-9a-f]{32})\s+(.*)$", ln)
         if m and vol:
             p = m.group(2)
@@ -104,8 +126,16 @@ def parse_dump(text):
             files[vol][rel.lstrip("/")] = m.group(1)
     links = {ln.split(" -> ")[0] for ln in sec.get("links", []) if " -> " in ln}
     cached = [ln for ln in sec.get("cached", []) if ln.strip()]
+    bound = set()                            # (volume, relpath) hidden under a bind mount
+    for b in binds:
+        if b.startswith("/config/"):
+            bound.add(("miservice", b[len("/config/"):]))
+        elif b.startswith("/customer/"):
+            bound.add(("customer", b[len("/customer/"):]))
+        else:
+            bound.add(("rootfs", b.lstrip("/")))
     return {"sec": sec, "env": env, "files": files, "links": links, "cached": cached,
-            "mounts": {vol for vol in files}}
+            "mounts": {vol for vol in files}, "bound": bound}
 
 
 def md5_file(p):
@@ -189,6 +219,8 @@ def compare(dump, refs, show_all):
         w(f"== reference {name} ({ver.group(1) if ver else '?'}, board {senv.get('cbd_board_name', '?')})")
         if senv.get("cbd_board_name") and penv.get("cbd_board_name") and senv["cbd_board_name"] != penv["cbd_board_name"]:
             w("   NOTE: different board name -> this reference is for another board; differences below are expected")
+        # U-Boot's old-style $(var) is expanded when the script runs setenv: compare expanded
+        senv = {k: v.replace("$(mtdparts)", penv.get("mtdparts", "$(mtdparts)")) for k, v in senv.items()}
         diff_env = [k for k in senv if penv.get(k) != senv[k]]
         w(f"env      {len(senv) - len(diff_env)}/{len(senv)} set_config variables equal")
         for k in diff_env:
@@ -204,17 +236,20 @@ def compare(dump, refs, show_all):
             if pf is None:
                 w(f"{vol:<10} not mounted on the printer"); continue
             if not pf:
-                w(f"{vol:<10} no files listed by the printer (find -xdev failed?): not compared"); continue
+                w(f"{vol:<10} " + ("IDENTICAL: empty volume (empty in the reference too)" if not rf
+                                   else "no files listed by the printer (find -xdev failed?): not compared"))
+                continue
             same = [p for p in rf if pf.get(p) == rf[p]]
             changed = [p for p in rf if p in pf and pf[p] != rf[p]]
             gone = [p for p in rf if p not in pf]
             new = [p for p in pf if p not in rf]
+            bnd = {rel for v, rel in dump["bound"] if v == vol}
             if vol == "customer":
-                exp = lambda p: p.startswith("mod/") or p in mods or p == "resources/chitu"
+                exp = lambda p, b=bnd: p.startswith("mod/") or p in mods or p == "resources/chitu" or p in b
             elif vol in ("appconfigs", "parameter"):
                 exp = lambda p: True
             else:
-                exp = lambda p: False
+                exp = lambda p, b=bnd: p in b       # the mod bind-mounts a file over it (stock file untouched)
             # symlinks are lost when unpacking on Windows: a link on the printer is not "missing"
             gone = [p for p in gone if not any(lk.endswith("/" + p) for lk in dump["links"])]
             bad = [p for p in changed + gone + new if not exp(p)]
@@ -231,9 +266,12 @@ def compare(dump, refs, show_all):
         ref_vars |= set(script_env(open(os.path.join(r, "script.txt"), encoding="latin-1").read()))
     other = sorted(k for k in penv if k not in RUNTIME_VARS and k not in ref_vars and k != "mtdparts")
     w("")
-    w("== other U-Boot variables (not set by any reference script; U-Boot defaults or typed by hand)")
+    w("== other U-Boot variables (not set by any reference script)")
+    unknown = [k for k in other if k not in KNOWN_VARS]
     for k in other:
-        w(f"   {k}={penv[k]}")
+        if k in KNOWN_VARS:
+            w(f"   {k}={penv[k]}   ({KNOWN_VARS[k]})")
+    w("   UNEXPLAINED (typed by hand?): " + (", ".join(f"{k}={penv[k]}" for k in unknown) if unknown else "none"))
     w("   runtime (set by U-Boot / the app): " + ", ".join(f"{k}={penv[k]}" for k in sorted(RUNTIME_VARS) if k in penv))
     return "\n".join(out) + "\n"
 

@@ -56,3 +56,12 @@ Elegoo website image the owner took for a 16K reset (2026-12-09; kept in work/dl
    U-Boot 2015.01 of Jun 13 2024 (has usbstar/sdstar); same CIS / IPL / IPL_CUST as V1.5.9; different UBI split
    (miservice 0xA00000, customer 0x2800000); erases the whole UBI area like every full image.
    => NOT for a 16K (Rev A or Rev B). Unpacked in work/elegoo_v116 as a reference only.
+
+OWNER'S 16K REV B, LIVE CHECK 2026-12-09 (read-only: tools/fetch_stock.py + tools/compare_live.py)
+   Cached /media/mmcblk0p1/ChituUpgrade.bin = 769c9b10... = official V1.5.7B (downloaded to work/dl/s4u16k_revB,
+   unpacked to work/s4u16k_revB; stock chitu sha256 759ff9fc... as above). Installed: mod V1.10 (rel_v1.10_s4u16k_revB).
+   U-Boot env: all 14 set_config variables = stock (bootcmd, bootargs, LCD, board 3dbs009s), stock mtdparts, kernel
+   = the V1.5.7B build. rootfs / miservice untouched (only the mod's bind mounts /etc/shadow, /config/hosts differ),
+   customer = stock + the mod. Extra env variables (ipaddr 192.168.0.60, serverip, Mstarbin=20150709, ...) are in
+   neither this U-Boot nor the app: most likely factory leftovers, only used by U-Boot network commands.
+   => no U-Boot change from the serial console session is left; nothing to repair.
