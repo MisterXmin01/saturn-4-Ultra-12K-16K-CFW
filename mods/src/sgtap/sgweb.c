@@ -95,6 +95,7 @@ static void sggr_cmd(const char *c, char *res, size_t len);
 static void sgui_cmd(const char *c, char *res, size_t len);
 static void sgui_tick(void);
 static int sgui_json(char *buf, size_t len);
+static int sgpick_json(char *buf, size_t len);
 static int sgsys_json(char *buf, size_t len);
 static void sgsys_ui_cmd(const char *c, char *res, size_t len);
 static int u_valid(double i, double p);
@@ -663,6 +664,8 @@ static void write_live(void)
         len += sgsys_json(buf + len, sizeof buf - (size_t)len);
     if (len < (int)sizeof buf)
         len += sgui_json(buf + len, sizeof buf - (size_t)len);
+    if (len < (int)sizeof buf)
+        len += sgpick_json(buf + len, sizeof buf - (size_t)len);
     if (len < (int)sizeof buf)
         len += sgmach_json(buf + len, sizeof buf - (size_t)len);
     if (len < (int)sizeof buf)

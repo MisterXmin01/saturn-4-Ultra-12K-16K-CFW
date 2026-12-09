@@ -36,6 +36,10 @@ step. Everything below lives in the customer volume (libsgtap, chitu patches, da
   page add one button "Profile: <name>" that opens a list of the profiles; the choice = "resin NAME".
   All LVGL calls only from that UI-thread hook; signature-checked like every patch; kill switch file.
   Effort: the largest item (static RE of the UI first). Dashboard picker stays as the fallback.
+  STATUS 2026-12-09 (V1.14, 16K Rev B only, untested on the printer): sgpick.c adds a "Profile: NAME" button to the file
+  details popup (the free slot right of the print-mode box), a tap opens the list of <csvdir>/resins + "No profile"; the choice
+  runs the same code as "resin NAME|off". Layout checked against widget2.bin before anything is added; signatures
+  pk_sig_target; kill switch sgpick_disable; live.json "pick". Next: test on the printer, then 16K Rev A / 12K addresses.
 
 3. CUSTOM RELEASE CURVES (sgtilt.c)
   The release (tilt 0 -> 140 deg) is already driven live: tilt_thread polls XACTUAL every 4 ms and writes

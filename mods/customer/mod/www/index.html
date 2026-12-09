@@ -1042,6 +1042,7 @@
     <div class="exban" id="rpban" hidden></div>
     <label class="hsw"><span>Use the selected profile <span class="sub" style="font-weight:400">· off = the times of the print file</span></span><input type="checkbox" id="rpsw" role="switch"></label>
     <div class="sub swhint" id="rpswhint" role="status" hidden></div>
+    <div class="sub" id="rptouch" hidden>On the touch screen too: tap a file, then <b>Profile</b> next to the print mode.</div>
     <div class="rpbar">
       <div style="flex: 1; min-width: 160px"><label class="label" for="rpsel">Profile</label><select id="rpsel" class="dfield"></select></div>
       <button class="btn" id="rpnew">New</button><button class="btn danger" id="rpdel">Delete</button>
@@ -4361,6 +4362,7 @@ function rpRender() {
   swHint("rpswhint", act || RP.busy ? "" : mx ? "Multi Exposure is on: switch it off first." : saved ? "" :
     !RP.list.length ? "No profile saved yet: give it a name, fill in at least one layer-height row with its times, press Save, then switch it on." :
     RP.isnew || RP.dirty ? "Save this profile first, then switch it on." : "Pick a saved profile above, then switch it on.");
+  $("rptouch").hidden = !(L && L.pick && L.pick.ok);
   const sel = $("rpsel"), want = RP.isnew ? "\u0001new" : RP.name;
   const opts = RP.list.map(p => `<option value="${esc(p.name)}">${esc(p.name)}${p.name === act ? "  (in use)" : ""}</option>`).join("") + (RP.isnew ? `<option value="\u0001new">(new profile)</option>` : "");
   if (sel.dataset.h !== opts) { sel.innerHTML = opts || `<option value="">(none yet)</option>`; sel.dataset.h = opts; }

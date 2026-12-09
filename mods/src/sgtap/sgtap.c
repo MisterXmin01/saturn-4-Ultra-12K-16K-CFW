@@ -180,6 +180,7 @@ static int matches(const char *path)
 #include "sgwtest.c"
 #include "sgsys.c"
 #include "sgui.c"
+#include "sgpick.c"
 #include "sgmach.c"
 #include "sgfan.c"
 #ifdef SGTAP_AA

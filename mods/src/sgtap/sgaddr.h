@@ -317,6 +317,23 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_MLOAD        0x66eacu        /* the app's machine settings loader int f(const char *path) (file -> 0x34a6c0 -> live 0x39fa30) */
 #define SG_MLOCK        0x2fd64cu       /* its mutex (held around every load and save) */
 #define SG_MPATH        0x34b554u       /* its path buffer (machine_param_ref.bin) */
+/* sgpick.c: resin profile picker in the file details popup (LVGL 8.3 functions of the app, found by the app's own calls) */
+#define SG_PK_POP       0x2ea334u       /* popup manager {queue, window, open u8, message {u8, u16 window, callback, item}} */
+#define SG_PK_CB        0x24430u        /* the file details popup's callback (widget2.bin window 21) */
+#define SG_PK_SRC       0x2e7bf0u       /* file list source: 0 local, 1 USB, 3 print history */
+#define SG_PK_CAL       0x2eaca0u       /* the resin calibration test's item (no profile there) */
+#define SG_PK_FONT      0xbd898u        /* the app's font by size (size, style) -> lv_font_t * or 0 */
+#define SG_LV_OBJ_CREATE 0xf229cu
+#define SG_LV_BTN_CREATE 0x14c494u
+#define SG_LV_LABEL_CREATE 0x1534c4u
+#define SG_LV_SET_POS   0xf3590u
+#define SG_LV_SET_SIZE  0xf36ecu
+#define SG_LV_ADD_EVENT 0xed0e0u
+#define SG_LV_ADD_FLAG  0xf22c0u
+#define SG_LV_CLEAR_FLAG 0xf2380u
+#define SG_LV_LABEL_TEXT 0x15484cu
+#define SG_LV_SET_STYLE 0xf99d0u        /* lv_obj_set_local_style_prop */
+#define SG_LV_OBJ_DEL   0xfacc8u
 #define SG_TILT_PORTED  1
 #define SG_T_OBJS       0x2fed30u
 #define SG_T_OPS_ROM    0x210238u
@@ -399,6 +416,22 @@ static const struct { uint32_t a, w; } ml_sig_target[] = {   /* sgmach.c reload:
     {0x66eac, 0xe2503000}, {0x66eb0, 0xe92d4ff0}, {0x66eb4, 0xe24ddda1},
     {0x67058, 0xe30a56c0}, {0x6705c, 0xe3405034}, {0x67060, 0xe30f4a30}, {0x67064, 0xe3404039},
     {0x68474, 0xe30d064c}, {0x68478, 0xe340002f}, {0x68480, 0xe30b0554}, {0x68484, 0xe3400034}, {0x68488, 0xebfffa87},
+};
+static const struct { uint32_t a, w; } pk_sig_target[] = {   /* sgpick.c: the LVGL functions it calls (first words), the file details callback, the popup manager */
+    {0xf229c, 0xe92d4010}, {0xf22a0, 0xe1a01000}, {0xf22a4, 0xe30b0c64}, {0xf22a8, 0xe3400027}, {0x14c494, 0xe92d4010},
+    {0x14c498, 0xe1a01000}, {0x14c49c, 0xe3030e88}, {0x14c4a0, 0xe3400028}, {0x1534c4, 0xe92d4010}, {0x1534c8, 0xe1a01000},
+    {0x1534cc, 0xe59f0010}, {0x1534d0, 0xebfe7c7a}, {0xf3590, 0xe92d4070}, {0xf3594, 0xe24dd008}, {0xf3598, 0xe1a06001},
+    {0xf359c, 0xe1a05002}, {0xf36ec, 0xe92d4070}, {0xf36f0, 0xe24dd008}, {0xf36f4, 0xe1a06001}, {0xf36f8, 0xe1a05002},
+    {0xed0e0, 0xe92d41f0}, {0xed0e4, 0xe1a04000}, {0xed0e8, 0xe24dd010}, {0xed0ec, 0xe1a06002}, {0xf22c0, 0xe92d4070},
+    {0xf22c4, 0xe24dd010}, {0xf22c8, 0xe1a05001}, {0xf22cc, 0xe1a04000}, {0xf2380, 0xe92d4070}, {0xf2384, 0xe24dd010},
+    {0xf2388, 0xe1a05001}, {0xf238c, 0xe1a04000}, {0x15484c, 0xe92d4070}, {0x154850, 0xe24dd010}, {0x154854, 0xe1a05001},
+    {0x154858, 0xe1a04000}, {0xf99d0, 0xe92d43f0}, {0xf99d4, 0xe1a06001}, {0xf99d8, 0xe1d012b2}, {0xf99dc, 0xe1a05003},
+    {0xbd898, 0xe92d4030}, {0xbd89c, 0xe3004618}, {0xbd8a0, 0xe3404030}, {0xbd8a4, 0xe5d4e058}, {0xfacc8, 0xe92d41f0},
+    {0xfaccc, 0xe1a04000}, {0xfacd0, 0xebffe58b}, {0xfacd4, 0xe3540000}, {0x24430, 0xe92d4ff0}, {0x24434, 0xe24ddd8d},
+    {0x24438, 0xe1a07003}, {0x2443c, 0xe24dd03c}, {0x2f8c8, 0xe30a4334}, {0x2f8cc, 0xe340402e}, {0x2f8d4, 0xe5d43008},
+    {0x2f940, 0xe594300c}, {0x2f944, 0xe1d350b2}, {0x2f954, 0xe30f197c}, {0x2f958, 0xe3401002}, {0x2f964, 0xeb023cbc},
+    {0x2f96c, 0xe5c43008}, {0x2f970, 0xe5840004},
+    {0x2713c, 0x002e7c20},
 };
 static const struct { uint32_t a, w; } gr_sig_target[] = {   /* sgsys.c gauge rate: movw r0, #10000; bl usleep@plt at each call site */
     {0x7ea60, 0xe3020710}, {0x7ea64, 0xebfe66cb},

@@ -37,6 +37,7 @@
 #define U_DEF_PRINT 200        /* nobody touches the screen during a print */
 
 static int (*real_usleep)(useconds_t);
+static void sgpick_tick(void);         /* sgpick.c: UI thread work at the UI loop's sleep */
 static volatile int u_ok;              /* stub found: the wrapper may act */
 static volatile unsigned u_cur_us;     /* what the UI loop sleeps now (0 = the stub's value) */
 static int u_idle = U_DEF_IDLE, u_print = U_DEF_PRINT, u_printing;
@@ -305,8 +306,11 @@ int usleep(useconds_t us)
     if (!real_usleep)
         real_usleep = (int (*)(useconds_t))dlsym(RTLD_NEXT, "usleep");
     void *ra = __builtin_return_address(0);
-    if (u_ok && u_cur_us && ra == (void *)(uintptr_t)U_RET)
-        us = u_cur_us;
+    if (u_ok && ra == (void *)(uintptr_t)U_RET) {
+        sgpick_tick();                                       /* between two lv_timer_handler runs */
+        if (u_cur_us)
+            us = u_cur_us;
+    }
 #ifdef SG_GR_POLL
     else if (gr_ok && gr_rate && us == 10000u) {
         if (ra == (void *)(uintptr_t)SG_GR_FRAME)
