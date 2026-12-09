@@ -499,6 +499,8 @@
   .rptab .rx { background: none; border: 0; color: var(--muted); font-size: 18px; cursor: pointer; }
   .rptab td.cn { color: var(--ink2); font-size: 12px; white-space: nowrap; text-align: right; }
   .rpprev { margin-top: 6px; }
+  .rpcnt { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 10px; }
+  .rpcnt > div { flex: 1 1 130px; }
   .rpprow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .rpprow .dfield { width: 96px; flex: none; }
   @media (max-width: 560px) {            /* phone: the 7-column profile table scrolls sideways instead of squeezing the inputs */
@@ -1039,11 +1041,15 @@
     <input id="rpname" class="dfield" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. Siraya Tech Fast Grey">
     <table class="rptab" id="rptab"></table>
     <div class="fbtns" style="justify-content: space-between; flex-wrap: wrap"><button class="btn" id="rpadd">+ Add thickness</button><span class="sub" id="rpchk" role="status"></span></div>
+    <div class="rpcnt">
+      <div><label class="label" for="rpnb">Bottom layers</label><input id="rpnb" class="dfield" inputmode="numeric" placeholder="file" autocomplete="off"></div>
+      <div><label class="label" for="rpnt">Transition layers</label><input id="rpnt" class="dfield" inputmode="numeric" placeholder="file" autocomplete="off"></div>
+    </div>
     <div class="rpprev"><label class="label" for="rpth">Preview: layer height (mm)</label>
       <div class="rpprow"><input id="rpth" class="dfield" inputmode="decimal" value="0.050" autocomplete="off" aria-describedby="rpout"><span class="sub" id="rpout" role="status"></span></div>
     </div>
     <div class="exban" id="rpmiss" hidden></div>
-    <div class="tnote qnote" data-for="rpcard" hidden>Enter a few points (for example 0.02, 0.05 and 0.1 mm) and switch the profile on: in the wait before every layer the printer works out the layer's thickness (its Z target minus the one of the layer before). A thickness with its own row (within 0.001 mm) uses that row. A thickness between two rows gets a value on the straight line between them (0.06 mm between 0.05 and 0.1 mm = 20 % of the way). A thickness outside the rows is extended along the nearest two rows, but never below half or above twice the end row's time. Variable layer heights are followed layer by layer. Use the preview to see what a height gets. Bottom layers use the Bottom time, normal layers the Normal time; transition layers are graded between the two. Optional <b>Max wait bot / norm (s)</b> columns override the slicer's wait-before-print time (0.1 to 900 s; leave blank to keep the slicer's wait): when Dynamic wait is on, they set the maximum wait ceiling (Dynamic wait cuts it shorter once settled); when Dynamic wait is off (or on bottom layers without it), they set the fixed wait time directly. Heights without their own row are listed here with the number of layers. Waits are blended only between two rows that both have one (else the nearer row's wait), and never extended. Exposure: 0 to 60 s. A hand-set Manual Exposure takes priority for exposure (wait overrides still apply); Multi Exposure excludes the profile. Ends with the job; the profile stays selected for the next job. Profiles are saved on the printer (sglog/resins).</div>
+    <div class="tnote qnote" data-for="rpcard" hidden>Enter a few points (for example 0.02, 0.05 and 0.1 mm) and switch the profile on: in the wait before every layer the printer works out the layer's thickness (its Z target minus the one of the layer before). A thickness with its own row (within 0.001 mm) uses that row. A thickness between two rows gets a value on the straight line between them (0.06 mm between 0.05 and 0.1 mm = 20 % of the way). A thickness outside the rows is extended along the nearest two rows, but never below half or above twice the end row's time. Variable layer heights are followed layer by layer. Use the preview to see what a height gets. Bottom layers use the Bottom time, normal layers the Normal time. <b>Bottom layers</b> / <b>Transition layers</b> (0 to 200, blank = the print file's count): the first N layers get the Bottom time, the next N step evenly from the Bottom to the Normal time (4 transition layers: 20, 40, 60, 80 % of the way), then the Normal time. With a profile the printer's own transition grading is switched off for the job and every layer's time comes from the profile; the bottom-layer lift and wait settings stay the file's. Optional <b>Max wait bot / norm (s)</b> columns override the slicer's wait-before-print time (0.1 to 900 s; leave blank to keep the slicer's wait): when Dynamic wait is on, they set the maximum wait ceiling (Dynamic wait cuts it shorter once settled); when Dynamic wait is off (or on bottom layers without it), they set the fixed wait time directly. Heights without their own row are listed here with the number of layers. Waits are blended only between two rows that both have one (else the nearer row's wait), and never extended. Exposure: 0 to 60 s. A hand-set Manual Exposure takes priority for exposure (wait overrides still apply); Multi Exposure excludes the profile. Ends with the job; the profile stays selected for the next job. Profiles are saved on the printer (sglog/resins).</div>
     <div class="fbtns" style="justify-content: flex-end; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line)">
       <button class="btn" id="rpcancel">Revert</button><button class="btn primary" id="rpsave">Save profile</button>
     </div>
@@ -4213,6 +4219,7 @@ $("exapply").addEventListener("click", exApply); $("exrevert").addEventListener(
 const RDIR = SGLOG + "resins/";
 const RP = {open: false, list: [], name: "", rows: [], dirty: false, isnew: false, busy: false};
 const rpFmtW = ms => ms > 0 ? +(ms / 1000).toFixed(1) + "" : "";
+const rpCounts = t => { const g = k => { const m = t.match(new RegExp("^" + k + " (\\d+)\\s*$", "m")); return m ? +m[1] : -1; }; return {nb: g("bottom"), nt: g("transition")}; };
 const rpParse = t => t.split("\n").map(l => l.trim().split(/\s+/).map(Number)).filter(a => (a.length === 3 || a.length === 5) && a.every(isFinite))
   .map(a => ({t: (a[0] / 1000).toFixed(3), b: +(a[1] / 1000).toFixed(2) + "", n: +(a[2] / 1000).toFixed(2) + "", wb: a.length === 5 ? rpFmtW(a[3]) : "", wn: a.length === 5 ? rpFmtW(a[4]) : ""}));
 const rpAct = () => { const R = L && L.expo && L.expo.rp; return R ? R.name : ""; };
@@ -4254,7 +4261,7 @@ async function loadResins() {
   try { items = await listDir(RDIR); } catch (e) { items = []; }              // the folder does not exist before the first save
   for (const f of items) {
     if (f.size < 0 || !/\.txt$/i.test(f.name)) continue;
-    try { const r = await fetch(RDIR + encodeURIComponent(f.name) + "?m=" + f.mtime, {cache: "no-store"}); if (r.ok) list.push({name: f.name.slice(0, -4), rows: rpParse(await r.text())}); } catch (e) {}
+    try { const r = await fetch(RDIR + encodeURIComponent(f.name) + "?m=" + f.mtime, {cache: "no-store"}); if (r.ok) { const t = await r.text(); list.push({name: f.name.slice(0, -4), rows: rpParse(t), ...rpCounts(t)}); } } catch (e) {}
   }
   RP.list = list.sort((a, b) => a.name.localeCompare(b.name));
   if (!RP.isnew && !RP.list.some(p => p.name === RP.name)) rpPick(rpAct() && RP.list.some(p => p.name === rpAct()) ? rpAct() : RP.list.length ? RP.list[0].name : "");
@@ -4263,6 +4270,7 @@ async function loadResins() {
 function rpPick(name) {
   const p = RP.list.find(x => x.name === name);
   RP.name = p ? name : ""; RP.rows = p ? p.rows.map(r => ({...r})) : [{t: "0.050", b: "", n: "", wb: "", wn: ""}]; RP.dirty = false; RP.isnew = !p;
+  RP.nb = p && p.nb >= 0 ? String(p.nb) : ""; RP.nt = p && p.nt >= 0 ? String(p.nt) : ""; rpCntShow();
 }
 function rpOpen(open) {
   if (open && !(L && L.expo && L.expo.rp)) return toast("Resin profiles are not available (an older library)", true);
@@ -4278,6 +4286,8 @@ function rpTable() {
     `<td><input data-k="wn" inputmode="decimal" placeholder="slicer" value="${esc(r.wn || "")}" aria-label="Normal layers max wait before print in s"></td>` +
     `<td class="cn" data-cn></td><td><button class="rx" data-del="${i}" aria-label="Remove this row">×</button></td></tr>`).join("");
 }
+function rpCntShow() { $("rpnb").value = RP.nb || ""; $("rpnt").value = RP.nt || ""; }
+const rpCntTxt = (nb, nt) => `${nb >= 0 ? nb : "file's"} bottom · ${nt >= 0 ? nt : "file's"} transition layers`;
 function rpCheck() {                                   // -> {err, lines}
   const name = $("rpname").value.trim(), seen = new Set(), lines = [];
   if (!/^[A-Za-z0-9_.-]([A-Za-z0-9 _.-]{0,30}[A-Za-z0-9_.-])?$/.test(name) || /^(off|standard)$/i.test(name)) return {err: "give the resin a name (letters, digits, space, . _ -)"};
@@ -4292,7 +4302,14 @@ function rpCheck() {                                   // -> {err, lines}
     if (seen.has(um)) return {err: `thickness ${(um / 1000).toFixed(3)} mm twice`};
     seen.add(um); lines.push(`${um} ${b} ${n} ${wb} ${wn}`);
   }
-  return {err: "", lines, name};
+  const cnt = [];
+  for (const [k, v] of [["bottom", RP.nb], ["transition", RP.nt]]) {
+    const t = (v || "").trim();
+    if (t === "") continue;
+    if (!/^\d{1,3}$/.test(t) || +t > 200) return {err: `${k} layers: a whole number 0 to 200 (or blank for the file's)`};
+    cnt.push(`${k} ${+t}`);
+  }
+  return {err: "", lines: cnt.concat(lines), name};
 }
 function rpRender() {
   const E = L && L.expo, R = E && E.rp;
@@ -4303,7 +4320,8 @@ function rpRender() {
   const cur = E.cs >= 0 ? E.cs : E.cf, th = R.th;
   $("rpnow").textContent = act && job && th ? `${(th / 1000).toFixed(3)} mm` + (R.row >= 0 ? ` → ${exFmt(cur)}` : " → file time") : "–";
   { const mm = parseDec($("rpth").value); $("rpout").textContent = mm > 0 && mm <= 2 ? rpDescribe(RP.rows, mm) || "no valid rows yet" : "0.001 to 2 mm"; }
-  $("rpsub").textContent = !act ? "no profile in use: the times of the print file" : job ? `layer ${E.layer + 1} of ${E.total || "?"} · ${R.err ? "profile file unreadable" : (R.row >= 0 && R.how >= 0 ? RP_HOW[R.how] + " · " : "") + R.n + " point" + (R.n === 1 ? "" : "s")}` : "applies from the first layer of the next job";
+  $("rpsub").textContent = !act ? "no profile in use: the times of the print file" : job ? `layer ${E.layer + 1} of ${E.total || "?"} · ${R.err ? "profile file unreadable" : (R.row >= 0 && R.how >= 0 ? RP_HOW[R.how] + " · " : "") + R.n + " point" + (R.n === 1 ? "" : "s")}` +
+    (R.nb !== undefined && !R.err ? ` · ${R.nb >= 0 ? R.nb : E.bot} bottom / ${R.nt >= 0 ? R.nt : R.ft >= 0 ? R.ft : E.trans} transition` : "") : "applies from the first layer of the next job";
   const ban = [];
   if (manual && act) ban.push("Manual Exposure times are set: they take priority over the profile.");
   if (mx) ban.push("Multi Exposure is on: switch it off first.");
@@ -4336,7 +4354,8 @@ $("rpsel").addEventListener("change", () => rpDo(async () => {
   const v = $("rpsel").value; if (v === "\u0001new") return;
   rpPick(v); rpTable(); if (rpAct()) await cmd("resin " + v);          // while a profile is in use the picked one takes over at once
 }));
-$("rpnew").addEventListener("click", () => { RP.name = ""; RP.rows = [{t: "0.050", b: "", n: "", wb: "", wn: ""}]; RP.dirty = false; RP.isnew = true; rpTable(); rpRender(); $("rpname").focus(); });
+$("rpnew").addEventListener("click", () => { RP.name = ""; RP.rows = [{t: "0.050", b: "", n: "", wb: "", wn: ""}]; RP.nb = RP.nt = ""; rpCntShow(); RP.dirty = false; RP.isnew = true; rpTable(); rpRender(); $("rpname").focus(); });
+for (const k of ["nb", "nt"]) $("rp" + k).addEventListener("input", e => { RP[k] = e.target.value; RP.dirty = true; rpRender(); });
 $("rpname").addEventListener("input", () => { RP.name = $("rpname").value; RP.dirty = true; RP.isnew = RP.isnew || !RP.list.some(p => p.name === RP.name); rpRender(); });
 $("rptab").addEventListener("input", e => { const tr = e.target.closest("tr[data-i]"); if (!tr || !e.target.dataset.k) return; RP.rows[+tr.dataset.i][e.target.dataset.k] = e.target.value; RP.dirty = true; rpRender(); });
 $("rptab").addEventListener("click", e => { const b = e.target.closest("[data-del]"); if (!b) return; RP.rows.splice(+b.dataset.del, 1); RP.dirty = true; rpTable(); rpRender(); });
@@ -5362,7 +5381,7 @@ const thumbUrl = f => { const i = f.name.lastIndexOf("."), stem = i > 0 ? f.name
 const fileUrl = f => stores.find(s => s.src === f.src).dir + encodeURIComponent(f.name);
 // print settings from a .goo file's header (tools/goo_info.py layout, V3: fields at fixed offsets after the two previews). Only the first
 // ~195 KB are read (range request; a server that ignores Range is cut off by cancelling the stream). null = not a .goo / unreadable.
-const GOO_END = 195377, GOO_INFO = {};
+const GOO_END = 195477, GOO_INFO = {};
 async function gooInfo(f) {
   if (!/\.goo$/i.test(f.name)) return null;
   const key = f.src + "/" + f.name + "/" + f.mtime + "/" + f.size;
@@ -5380,7 +5399,7 @@ async function gooInfo(f) {
   } catch (e) { return GOO_INFO[key] = null; }
   if (got < GOO_END || buf[4] !== 7 || buf[8] !== 0x44 || buf[9] !== 0x4c || buf[10] !== 0x50) return GOO_INFO[key] = null;   // magic 07 00 00 00 "DLP"
   const dv = new DataView(buf.buffer), F = o => dv.getFloat32(o, false);
-  const v = {layers: dv.getUint32(195310, false), lh: F(195332), expo: F(195336), bexpo: F(195369), bcount: dv.getUint32(195373, false)};
+  const v = {layers: dv.getUint32(195310, false), lh: F(195332), expo: F(195336), bexpo: F(195369), bcount: dv.getUint32(195373, false), tcount: dv.getUint16(195475, false)};
   return GOO_INFO[key] = v.lh > 0 && v.lh < 2 ? v : null;
 }
 const printingName = () => status && curStatus() === 1 && status.PrintInfo ? status.PrintInfo.Filename : null;
@@ -5485,11 +5504,11 @@ $("flist").addEventListener("click", async e => {
             const rpdUpd = () => {
               const v = $("rpdsel") && $("rpdsel").value, p = RP.list.find(x => x.name === v), o = $("rpdinfo"); if (!o) return;
               const fs = x => +(x).toFixed(2) + " s";
-              const file = gi ? `File: ${gi.lh.toFixed(3)} mm layers · bottom ${fs(gi.bexpo)} × ${gi.bcount} · normal ${fs(gi.expo)}` : gi === null ? "File: layer height is read during the print" : "Reading the file…";
+              const file = gi ? `File: ${gi.lh.toFixed(3)} mm layers · bottom ${fs(gi.bexpo)} × ${gi.bcount}` + (gi.tcount ? ` · ${gi.tcount} transition` : "") + ` · normal ${fs(gi.expo)}` : gi === null ? "File: layer height is read during the print" : "Reading the file…";
               if (!p) { o.textContent = file; return; }
-              const pr = gi ? rpDescribe(p.rows, gi.lh) : "";
-              o.textContent = gi ? `${file}\nProfile at ${gi.lh.toFixed(3)} mm: ${pr || "no valid rows"}`
-                                 : `${file}\nThe profile's value for each layer's height is worked out during the print.`;
+              const pr = gi ? rpDescribe(p.rows, gi.lh) : "", cn = rpCntTxt(p.nb >= 0 ? p.nb : gi ? gi.bcount : -1, p.nt >= 0 ? p.nt : gi ? gi.tcount : -1);
+              o.textContent = gi ? `${file}\nProfile at ${gi.lh.toFixed(3)} mm: ${pr || "no valid rows"}\n${cn}`
+                                 : `${file}\nThe profile's value for each layer's height is worked out during the print. ${cn}.`;
             };
             $("rpdsel").addEventListener("change", rpdUpd); rpdUpd();
             $("rpdinfo").style.whiteSpace = "pre-line";

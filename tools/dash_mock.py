@@ -47,7 +47,7 @@ class State:
         self.files = {"/media/mmcblk0p3/": {"benchy_0.06mm.goo": (now - 3600, goo_bytes()),
                                             "cube_0.05mm.goo": (now - 7200, goo_bytes(lh=0.05, expo=2.2)),
                                             "old.ctb": (now - 86400, b"\0" * 2048)},
-                      "/media/mmcblk0p2/sglog/resins/": {"Test Grey.txt": (now - 600, b"20 25000 1500 0 0\n50 30000 2500 5000 3000\n100 40000 4000 0 0\n")}}
+                      "/media/mmcblk0p2/sglog/resins/": {"Test Grey.txt": (now - 600, b"bottom 6\ntransition 4\n20 25000 1500 0 0\n50 30000 2500 5000 3000\n100 40000 4000 0 0\n")}}
 
     def ui(self):
         if self.fin_pending and time.time() - self.fin_pending > 1.0:
@@ -78,7 +78,7 @@ class State:
                              "hb": 30000, "hn": 2500, "hok": 1, "bot": 5, "trans": 0, "total": 1200, "layer": 41,
                              "cf": 2500, "cs": 2800 if printing else -1, "inexp": 0, "runs": [],
                              "rp": {"name": self.resin, "n": 3, "err": 0, "th": 60 if printing else 0, "row": 1 if printing else -1,
-                                    "how": 1 if printing else -1, "ib": 32000, "in": 2800, "um": [20, 50, 100],
+                                    "how": 1 if printing else -1, "ib": 32000, "in": 2800, "nb": 6, "nt": 4, "ft": 0, "tz": 0, "um": [20, 50, 100],
                                     "cnt": [0, 0, 0], "miss": [[60, 36]] if printing else []}},
                     "wait": None, "tilt": None, "zm": None, "wtest": None, "sys": None, "mach": None, "fan": None,
                     "flex": None, "spi": None, "mx": None, "layer": None, "disp": None, "ui": self.ui()}

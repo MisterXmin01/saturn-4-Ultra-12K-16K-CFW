@@ -944,9 +944,16 @@ proc handle {c method path query host body origin} {
             if {$i < 0 || ![valid_profile $name] || $name eq "off"} { return [err $c 400 "bad resin name"] }
             set rows {}
             set seen {}
+            set cnts {}
             foreach ln [split [string range $body $i+1 end] \n] {
                 set ln [string trim $ln]
                 if {$ln eq ""} continue
+                if {[regexp {^(bottom|transition) ([0-9]{1,3})$} $ln -> ck cv]} {
+                    set cv [string trimleft $cv 0]; if {$cv eq ""} { set cv 0 }
+                    if {$cv > 200 || [lsearch -glob $cnts "$ck *"] >= 0} { return [err $c 400 "bad line: $ln"] }
+                    lappend cnts "$ck $cv"
+                    continue
+                }
                 if {[regexp {^([0-9]{1,4}) ([0-9]{1,5}) ([0-9]{1,5}) ([0-9]{1,6}) ([0-9]{1,6})$} $ln -> um b n wb wn]} {
                 } elseif {[regexp {^([0-9]{1,4}) ([0-9]{1,5}) ([0-9]{1,5})$} $ln -> um b n]} {
                     set wb 0; set wn 0
@@ -962,7 +969,7 @@ proc handle {c method path query host body origin} {
             if {[llength $rows] < 1 || [llength $rows] > 16} { return [err $c 400 "1 to 16 rows"] }
             file mkdir $csvdir/resins
             set f [open $csvdir/resins/.tmp w]
-            puts $f [join $rows \n]
+            puts $f [join [concat $cnts $rows] \n]
             close $f
             file rename -force $csvdir/resins/.tmp $csvdir/resins/$name.txt
             log "resin profile $name: [llength $rows] rows"

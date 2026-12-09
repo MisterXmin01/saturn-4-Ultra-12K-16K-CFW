@@ -89,6 +89,23 @@ int main(void)
     chki("no points", rp_eval(d, 0, 50, 60000, 900000, &v), RP_NONE);
     chki("no height", rp_eval(d, n, 0, 60000, 900000, &v), RP_NONE);
 
+    /* layer schedule: 3 bottom (30 s), 4 transition, normal 2 s */
+    {
+        float ms;
+        chki("sched bottom class", rp_layer(2, 3, 4, 30000, 2000, &ms), 0);
+        chk("sched bottom", ms, 30000);
+        chki("sched first trans class", rp_layer(3, 3, 4, 30000, 2000, &ms), 1);
+        chk("sched first trans", ms, 24400);            /* 30000 - 28000 * 1/5 */
+        rp_layer(6, 3, 4, 30000, 2000, &ms);
+        chk("sched last trans", ms, 7600);              /* 30000 - 28000 * 4/5 */
+        chki("sched normal class", rp_layer(7, 3, 4, 30000, 2000, &ms), 2);
+        chk("sched normal", ms, 2000);
+        rp_layer(0, 0, 0, 30000, 2000, &ms);
+        chk("sched no bottom", ms, 2000);
+        rp_layer(1, 1, 1, 10000, 2000, &ms);
+        chk("sched one trans = middle", ms, 6000);
+    }
+
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;
 }

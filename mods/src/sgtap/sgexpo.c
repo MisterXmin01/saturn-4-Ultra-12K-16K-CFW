@@ -61,16 +61,24 @@ static struct {
  * between two rows linear between them, a height outside the rows extrapolated from the nearest two (limited to 0.5 .. 2 x the end row).
  * The value is written like a manual override. Heights without an exact row are counted in rp.miss (shown as "interpolated").
  * Variable layer heights are followed layer by layer. Ends with the job. Rows may be in any order (sorted at load).
- * When wait_bot_ms / wait_norm_ms > 0, sgwait.c uses it as the layer's max wait before print (replacing the slicer's wait). */
+ * When wait_bot_ms / wait_norm_ms > 0, sgwait.c uses it as the layer's max wait before print (replacing the slicer's wait).
+ * Optional lines "bottom N" / "transition N" (0..RP_LAYMAX): the profile's own layer schedule (sgrp.h rp_layer): N bottom layers,
+ * then N transition layers stepping evenly from bottom to normal, then normal; a missing line keeps the file's count. The app times
+ * its own transition layers from a separate graded value (not P+0x24c), so at the first wait of a job with a profile the app's
+ * transition count (u16 P+E_TRANS) is set to 0 (rp.tz) and the library writes every layer's time itself. The app's bottom count
+ * (and so its bottom lift / wait settings) stays the file's; only the exposure and the profile waits follow the profile's counts. */
 #include "sgrp.h"
 #define RP_ROWS    16
 #define RP_MISS    8
 #define RP_WAITMAX 900000              /* 900 s (15 min) max wait before print per resin profile row */
+#define RP_LAYMAX  200                 /* max bottom / transition layers of a profile */
 static int sgmx_active(void);                         /* sgmx.c (stand-in in sgnoaa.c) */
 static int zm_zero_mm(double *zero);                  /* sgzmon.c */
 static struct {
     char name[40];                                    /* selected profile ("" = none) */
     int n, err;                                       /* rows loaded, 1 = file missing / empty */
+    int nb, nt;                                       /* profile's bottom / transition layer counts, -1 = the file's */
+    int ftrans, tz;                                   /* the file's transition count at job start (-1 unknown), 1 = we set the app's to 0 */
     struct rp_row row[RP_ROWS];                       /* sorted by um */
     struct rp_val cur;                                /* the current layer's values (cur.how RP_NONE = none) */
     int cnt[RP_ROWS];                                 /* layers of this job per row */
@@ -80,7 +88,7 @@ static struct {
     int counted;                                      /* last layer counted */
     int cur_layer, prev_layer;                        /* thickness tracking: layer numbers latched */
     double cur_zt, prev_zt;
-} rp = {.cur_layer = -1, .prev_layer = -1, .counted = -1, .rowi = -1};
+} rp = {.cur_layer = -1, .prev_layer = -1, .counted = -1, .rowi = -1, .nb = -1, .nt = -1, .ftrans = -1};
 
 static int rp_name_ok(const char *n)
 {
@@ -101,6 +109,7 @@ static void rp_load(void)                             /* elock held or at init *
     ssize_t r;
     rp.n = 0;
     rp.err = 0;
+    rp.nb = rp.nt = -1;
     if (!rp.name[0])
         return;
     snprintf(path, sizeof path, "%s/resins/%s.txt", sg_csvdir, rp.name);
@@ -116,6 +125,25 @@ static void rp_load(void)                             /* elock held or at init *
     for (const char *q = buf; *q && rp.n < RP_ROWS;) {
         long v[5] = {0, 0, 0, 0, 0};
         int k = 0;
+        if (strncmp(q, "bottom ", 7) == 0 || strncmp(q, "transition ", 11) == 0) {
+            int isb = q[0] == 'b';
+            long x = -1;
+            q += isb ? 7 : 11;
+            if (*q >= '0' && *q <= '9')
+                for (x = 0; *q >= '0' && *q <= '9' && x < 100000;)
+                    x = x * 10 + (*q++ - '0');
+            if (x >= 0 && x <= RP_LAYMAX) {
+                if (isb)
+                    rp.nb = (int)x;
+                else
+                    rp.nt = (int)x;
+            }
+            while (*q && *q != '\n')
+                q++;
+            if (*q == '\n')
+                q++;
+            continue;
+        }
         while (*q && *q != '\n') {
             if (*q >= '0' && *q <= '9') {
                 long x = 0;
@@ -153,6 +181,8 @@ static void rp_reset_job(void)                        /* elock held */
     rp.rowi = -1;
     rp.counted = -1;
     rp.cur_layer = rp.prev_layer = -1;
+    rp.ftrans = -1;
+    rp.tz = 0;
 }
 
 static void rp_track(uintptr_t P, int layer)          /* thickness of this layer into rp.th */
@@ -217,7 +247,7 @@ static double sgexpo_rp_wait_ms(uintptr_t P, int layer, int fallback_bottom)
     if (rp.n > 0) {
         rp_track(P, layer);
         if (rp_eval(rp.row, rp.n, rp.th, (float)E_MAXMS, (float)RP_WAITMAX, &v) != RP_NONE) {
-            int bot = HI(P + E_BOT);
+            int bot = rp.nb >= 0 ? rp.nb : HI(P + E_BOT);
             int is_bot = (bot >= 0 && bot <= 1000) ? (layer < bot) : fallback_bottom;
             w = is_bot ? (double)v.wb : (double)v.wn;
         }
@@ -319,6 +349,14 @@ static void e_latch(uintptr_t P)
         int nl;
         estat.job = 1;
         rp_load();                                           /* the profile file may have been edited since */
+        rp.ftrans = trans;
+        if (rp.n > 0 && mode_ok && !(eset.bon || eset.non) && trans > 0) {   /* profile: we time the transition layers ourselves */
+            if (!SG_READONLY)
+                HW(P + E_TRANS) = HW(P + E_TRANS) & 0xffff0000u;
+            rp.tz = 1;
+            trans = 0;
+            cls = layer < bot ? 0 : 2;
+        }
         if (e_find_file(P, &he, &hb, &nl)) {
             estat.hb = hb;
             estat.hn = he;
@@ -358,16 +396,10 @@ static void e_latch(uintptr_t P)
             rp_pick();
     }
     if (mode_ok && !(bon || non) && rp.n > 0 && rp.rowi >= 0) {   /* resin profile row of this layer's thickness */
-        float rb = rp.cur.b, rn = rp.cur.n;
-        if (cls == 0)
-            target = rb;
-        else if (cls == 2)
-            target = rn;
-        else if (estat.heap_ok) {
-            float fb = estat.hb, fn = estat.hn;
-            if (fn - fb > 1.0f || fb - fn > 1.0f)
-                target = rb + (orig - fb) * (rn - rb) / (fn - fb);
-        }
+        int pb = rp.nb >= 0 ? rp.nb : bot;
+        int pt = rp.nt >= 0 ? rp.nt : rp.ftrans >= 0 ? rp.ftrans : trans;
+        if (rp.tz || cls != 1)                               /* the app uses P+0x24c for this layer: the profile's schedule */
+            rp_layer(layer, pb, pt, rp.cur.b, rp.cur.n, &target);
         if (target > (float)E_MAXMS)
             target = (float)E_MAXMS;
         if (target < 0 && target != -1)
@@ -684,8 +716,9 @@ static int sgexpo_json(char *buf, size_t len)
                       estat.runs[i].file, estat.runs[i].set, estat.runs[i].used / estat.runs[i].n);
     if (n < (int)len)
         n += snprintf(buf + n, len - (size_t)n, "],\"rp\":{\"name\":\"%s\",\"n\":%d,\"err\":%d,\"th\":%d,\"row\":%d,"
-                      "\"how\":%d,\"ib\":%.0f,\"in\":%.0f,\"um\":[",
-                      rp.name, rp.n, rp.err, rp.th, rp.rowi, rp.rowi >= 0 ? rp.cur.how : -1, rp.cur.b, rp.cur.n);
+                      "\"how\":%d,\"ib\":%.0f,\"in\":%.0f,\"nb\":%d,\"nt\":%d,\"ft\":%d,\"tz\":%d,\"um\":[",
+                      rp.name, rp.n, rp.err, rp.th, rp.rowi, rp.rowi >= 0 ? rp.cur.how : -1, rp.cur.b, rp.cur.n,
+                      rp.nb, rp.nt, rp.ftrans, rp.tz);
     for (int i = 0; i < rp.n && n < (int)len; i++)
         n += snprintf(buf + n, len - (size_t)n, "%s%d", i ? "," : "", rp.row[i].um);
     if (n < (int)len)

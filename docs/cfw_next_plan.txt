@@ -63,7 +63,7 @@ step. Everything below lives in the customer volume (libsgtap, chitu patches, da
   opt-in system partitions (kernel uImage <= stock size, RECOVERY keeps stock; rootfs UBIFS <= volume),
   same rules as tools/pack.py --allow-system. docs/BUILDING.md section 5.
 
-STATE 2026-12-09 (code written, NOT compiled: this PC has no ARM cross compiler, WSL2 off)
+STATE 2026-12-09 (code written; compiles with zero warnings in WSL2 Ubuntu 24.04, arm-linux-gnueabihf-gcc 13.3)
   1) Heater mode (sgheat.c / sgwait.c heat_cont_step): "heatmode 0|1|2" saved in <csvdir>/HEATMODE;
      0 stock, 1 all the time, 2 all the time but off while a wait reads the force (dynamic wait / wait
      test settling window). Not the "re-assert mode 2" idea above: our own thermostat on the same mode word
@@ -74,6 +74,12 @@ STATE 2026-12-09 (code written, NOT compiled: this PC has no ARM cross compiler,
   within 1 um, linear between two rows, outside the range the slope of the two nearest rows clamped to
   0.5..2x the end value, waits blended only when both rows have one, never extrapolated. Example rows
   0.02/0.05/0.1 mm: a 0.06 mm file gets normal 2.8 s, bottom 32 s. Same formula in the page (rpEval).
+  Profile layer counts (owner request): optional lines "bottom N" / "transition N" (0..200, missing = the file's).
+  Bottom time for N layers, then N layers stepping evenly to the normal time (sgrp.h rp_layer, host-tested). The app
+  times its own transition layers from a graded value (not P+0x24c), so with a profile the app's transition count
+  (u16 P+0x114) is set to 0 at the job's first wait and the library writes every layer. The app's bottom count stays
+  (bottom lift / wait settings of the file). CHECK ON THE PRINTER: a file with transition layers prints the profile's
+  ramp (expo runs in live.json / CSV expo_used), and nothing else reads P+0x114 in a harmful way (time estimate).
   Print dialog: "Exposure: use the print info from the file | Resin profile: NAME", shows the file's
   header values (.goo V3 header, ranged fetch) and the profile's values at the file's layer height.
   Web = touchscreen (sgui.c, kill switch sgui_disable, 16K A/B only, signatures in sgaddr.h):

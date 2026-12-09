@@ -127,4 +127,24 @@ out:
     return v->how;
 }
 
+/* Layer schedule of a profile: layers 0 .. nb-1 bottom, the next nt layers step evenly from bottom to normal (both ends excluded:
+ * nt = 1 gives the middle value), then normal. Returns the class (0 bottom, 1 transition, 2 normal) and the exposure in *ms. */
+static int rp_layer(int layer, int nb, int nt, float b, float n, float *ms)
+{
+    if (nb < 0)
+        nb = 0;
+    if (nt < 0)
+        nt = 0;
+    if (layer < nb) {
+        *ms = b;
+        return 0;
+    }
+    if (layer < nb + nt) {
+        *ms = b + (n - b) * (float)(layer - nb + 1) / (float)(nt + 1);
+        return 1;
+    }
+    *ms = n;
+    return 2;
+}
+
 #endif
