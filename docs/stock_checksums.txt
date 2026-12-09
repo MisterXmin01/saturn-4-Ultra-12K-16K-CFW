@@ -47,6 +47,34 @@ Supported 4-target stock firmware identity matrix (verified by tools/targets.py)
    Useful as a read-only reference for tools/compare_live.py (unpacked in work/s4u16k_rec151).
 
 ---
+16K Rev B repair package from Elegoo support (owner's download 2026-12-09, zip "Saturn 4 Ultra 16K-V1.5.6B-20260519-V12.zip";
+kept in work/dl/repair16k_v156B/, never committed; unpacked to work/s4u16k_rep156B)
+   zip md5:                 214f02b2989896c4062af1281f10acfa
+   ChituUpgrade.bin md5:    78f1f7caf4d1feca25cec1b82c28476b   (size 80371736, file date 2026-04-28)
+            sha256:         d1174582ec004b901b8c5e47eb5491e3391354e59b826ea82830dc057253ab32
+   ChituFPGA.bin md5:       0061d4d2bb3778b84bac8de60817ffc9   (size 407560; Rev A V1.5.9 has 36ac00b6..., 403464)
+            sha256:         adbcf6f7de8c039ccb8c39093367cef6051bec38b7aa1b6bb27140ca7fd2ff49
+   ChituGcode.gcode md5:    87fbde7de53846fbae7ac271dd640e6b   (factory machine settings, docs/machine_params.txt)
+   #upgrade_bin_version:    V1.5.6B   cbd_board_name: zhinengpai-3dbs009s (= Rev B)
+   resources/chitu sha256:  08dc533a20397ec19494e4500ca4173fdd3040cf31f1c03d735325b9789e9d94
+   - A normal full Rev B image, the same kind as V1.5.7B: its script differs from V1.5.7B only in the version line and the
+     U-Boot / kernel lengths (kernel 0x1fc290 here, 0x1fc7f0 in V1.5.7B; bootcmd reads that length). Like every full image it
+     rewrites CIS, IPL, U-Boot, kernel, RECOVERY and the board variables and erases the whole UBI area.
+     The calibration data on eMMC p1 is kept.
+   - CIS, IPL and IPL_CUST are identical to V1.5.7B and V1.5.9. U-Boot and kernel g7c3ac3b were built 2026-04-28
+     (V1.5.9 gf7113b2 2026-04-10, V1.5.7B g19cbfb4 2026-11-12).
+   - Rootfs: file for file identical to V1.5.9 (Rev A, buildroot f7113b2a8). V1.5.7B differs only by a rebuild
+     (same BusyBox 1.34.1 / OpenSSL 1.1.1l / libwebsockets 4.0.22, new build stamps, other root hash in /etc/shadow).
+     miservice differs only in the 3 Wi-Fi modules (built with the kernel).
+   - App: chitu differs from V1.5.7B in 11 bytes, all of them in the version string "V1.5.6B" and the kernel hash
+     "7c3ac3b96". The code is identical, so the Rev B address table (sgaddr.h) and every signature also match V1.5.6B.
+     translation.bin differs (same size, text changes).
+   - FPGA: Lattice LIFCL-17 bitstream "plain.bit", dated 2025-07-14 (Rev A file 2025-02-07). Rev B drives the UV lamp
+     from FPGA PWM0 (board_compat.txt), so this is presumably the Rev B FPGA image. The app flashes it from USB
+     itself when the version differs (uboot_usb_upgrade.txt).
+   => This is the stock fallback for a Rev B board if V1.5.7B is not at hand. It is older than V1.5.7B, so prefer V1.5.7B.
+
+---
 Elegoo website image the owner took for a 16K reset (2026-12-09; kept in work/dl/elegoo_v116/, never committed)
    ChituUpgrade.bin md5:    46a953cb78a875a90ad846d2d2eb5aff   (size 83005464)
    #upgrade_bin_version:    V1.1.6   (no cbd_board_name line in its script)

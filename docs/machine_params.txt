@@ -1,0 +1,110 @@
+MACHINE PARAMETERS (M5000 lines) - Saturn 4 Ultra 16K Rev B factory values
+
+Source: ChituGcode.gcode from Elegoo's 16K Rev B repair package "Saturn 4 Ultra 16K-V1.5.6B-20260519-V12.zip"
+(owner's download 2026-12-09; kept in work/dl/repair16k_v156B/, never committed). The file is a complete
+machine-settings file: 160 "M5000 I<group> [A<axis>] <letter><value>" lines, then "M5999 I0" (save).
+Copied to a USB stick as a printer-settings file, the stock app imports it (docs/untouched_firmware.txt).
+The 160 keys are exactly the 160 M5000 format strings in the V1.5.9, V1.5.6B and V1.5.7B apps,
+so the set is the same on Rev A and Rev B. The English text below is our translation of the
+Chinese comments, and the values are this file's factory values.
+Units are the app's (mm, mm/s, degrees, ms, C).
+Motor current: (N+1)/32 x full scale (X 2.5 A, Z 1.915 A).
+
+Z AXIS (I0 A0, I5 A0)
+  I0 A0 B 230         Z travel (mm)
+  I0 A0 C 20          Z max speed (mm/s)
+  I0 A0 D 0.000625    mm per step
+  I0 A0 E 1           direction (1 / -1)
+  I0 A0 F 1           limit mode: 0 min, 1 max, 2 both
+  I0 A0 S 1           homing direction
+  I0 A0 P 5 / R 1     homing speed, 1st / 2nd pass (mm/s)
+  I0 A0 T 0           move away before homing (mm)
+  I0 A0 X 5           back-off after the first limit hit (mm)
+  I0 A0 Y 0           zero position
+  I0 A0 Z 1           0: limit = zero, 1: limit differs from zero
+  I5 A0 B 0 / C 0     min / max limit polarity (0 low active)
+  I5 A0 D 7           Z acceleration (mm/s^2)
+  I5 A0 E 0.05        Z start speed (mm/s)
+TILT (X) AXIS (I0 A1, I5 A1)
+  I0 A1 B 140         total release angle (deg)
+  I0 A1 C 900         X max speed (deg/s)
+  I0 A1 D 0.00703125  deg per step (= 360 / 51200)
+  I0 A1 E/F/S 1       direction / limit mode max / homing direction
+  I0 A1 P 36 / R 36   homing speed 1st / 2nd pass (deg/s)
+  I0 A1 T 0, X 60     move away before homing; back-off after first hit (deg)
+  I0 A1 Y 0, Z 1      zero position; limit differs from zero
+  I5 A1 B 0 / C 0     limit polarity
+MOTOR DRIVERS (I6)
+  I6 A 12 / B 25      X hold / run current (0-31)
+  I6 C/D/E 36         X accel / decel (deg/s^2) / start speed (deg/s)
+  I6 P 1, R 1000      X current ramp step (1-31) / step interval (ms)
+  I6 F 9 / S 18       Z hold / run current (0-31)
+RELEASE (TILT) PROFILE, mode S1 (I200, I201) and mode S2 (I210, I211)
+  "first N layers" (I201 E / I211 E = 50):
+  I200 A/B 36 (S2 I210 A/B 36)   return to flat, 1st (fast) / 2nd (slow) segment (deg/s)
+  I200 C/D 36 (S2 36)            release, 1st (slow) / 2nd (fast) segment (deg/s)
+  I200 E 0 / F 0                 2nd return segment angle / 1st release segment angle (deg)
+  after N layers:
+  I200 S/P 72 (S2 I210 S/P 144)  return 1st / 2nd segment (deg/s)
+  I200 R/T 72 (S2 144)           release 1st / 2nd segment (deg/s)
+  I200 X 0 / Y 0                 2nd return angle / 1st release angle (deg)
+  I201 A 1 (S2 I211 A 1)  return-to-flat mode: 0 by limit switch, 1 fixed angle
+  I201 B 1 (S2 I211 B 1)  rotation release order: 0 X and Z together, 1 X first then Z, 2 Z first then X
+  I201 C 40               X manual speed (deg/s)
+  I201 D -10              X max zero offset (how far levelling may go past zero, deg)
+  I202 A 0                rest time after the first N layers' return (s; 0 = from the slice file)
+  => the two segment angles are 0, so stock uses one speed per phase. 36 deg/s at 0.00703125 deg/step
+     is 5120 steps/s; S2 after N layers is 144 deg/s. docs/tilt_motor.txt covers the driver side.
+PRINT-TIME ESTIMATE (I212)
+  I212 A 8420 / B 4410    slow mode X move time before / after N layers (ms)
+  I212 C 8420 / D 2430    fast mode X move time before / after N layers (ms)
+  I212 E 0                estimate correction (ms, may be negative)
+FINISH / PAUSE / STOP LIFT (I1)
+  I1 A 5, B 100, C 1      finish: lift speed (mm/s), relative lift (mm), mode (0 top, 1 relative, 2 none)
+  I1 D 5, E 100, F 1      pause: same
+  I1 S 5, P 100, R 1      stop: same
+  I1 T 5                  manual Z speed (mm/s)
+LIGHT / FAN / BUZZER / SCREEN (I2, I3, I4)
+  I2 B/C/D 200, E 3000    PWM frequency: light-source fan / light source / lamp / buzzer
+  I3 B 2                  light-source fan: 0 always on, 1 off, 2 follows print, 3 follows exposure
+  I3 C 2                  light source: 0 machine only, 1 file only, 2 mix of file and machine
+  I4 B/C/D 255, E 100     fan / light source / lamp PWM (0-255), buzzer volume (0-100)
+  I4 F 0, S 180, P 5      screen rotation (0-3); screensaver after (s); grey screensaver after (min)
+  I4 R 0                  resin estimate: 0 off, 1 on
+  I4 T 870                vat max volume (ml)
+  I4 X 25.5 / Y 4         resin check abnormal max / min level (mm)
+TEMPERATURES AND VAT HEATER (I7, I8, I215)
+  I7 A 80, B 1            over-temperature limit (C); 0 = ignore temperature sensor, 1 = use it
+  I7 C 1, D 60            0 = ignore vat sensor, 1 = use it; vat temperature limit (C)
+  I7 E 30                 resin target temperature (C, int)
+  I7 F 30                 pre-heat target (C, int)
+  I7 S 1440               max pre-heat time (min)
+  I7 P 35                 one heating round time-out (min)
+  I7 R 1 / T 5            allowed error above / below the target (C; the owner's own file had T 2)
+  I7 X/Y/Z 0              temperature compensation for 1-10 / 10-20 / 20+ C (float)
+  I8 A 50 / B 0           factory mode sensor max / min (C)
+  I215 A 1000             heating wait (ms): release <A> heating <A>. Stock heats only in the
+                          wait between releases and keeps A ms clear on both sides (tank_heating.txt).
+  I215 B 100, C 40, D 3000   stirring: X to 100 deg at 40 deg/s, 3000 ms interval
+  I215 E 18, Z 5, F 5, X 3000 stirring: Z up 18 mm / down 5 mm at 5 mm/s, 3000 ms interval
+  I215 Y 1                stirring mode: 0 X, 1 Z
+STRAIN GAUGE: CALIBRATION, RESIN CHECK, LEVELLING, FOREIGN MATTER (I203-I206)
+  I203 B 4.5, C 30000     calibration move speed (mm/s), max calibration time (ms)
+  I203 D 5000, E 50       still time (ms) / still threshold
+  I204 A 45, B 3          resin check start / end height (mm; start above the highest level, end not on the film)
+  I204 C 0.05, D 2.5      resin check step (mm) / speed (mm/s)
+  I204 E 55               resin check trigger threshold
+  I204 S 143, P 244       vat width / length (mm) used for the volume estimate
+  I204 R 100              volume estimate correction (ml)
+  I205 A 3, B -3          auto-level start / end (mm)
+  I205 C 0.05, D 2        auto-level step (mm) / speed (mm/s)
+  I205 E 7750             auto-level force threshold (foreign_matter_guard.txt)
+  I206 C 3000             foreign-matter trigger threshold
+  I206 D 1, E 10          resin probing on; probe count
+  I206 F -55, S 55        probing min / max threshold
+AI CAMERA, TIMELAPSE, HOMING (I208, I209)
+  I208 A 1, B 100         AI camera check on; check position
+  I209 A 0                timelapse off
+  I209 B 50, C 30, D 10   no-timelapse model height threshold; start height; every N layers
+  I209 S 10000, P 70      timelapse snapshot time (ms); interval between snapshots (ms)
+  I209 E 0 / F 1          manual homing moves Z / X to zero afterwards

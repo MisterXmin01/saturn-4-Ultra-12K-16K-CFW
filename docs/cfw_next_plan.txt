@@ -13,7 +13,8 @@ step. Everything below lives in the customer volume (libsgtap, chitu patches, da
 
 1. HEATER ALL THE TIME (sgheat.c)
   Stock: heats only in the wait after the release (heater mode word +0x114 of the heater object = 2 from
-  wait start + 1 s to planned end - 1 s); the app's heater thread is the thermostat (print target, allowed
+  wait start + 1 s to planned end - 1 s; the 1 s is machine parameter I215 A, factory 1000 ms,
+  docs/machine_params.txt); the app's heater thread is the thermostat (print target, allowed
   error, max limit 60 C, single-cycle limit P35 min). Our dynamic wait does the same (docs/dynamic_wait.txt).
   Why stock pauses is not documented: likely clean force readings (microvolt bridge signal vs a switched
   heater current) and/or the power budget with UV on. Not measured yet (0c).

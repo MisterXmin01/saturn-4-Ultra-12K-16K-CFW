@@ -55,6 +55,7 @@ HEATER LOGIC
     M5000 I7 S1440 max preheat duration (min), P35 single-cycle limit (min),
     R1 / T2 allowed +/- error (C), X/Y/Z temperature compensation 1-10/10-20/20+,
     I7 D60 upper vat-temperature limit, I215 * = stirring moves while heating.
+    Full list with the 16K Rev B factory values: docs/machine_params.txt.
   (the M5000 parser writes through computed pointers, which the scan does not follow).
 
 DASHBOARD (8.9, mods/src/sgtap/sgheat.c): libsgtap runs inside chitu, so it does exactly what
