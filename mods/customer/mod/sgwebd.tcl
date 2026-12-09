@@ -891,6 +891,8 @@ proc handle {c method path query host body origin} {
             } elseif {[regexp {^gsync ([01] [01] [0-9]{1,3}|search)$} $cmd]} {
             } elseif {[regexp {^(slowlayers|tilt2|joblog) [01]$} $cmd]} {
             } elseif {[regexp {^slowbeep (0|1|test)$} $cmd]} {
+            } elseif {[regexp {^heatmode [012]$} $cmd]} {
+            } elseif {$cmd eq "finok" || [regexp {^(light|sound) [01]$} $cmd]} {
             } elseif {$cmd eq "lcdoff"} {
             } elseif {[regexp {^uisleep ([1-9][0-9]{0,2}) ([1-9][0-9]{0,2})$} $cmd -> ui up]} {
                 if {$ui < 5 || $ui > 500 || $up < 5 || $up > 500} { return [err $c 400 "bad command"] }

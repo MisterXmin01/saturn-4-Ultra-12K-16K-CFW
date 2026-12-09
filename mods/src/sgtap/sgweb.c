@@ -88,6 +88,10 @@ static int sl_apply_set(const double v[6], char *res, size_t len);
 static const double sl_def[6];
 /* sgsys.c */
 static void sgsys_tick(void);
+/* sgui.c */
+static void sgui_cmd(const char *c, char *res, size_t len);
+static void sgui_tick(void);
+static int sgui_json(char *buf, size_t len);
 static int sgsys_json(char *buf, size_t len);
 static void sgsys_ui_cmd(const char *c, char *res, size_t len);
 static int u_valid(double i, double p);
@@ -435,6 +439,10 @@ static void run_cmd(const char *id, char *c)
         sgdisp_seq(c + 7, cmd_res, sizeof cmd_res);
     } else if (strncmp(c, "mx ", 3) == 0) {
         sgmx_cmd(c + 3, cmd_res, sizeof cmd_res);
+    } else if (strncmp(c, "heatmode ", 9) == 0) {
+        sgheat_mode_cmd(c + 9, cmd_res, sizeof cmd_res);
+    } else if (strcmp(c, "finok") == 0 || strncmp(c, "light ", 6) == 0 || strncmp(c, "sound ", 6) == 0) {
+        sgui_cmd(c, cmd_res, sizeof cmd_res);
     } else if (strncmp(c, "lcdoff", 6) == 0) {
         sgdisp_cmd("off", cmd_res, sizeof cmd_res);
     } else {
@@ -570,6 +578,8 @@ static void write_live(void)
     if (len < (int)sizeof buf)
         len += sgsys_json(buf + len, sizeof buf - (size_t)len);
     if (len < (int)sizeof buf)
+        len += sgui_json(buf + len, sizeof buf - (size_t)len);
+    if (len < (int)sizeof buf)
         len += sgmach_json(buf + len, sizeof buf - (size_t)len);
     if (len < (int)sizeof buf)
         len += sgfan_json(buf + len, sizeof buf - (size_t)len);
@@ -611,6 +621,7 @@ static void sgweb_tick(void)
     sgwait_tick(ticks % 20 == 0);
     sgtilt_tick(ticks++ % 20 == 0);
     sgsys_tick();
+    sgui_tick();
     sgfan_tick();
     {
         double raw;

@@ -792,6 +792,58 @@ static void heat_release(void)
 
 static uint64_t w_gov_off;             /* us: the dynamic wait's heater was switched off by the thermostat (0 = not) */
 
+/* HEATER MODE 1 / 2 (sgheat.c h_mode): the thermostat above for the whole print, 20 Hz from wait_thread. A wait the Wait & heat logic
+ * heats (wc.heating) stays its own; everything else (exposure, lift, release, unheated waits, the gap before the UV) is ours. Mode 2: off
+ * while a wait is being measured (dynamic wait or tare in the wait, not settled yet). Only the heater mode word is written (0 / 2), only
+ * from 0 to 2 and from 2 to 0, never over the app's pre-heat (3) or print warm-up (1). */
+static void heat_cont_end(void)
+{
+    if (h_cont && h_heat && HW(H_DEV + 0x114) == 2 && !wc.heating)
+        HW(H_DEV + 0x114) = 0;
+    h_cont = 0;
+    h_cont_off = 0;
+}
+
+static void heat_cont_step(void)
+{
+    double c;
+    int tgt, st, quiet;
+    if (!h_heat || !h_mode || !s_active || HW(H_PSTATE) != 10 || !HB(H_UI + 0x14) || !HW(H_DEV) || !HB(H_DEV + 0x118) || SG_READONLY) {
+        heat_cont_end();
+        return;
+    }
+    if (wc.active && wc.heating) {                     /* the heated wait governs itself */
+        h_cont = 0;
+        return;
+    }
+    tgt = HI(H_MACH + 0x198);
+    st = (int)HW(H_DEV + 0x114);
+    if (tgt < 20 || tgt > 60 || !sgheat_temp(&c) || (st != 0 && st != 2)) {
+        heat_cont_end();
+        return;
+    }
+    quiet = h_mode == 2 && wc.active && !wc.settled && (wc.dyn || (wset.wt && !wc.handsoff));
+    if (quiet) {
+        if (st == 2) {
+            HW(H_DEV + 0x114) = 0;
+            h_cont_off = now_us() - W_GOV_HOLD_US - 1;   /* may come back on at once after the settle */
+        }
+        h_cont = 0;
+        return;
+    }
+    if (st == 2 && c >= (double)tgt - W_GOV_OFF_BELOW) {
+        HW(H_DEV + 0x114) = 0;
+        h_cont = 0;
+        h_cont_off = now_us();
+    } else if (st == 0 && c <= (double)tgt - W_GOV_ON_BELOW && (!h_cont_off || now_us() - h_cont_off >= W_GOV_HOLD_US)) {
+        HW(H_DEV + 0x114) = 2;
+        h_cont = 1;
+        h_cont_off = 0;
+    } else if (st == 2 && !h_cont) {
+        h_cont = 1;                                     /* on by the app (its wait pulse): our thermostat ends it at the band */
+    }
+}
+
 /* the heater of a heated wait at its start (it switches on only at or below TARGET - 1.0 C): 1 = the wait is heated. A vat that is warmer
  * than that does not get the heater at once: the thermostat takes over in the "off for 30 s already" state and switches it on when the vat has cooled
  * to TARGET - 1.0 C. *off_t = the thermostat's switch-off time (set here). Without a working sensor / target the heater is switched on as before. */
@@ -1207,6 +1259,7 @@ static void *wait_thread(void *arg)
                 finish_wait(0, now_ms);
             sgexpo_idle(now_ms);
             sgzmon_idle(now_ms);
+            heat_cont_end();
         } else {
             int st = HB(P + W_STATE);
             uint64_t t0 = read_u64(P + W_START);
@@ -1279,6 +1332,7 @@ static void *wait_thread(void *arg)
             }
             if (wc.active)
                 step_wait(P, now_ms);
+            heat_cont_step();
             sgexpo_step(P, now_ms);
             sgzmon_step(P, now_ms);
         }

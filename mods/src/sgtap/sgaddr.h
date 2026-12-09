@@ -324,6 +324,10 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_TR_FLAG      0x2e1681u
 #define SG_PPTR         0x2eb6d8u
 #define SG_PSTATE       0x30280cu
+#define SG_FIN_FLAG     0x2eba2fu       /* byte: the end-of-print popups click their own OK on the next UI tick when 1 (set 0x457cc, cleared 0x457e0) */
+#define SG_RTM_ST       0x2eb700u       /* int: print status the app reports (9 = finished popup up, 7/8 = stopping / stopped popup) */
+#define SG_LT_PWM       0x884d8u        /* int pwm(int channel, int percent) */
+#define SG_LT_NOTE      0x7fc40u        /* void light_status(int on) */
 #define SG_MACH         0x39fa30u
 #define SG_UI           0x39fe78u
 #define SG_UI_EMODE     0xa70u
@@ -378,6 +382,19 @@ static const struct { uint32_t a, w; } dsp_sig_target[] = {
     {0x81d1c, 0xe3500002},
 };
 
+static const struct { uint32_t a, w; } lt_sig_target[] = {   /* sgui.c light: the app's remote light handler, PWM setter, status note */
+    {0xb245c, 0xe30f4e78}, {0xb2460, 0xe3404039}, {0xb2464, 0xe2433001}, {0xb2468, 0xe16f3f13}, {0xb246c, 0xe1a032a3}, {0xb2470, 0xe5c43013}, {0xb2474, 0xebfed8f7},
+    {0xb2484, 0xe3a01064}, {0xb2488, 0xe3a00002}, {0xb248c, 0xebff5811}, {0xb2490, 0xe3a01064}, {0xb2494, 0xe3a00005},
+    {0xb2498, 0xebff580e}, {0xb249c, 0xe3a00001}, {0xb24a0, 0xebff35e6}, {0x7fc40, 0xe3500001}, {0x7fc44, 0x8a000013},
+    {0x7fc48, 0xe52de004}, {0x7fc4c, 0xe24ddf43}, {0x7fc50, 0xe3a0c009}, {0x884d8, 0xe3510000}, {0x884e0, 0xe30136b0},
+    {0x884e4, 0xe340302e}, {0x884e8, 0xe7930180},
+};
+static const struct { uint32_t a, w; } ui_sig_target[] = {   /* sgui.c: flag setter / clearer, finished and stopped popups (same words on 16K A and B) */
+    {0x457cc, 0xe30b31c0}, {0x457d0, 0xe340302e}, {0x457d4, 0xe3a02001}, {0x457d8, 0xe5c3286f}, {0x457dc, 0xe12fff1e},
+    {0x457e0, 0xe30b31c0}, {0x457e4, 0xe340302e}, {0x457e8, 0xe3a02000}, {0x457ec, 0xe5c3286f},
+    {0x3df34, 0xe92d4ff0}, {0x3df38, 0xe30b41c0}, {0x3df3c, 0xe340402e}, {0x3df40, 0xe24dde43},
+    {0x3ee6c, 0xe92d4ff0}, {0x3ee70, 0xe30b41c0}, {0x3ee74, 0xe340402e}, {0x3ee78, 0xe24dd054},
+};
 static const struct { uint32_t a, w; } h_sig_target[] = {
     {0x4dcc0, 0xe92d4010}, {0x4dcc4, 0xeb01bfc7}, {0x4dcc8, 0xe30f3a30}, {0x4dccc, 0xe3403039},
     {0x4dcd0, 0xe350000a}, {0x4dcd4, 0x05930198}, {0x4dcd8, 0x159301a0}, {0x4dcdc, 0xe8bd8010},
@@ -479,6 +496,10 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_TR_FLAG      0x2e1681u
 #define SG_PPTR         0x2eb6d8u
 #define SG_PSTATE       0x30280cu
+#define SG_FIN_FLAG     0x2eba2fu       /* byte: the end-of-print popups click their own OK on the next UI tick when 1 (set 0x457cc, cleared 0x457e0) */
+#define SG_RTM_ST       0x2eb700u       /* int: print status the app reports (9 = finished popup up, 7/8 = stopping / stopped popup) */
+#define SG_LT_PWM       0x883a8u        /* int pwm(int channel, int percent) */
+#define SG_LT_NOTE      0x7fb10u        /* void light_status(int on) */
 #define SG_MACH         0x39fa30u
 #define SG_UI           0x39fe78u
 #define SG_UI_EMODE     0xa70u
@@ -534,6 +555,19 @@ static const struct { uint32_t a, w; } dsp_sig_target[] = {
     {0x81be4, 0xe3500001}, {0x81be8, 0x9a00000a}, {0x81bec, 0xe3500002},
 };
 
+static const struct { uint32_t a, w; } lt_sig_target[] = {   /* sgui.c light: the app's remote light handler, PWM setter, status note */
+    {0xb232c, 0xe30f4e78}, {0xb2330, 0xe3404039}, {0xb2334, 0xe2433001}, {0xb2338, 0xe16f3f13}, {0xb233c, 0xe1a032a3}, {0xb2340, 0xe5c43013}, {0xb2344, 0xebfed8f7},
+    {0xb2354, 0xe3a01064}, {0xb2358, 0xe3a00002}, {0xb235c, 0xebff5811}, {0xb2360, 0xe3a01064}, {0xb2364, 0xe3a00005},
+    {0xb2368, 0xebff580e}, {0xb236c, 0xe3a00001}, {0xb2370, 0xebff35e6}, {0x7fb10, 0xe3500001}, {0x7fb14, 0x8a000013},
+    {0x7fb18, 0xe52de004}, {0x7fb1c, 0xe24ddf43}, {0x7fb20, 0xe3a0c009}, {0x883a8, 0xe3510000}, {0x883b0, 0xe30136b0},
+    {0x883b4, 0xe340302e}, {0x883b8, 0xe7930180},
+};
+static const struct { uint32_t a, w; } ui_sig_target[] = {   /* sgui.c: flag setter / clearer, finished and stopped popups (same words on 16K A and B) */
+    {0x457cc, 0xe30b31c0}, {0x457d0, 0xe340302e}, {0x457d4, 0xe3a02001}, {0x457d8, 0xe5c3286f}, {0x457dc, 0xe12fff1e},
+    {0x457e0, 0xe30b31c0}, {0x457e4, 0xe340302e}, {0x457e8, 0xe3a02000}, {0x457ec, 0xe5c3286f},
+    {0x3df34, 0xe92d4ff0}, {0x3df38, 0xe30b41c0}, {0x3df3c, 0xe340402e}, {0x3df40, 0xe24dde43},
+    {0x3ee6c, 0xe92d4ff0}, {0x3ee70, 0xe30b41c0}, {0x3ee74, 0xe340402e}, {0x3ee78, 0xe24dd054},
+};
 static const struct { uint32_t a, w; } h_sig_target[] = {
     {0x4dcc0, 0xe92d4010}, {0x4dcc4, 0xeb01bf7b}, {0x4dcc8, 0xe30f3a30}, {0x4dccc, 0xe3403039},
     {0x4dcd0, 0xe350000a}, {0x4dcd4, 0x05930198}, {0x4dcd8, 0x159301a0}, {0x4dcdc, 0xe8bd8010},

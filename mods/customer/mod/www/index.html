@@ -167,6 +167,7 @@
   .stat b { display: block; font-size: 17px; font-weight: 500; font-variant-numeric: tabular-nums; }
   .ref { margin-top: 10px; font-size: 12px; color: var(--muted); }
   .seg { display: inline-flex; background: var(--card2); border-radius: 8px; padding: 2px; }
+  .seg { flex-wrap: wrap; max-width: 100%; }             /* phone: a long preset row wraps instead of running off the screen */
   .seg button { background: none; border: 0; color: var(--ink2); font: inherit; font-size: 12px;
     padding: 5px 9px; border-radius: 6px; cursor: pointer; }
   .seg button.on { background: var(--grey); color: var(--ink); }
@@ -331,7 +332,7 @@
   .sumhead { margin-top: 12px; }
   .pfb { display: inline-block; border-radius: 999px; padding: 1px 8px; margin: 3px 0 0 6px; font-size: 12px; font-weight: 500;
     background: var(--onbg); color: var(--seltag); vertical-align: top; }
-  dialog .dfield { width: 100%; box-sizing: border-box; background: var(--input); border: 1px solid var(--bd3); border-radius: 8px;
+  dialog .dfield, .card .dfield { width: 100%; box-sizing: border-box; background: var(--input); border: 1px solid var(--bd3); border-radius: 8px;
     color: var(--ink); font: inherit; padding: 9px 12px; margin-top: 6px; }
   dialog .chg { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; font-size: 13px; color: var(--ink2);
     background: var(--card); border-radius: 8px; padding: 10px 12px; margin-top: 8px; }
@@ -469,6 +470,7 @@
   @media (max-width: 560px) { .dl2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .xmnow { display: flex; align-items: baseline; gap: 10px; margin-top: 8px; }
   .xmnow b { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  @media (max-width: 560px) { .xmnow { flex-wrap: wrap; } .xmnow b { font-size: 26px; } }
   #xmtrack svg { display: block; width: 100%; height: auto; }
   #xmseg { display: flex; margin-top: 12px; }
   #xmseg button { flex: 1; padding: 10px 6px; font-size: 15px; }
@@ -496,6 +498,13 @@
   .rptab tr.cur td { background: var(--onbg); } .rptab tr.cur input { border-color: var(--gfill); }
   .rptab .rx { background: none; border: 0; color: var(--muted); font-size: 18px; cursor: pointer; }
   .rptab td.cn { color: var(--ink2); font-size: 12px; white-space: nowrap; text-align: right; }
+  .rpprev { margin-top: 6px; }
+  .rpprow { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .rpprow .dfield { width: 96px; flex: none; }
+  @media (max-width: 560px) {            /* phone: the 7-column profile table scrolls sideways instead of squeezing the inputs */
+    #rpcard .rptab { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    #rpcard .rptab input { min-width: 58px; }
+  }
   .exban { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--cbg); color: var(--exbantxt); font-size: 13px; }
   .exban b { color: var(--warn); font-weight: 500; margin-right: 8px; }
   .exfields { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
@@ -658,6 +667,9 @@
 
   /* print controls */
   .pctl { margin-top: 14px; }
+  .pfin { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--cbg); }
+  .pfin .sub { flex: 1; min-width: 160px; }
+  .pfin[hidden] { display: none; }
   .btn.danger { background: var(--dangerbg); color: var(--errtxt); }
 
   /* files */
@@ -688,10 +700,16 @@
     .fa { gap: 4px; }
     .ib { width: 32px; height: 32px; }
   }
-  @media (max-width: 350px) {
-    .flist li { grid-template-columns: 52px minmax(0, 1fr); }
+  @media (max-width: 560px) {            /* phone: header text above its buttons, file names on up to two lines, the actions in their own row */
+    .files-head { flex-wrap: wrap; }
+    .files-head > div:first-child { flex: 1 1 100%; }
+    .files-head .fbtns { flex: 1 1 100%; justify-content: flex-end; flex-wrap: wrap; }
+    .flist { max-height: none; }
+    .flist li { grid-template-columns: 52px minmax(0, 1fr); row-gap: 6px; }
+    .flist .fn { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
     .th { width: 52px; height: 39px; }
-    .fa { grid-column: 1 / -1; justify-content: flex-end; }
+    .fa { grid-column: 1 / -1; justify-content: flex-end; gap: 8px; }
+    .ib { width: 40px; height: 40px; }   /* finger-sized */
   }
 
   /* print job history + machine settings (8.24) */
@@ -828,12 +846,20 @@
       <button class="btn" id="ppause">Pause</button>
       <button class="btn danger" id="pstop">Stop</button>
     </div>
+    <div class="pfin" id="pfin" hidden>
+      <span class="sub" id="pfintxt">The printer shows its finished screen.</span>
+      <button class="btn primary" id="pfinok" title="The same as tapping OK on the printer's screen: back to its home page">OK</button>
+    </div>
     <div class="temps" id="tempsrow">
       <div><span class="label">UV LED</span><b id="tuv">–</b> <span id="tuvfan" class="sub" style="font-weight: 400"></span></div>
       <div id="ttankbox"><span class="label">Resin tank</span><b id="ttank">–</b></div>
       <div><span class="label">Release film</span><b id="film">–</b></div>
     </div>
     <label class="hsw" id="camrow" hidden style="margin-top: 4px"><span>Camera <span class="sub" style="font-weight: 400">· live view</span></span><input type="checkbox" id="camsw" role="switch" aria-label="Camera live view"></label>
+    <div class="uisw" id="uisw" hidden>
+      <label class="hsw"><span>Light <span class="sub" style="font-weight: 400">· camera / chamber</span></span><input type="checkbox" id="lightsw" role="switch"></label>
+      <label class="hsw"><span>Sound <span class="sub" style="font-weight: 400">· touch screen beeps</span></span><input type="checkbox" id="soundsw" role="switch"></label>
+    </div>
     <div class="sys" id="sys" hidden>
       <button id="syscpu" aria-expanded="false" aria-controls="sysui" title="UI loop sleep">
         <span class="mhead"><span class="label">CPU</span><b id="scpu">–</b></span>
@@ -998,7 +1024,7 @@
 
   <section class="card" id="rpcard" hidden>
     <div class="cal-head">
-      <div style="min-width: 0"><div class="label">Resin profiles</div><div class="status" id="rpstate">Off</div><div class="sub">Exposure &amp; max wait before print per layer thickness · follows variable layer heights</div></div>
+      <div style="min-width: 0"><div class="label">Resin profiles</div><div class="status" id="rpstate">Off</div><div class="sub">Exposure &amp; max wait before print per layer thickness · in-between heights interpolated · follows variable layer heights</div></div>
       <span class="dlpill" id="rppill">OFF</span>
       <span class="hbtns"><button class="qbtn" data-q="rpcard" aria-expanded="false" aria-label="Show or hide the explanations" title="Explanations">?</button><button class="x" id="rpclose" aria-label="Close Resin profiles">×</button></span>
     </div>
@@ -1013,8 +1039,11 @@
     <input id="rpname" class="dfield" maxlength="32" autocomplete="off" spellcheck="false" placeholder="e.g. Siraya Tech Fast Grey">
     <table class="rptab" id="rptab"></table>
     <div class="fbtns" style="justify-content: space-between; flex-wrap: wrap"><button class="btn" id="rpadd">+ Add thickness</button><span class="sub" id="rpchk" role="status"></span></div>
+    <div class="rpprev"><label class="label" for="rpth">Preview: layer height (mm)</label>
+      <div class="rpprow"><input id="rpth" class="dfield" inputmode="decimal" value="0.050" autocomplete="off" aria-describedby="rpout"><span class="sub" id="rpout" role="status"></span></div>
+    </div>
     <div class="exban" id="rpmiss" hidden></div>
-    <div class="tnote qnote" data-for="rpcard" hidden>Pick a profile and switch it on: in the wait before every layer the printer works out the layer's thickness (its Z target minus the one of the layer before) and uses the row with the nearest thickness (within 0.001 mm), so variable layer heights are followed layer by layer. Bottom layers use the Bottom time, normal layers the Normal time; transition layers are graded between the two. Optional <b>Max wait bot / norm (s)</b> columns override the slicer's wait-before-print time (0.1 to 900 s; leave blank to keep the slicer's wait): when Dynamic wait is on, they set the maximum wait ceiling (Dynamic wait cuts it shorter once settled); when Dynamic wait is off (or on bottom layers without it), they set the fixed wait time directly. A layer whose thickness has no row keeps the times of the file and is listed here. Exposure: 0 to 60 s. A hand-set Manual Exposure takes priority for exposure (wait overrides still apply); Multi Exposure excludes the profile. Ends with the job; the profile stays selected for the next job. Profiles are saved on the printer (sglog/resins).</div>
+    <div class="tnote qnote" data-for="rpcard" hidden>Enter a few points (for example 0.02, 0.05 and 0.1 mm) and switch the profile on: in the wait before every layer the printer works out the layer's thickness (its Z target minus the one of the layer before). A thickness with its own row (within 0.001 mm) uses that row. A thickness between two rows gets a value on the straight line between them (0.06 mm between 0.05 and 0.1 mm = 20 % of the way). A thickness outside the rows is extended along the nearest two rows, but never below half or above twice the end row's time. Variable layer heights are followed layer by layer. Use the preview to see what a height gets. Bottom layers use the Bottom time, normal layers the Normal time; transition layers are graded between the two. Optional <b>Max wait bot / norm (s)</b> columns override the slicer's wait-before-print time (0.1 to 900 s; leave blank to keep the slicer's wait): when Dynamic wait is on, they set the maximum wait ceiling (Dynamic wait cuts it shorter once settled); when Dynamic wait is off (or on bottom layers without it), they set the fixed wait time directly. Heights without their own row are listed here with the number of layers. Waits are blended only between two rows that both have one (else the nearer row's wait), and never extended. Exposure: 0 to 60 s. A hand-set Manual Exposure takes priority for exposure (wait overrides still apply); Multi Exposure excludes the profile. Ends with the job; the profile stays selected for the next job. Profiles are saved on the printer (sglog/resins).</div>
     <div class="fbtns" style="justify-content: flex-end; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line)">
       <button class="btn" id="rpcancel">Revert</button><button class="btn primary" id="rpsave">Save profile</button>
     </div>
@@ -1138,6 +1167,16 @@
       <span id="hwneed" class="warm" hidden></span>
       <span class="qnote" hidden>With the dynamic wait: heats from the start of the wait while the last wait was <b>3 s or longer</b>; when the resin has settled the heater goes off and the exposure starts <b>1 s later</b>. Below 3 s: printer default (heats only while the vat tilts).</span>
       <span class="qnote" hidden>With the slicer wait (dynamic wait off, or bottom layers without it): heats while the wait is longer than 3 s, until <b>1.2 s</b> before it ends. The heater and the UV are never on together. Uses the print temperature and limits above.</span>
+    </div>
+    <div class="cxb honly" id="hmodebox" hidden style="margin-top: 10px">
+      <label class="label" for="hmode">Heater during print</label>
+      <select id="hmode" class="dfield">
+        <option value="0">Stock: only in the wait</option>
+        <option value="1">All the time</option>
+        <option value="2">All the time, off while measuring</option>
+      </select>
+      <div class="wnote"><span class="sub" id="hmodenow"></span>
+        <span class="qnote" hidden>Stock: the printer heats only in the wait between layers. Needs Heating during print on. "All the time" keeps the vat at the print temperature through the whole layer: the heater goes off at 0.5 °C below the target and on again at 1 °C below (after at least 30 s off), the same thermostat as Wait &amp; heat. The heater current can disturb the force readings a little; the third choice switches the heater off while the Dynamic wait (or Tare in the wait) is reading the force, and on again once it has settled. Changes at once, kept after a reboot. The app's own safety limits (sensor check, vat limit) stay in force.</span></div>
     </div>
     <div class="cxf hfoot honly">
       <span class="sub">The print starts when the vat reaches the target temperature · settings saved on the printer</span>
@@ -2148,7 +2187,33 @@ async function clockFromBrowser() {
   } catch (e) {}
 }
 
+// the printer's end-of-print popup ("finished" / "stopped"): OK from here (libsgtap "finok", live.json ui.fin, sgui.c)
+function renderFin() {
+  const U = L && L.ui, show = !!(U && U.fin);
+  $("pfin").hidden = !show;
+  if (!show) return;
+  $("pfintxt").textContent = (U.st === 9 ? "Print finished" : "Print stopped") + ": the printer waits for OK on its screen." + (U.pend ? " Confirming…" : "");
+  $("pfinok").disabled = !!U.pend;
+}
+// light and sound: the same switches as on the touch screen (sgui.c "light 0|1", "sound 0|1"; live.json ui.light / ui.sound)
+const UISW = {light: 0, sound: 0};                       // time of the last click: the switch keeps the clicked state until live.json follows
+function renderUiSw() {
+  const U = L && L.ui, has = !!(U && U.light !== undefined);
+  $("uisw").hidden = !has;
+  if (!has) return;
+  for (const k of ["light", "sound"]) if (Date.now() - UISW[k] > 2500) $(k + "sw").checked = !!U[k];
+}
+for (const k of ["light", "sound"]) $(k + "sw").addEventListener("change", async e => {
+  const on = e.target.checked; UISW[k] = Date.now();
+  try { await cmd(`${k} ${on ? 1 : 0}`); toast(`${k === "light" ? "Light" : "Sound"} ${on ? "on" : "off"}`); }
+  catch (err) { e.target.checked = !on; toast(`${k === "light" ? "Light" : "Sound"}: ${err.message}`, true); }
+});
+$("pfinok").addEventListener("click", async () => {
+  try { await cmd("finok"); toast("Finished screen confirmed"); } catch (err) { toast("OK failed: " + err.message, true); }
+});
+
 function render() {
+  renderFin(); renderUiSw();
   dot("d-sdcp", ST.sdcp); dot("d-sensor", ST.sensor); dot("d-helper", ST.helper);
   if (attrs && attrs.MachineName) $("name").textContent = attrs.MachineName;
   $("sdcp-err").textContent = ST.sdcp.ok ? "" : "Printer API: " + ST.sdcp.err;
@@ -2613,7 +2678,7 @@ async function authPoll() {
 // Every control that writes to the printer (through sgwebd): greyed while logged out, a click opens the login dialog instead.
 // Draft edits (dial steps, number boxes) and the controls that only open a card stay usable. Not covered: the app's own
 // print control, file delete and upload (SDCP on :3030).
-const WRITE_SEL = ["#tare", "#auto", "label:has(#auto)", "#heatapply", "#dwapply", "#dwm2", "#dwn", "#dwg2", "#dww2", "#dwng", "#uapply", "#setsave", "#setrestore", "#setdef",
+const WRITE_SEL = ["#pfinok", "#lightsw", "label:has(#lightsw)", "#soundsw", "label:has(#soundsw)", "#tare", "#auto", "label:has(#auto)", "#heatapply", "#dwapply", "#dwm2", "#dwn", "#dwg2", "#dww2", "#dwng", "#uapply", "#setsave", "#setrestore", "#setdef",
   "#dlon", "label:has(#dlon)", "#dlapply", "#dlreset", "#xmminus", "#xmplus", "#xmgo", '[data-xm]:not([data-xm="c"])', "#exapply", "#exrevert", "#exsw", "#rpsw", "label:has(#rpsw)", "#rpsave", "#rpnew", "#rpdel", "#rpadd", "#rpcancel", "label:has(#exsw)", "#mxsw", "label:has(#mxsw)", "#mxfrom", "#mxfromm", "#mxfromp", "#jlsw", "label:has(#jlsw)", "#mxstate", "#qmap input", "#qmap button", "#dwstate", "#hstate", "#gsstate", "#dlstate", "#exstate", "#fxstate", "#tcstate",
   "#fxsw", "#fxoff", "#fxon", "#slapply", "#tapply", "#tcon", "label:has(#tcon)", "#gsapply", "#gssearch", "#slbeep", "label:has(#slbeep)", "#slbtest",
   "#slsave", "#sldel", "#hdel", "#htldel", "#mapply", "#calopen", "#calapply", "#logall", "#pwchange", "#cfwup", "#stockrestore", "#telsw", "label:has(#telsw)",
@@ -2772,6 +2837,12 @@ function heatRender() {
   $("hwait").parentElement.title = why;
   if (!W || !W.heat_ok) $("hwait").checked = false;
   $("hwneed").hidden = !why; $("hwneed").textContent = why;
+  $("hmodebox").hidden = H.hmode === undefined;                // older library: no heater mode
+  if (H.hmode !== undefined) {
+    if (document.activeElement !== $("hmode") && !HT.busy) $("hmode").value = String(H.hmode);
+    $("hmodenow").textContent = !H.hp ? "Heating during print is off: no effect" :
+      H.hmode && H.printing ? (H.hcont ? "Heater on (all-the-time thermostat)" : "Thermostat holding the print temperature") : "";
+  }
   $("hwbox").hidden = !(W && W.wh);
   if (W && W.wh) {
     $("hwnow").textContent = W.active ? `Layer ${W.layer}: ${W.heating ? "heating" : "not heating"} · ${W.el.toFixed(1)} s` :
@@ -2786,6 +2857,12 @@ function heatRender() {
 }
 
 $("heatclose").addEventListener("click", () => heatOpen(false));
+$("hmode").addEventListener("change", async () => {
+  HT.busy = true;
+  try { await cmd("heatmode " + $("hmode").value); toast("Heater during print: " + $("hmode").selectedOptions[0].textContent); }
+  catch (err) { toast("Heater mode: " + err.message, true); }
+  HT.busy = false; heatRender();
+});
 for (const b of document.querySelectorAll("#heatcard .sb")) b.addEventListener("click", () => {
   const i = $(b.dataset.t);
   if (b.dataset.t === "hmin") {                             // mixing minutes (no max, no temperature clamp)
@@ -3034,6 +3111,7 @@ function setRows(x) {
     .concat(x.w2 ? [["Dynamic wait (after N)", `min ${(+x.w2[0]).toFixed(1)} s (after L${x.w2[1]}) · < ${(+x.w2[2]).toFixed(2)} g over ${(+x.w2[3]).toFixed(1)} s (after L${x.w2[4]})`]] : []);
 }
 function setNow() {
+  if (!L) return null;                                      // no live feed yet
   const W = wait(), H = heat();
   const U = L.sys && L.sys.ui;
   return W && {...W, auto: L.auto.on, hp: H ? H.hp : 9, tpre: H ? H.tpre : 0, tprint: H ? H.tprint : 0, tilt: tiltNow(),
@@ -4138,6 +4216,39 @@ const rpFmtW = ms => ms > 0 ? +(ms / 1000).toFixed(1) + "" : "";
 const rpParse = t => t.split("\n").map(l => l.trim().split(/\s+/).map(Number)).filter(a => (a.length === 3 || a.length === 5) && a.every(isFinite))
   .map(a => ({t: (a[0] / 1000).toFixed(3), b: +(a[1] / 1000).toFixed(2) + "", n: +(a[2] / 1000).toFixed(2) + "", wb: a.length === 5 ? rpFmtW(a[3]) : "", wn: a.length === 5 ? rpFmtW(a[4]) : ""}));
 const rpAct = () => { const R = L && L.expo && L.expo.rp; return R ? R.name : ""; };
+// the firmware's interpolation (mods/src/sgtap/sgrp.h rp_eval), same rules: rows {um, b, n, wb, wn} (ms) -> {b, n, wb, wn, how}
+// how 0 exact (within 1 um), 1 between two rows, 2 outside (slope of the nearest two, 0.5 .. 2 x the end row; one row: as it is), -1 none
+function rpEval(rows, um) {
+  const r = [...rows].sort((a, b) => a.um - b.um).filter((x, i, a) => i === a.length - 1 || a[i + 1].um !== x.um);
+  const lim = (v, lo, hi) => Math.min(hi, Math.max(lo, v)), lerp = (a, b, t) => a + (b - a) * t;
+  const fin = (v, how) => ({b: lim(v.b, 0, 60000), n: lim(v.n, 0, 60000), wb: lim(v.wb, 0, 900000), wn: lim(v.wn, 0, 900000), how});
+  if (!r.length || !(um > 0)) return {how: -1};
+  const ex = r.find(x => Math.abs(x.um - um) <= 1);
+  if (ex) return fin(ex, 0);
+  if (r.length === 1) return fin(r[0], 2);
+  if (um < r[0].um || um > r[r.length - 1].um) {
+    const e = um < r[0].um ? 0 : r.length - 1, o = e ? r.length - 2 : 1, t = (um - r[o].um) / (r[e].um - r[o].um);
+    const ext = (a, b) => b <= 0 ? b : lim(lerp(a, b, t), b * 0.5, b * 2);
+    return fin({b: ext(r[o].b, r[e].b), n: ext(r[o].n, r[e].n), wb: r[e].wb, wn: r[e].wn}, 2);
+  }
+  for (let i = 0; i + 1 < r.length; i++)
+    if (um > r[i].um && um < r[i + 1].um) {
+      const t = (um - r[i].um) / (r[i + 1].um - r[i].um), w = (a, b) => a > 0 && b > 0 ? lerp(a, b, t) : t < 0.5 ? a : b;
+      return fin({b: lerp(r[i].b, r[i + 1].b, t), n: lerp(r[i].n, r[i + 1].n, t), wb: w(r[i].wb, r[i + 1].wb), wn: w(r[i].wn, r[i + 1].wn)}, 1);
+    }
+  return {how: -1};
+}
+const RP_HOW = ["own row", "interpolated", "extended beyond the rows"];
+// the rows of the editor (or of a saved profile) in firmware units; invalid rows are skipped
+const rpRowsMs = rows => rows.map(r => ({um: Math.round(parseDec(r.t) * 1000), b: Math.round(parseDec(r.b) * 1000), n: Math.round(parseDec(r.n) * 1000),
+  wb: (r.wb || "").trim() === "" ? 0 : Math.round(parseDec(r.wb) * 1000), wn: (r.wn || "").trim() === "" ? 0 : Math.round(parseDec(r.wn) * 1000)}))
+  .filter(x => x.um >= 1 && x.um <= 2000 && x.b >= 0 && x.n >= 0);
+function rpDescribe(rows, mm) {
+  const v = rpEval(rpRowsMs(rows), Math.round(mm * 1000));
+  if (v.how < 0) return "";
+  const w = ms => ms > 0 ? +(ms / 1000).toFixed(1) + " s" : "slicer";
+  return `bottom ${+(v.b / 1000).toFixed(2)} s · normal ${+(v.n / 1000).toFixed(2)} s · wait ${w(v.wb)} / ${w(v.wn)} · ${RP_HOW[v.how]}`;
+}
 async function loadResins() {
   const list = []; let items = [];
   try { items = await listDir(RDIR); } catch (e) { items = []; }              // the folder does not exist before the first save
@@ -4190,8 +4301,9 @@ function rpRender() {
   const job = !!E.job, act = R.name, manual = !!(E.bon || E.non), mx = !!(L.mx && L.mx.on);
   $("rpstate").textContent = act || "Off"; $("rppill").textContent = act ? "ON" : "OFF"; $("rppill").className = "dlpill" + (act ? " on" : "");
   const cur = E.cs >= 0 ? E.cs : E.cf, th = R.th;
-  $("rpnow").textContent = act && job && th ? `${(th / 1000).toFixed(3)} mm` + (R.row >= 0 ? ` → ${exFmt(cur)}` : " → no row, file time") : "–";
-  $("rpsub").textContent = !act ? "no profile in use: the times of the print file" : job ? `layer ${E.layer + 1} of ${E.total || "?"} · ${R.err ? "profile file unreadable" : R.n + " thickness" + (R.n === 1 ? "" : "es")}` : "applies from the first layer of the next job";
+  $("rpnow").textContent = act && job && th ? `${(th / 1000).toFixed(3)} mm` + (R.row >= 0 ? ` → ${exFmt(cur)}` : " → file time") : "–";
+  { const mm = parseDec($("rpth").value); $("rpout").textContent = mm > 0 && mm <= 2 ? rpDescribe(RP.rows, mm) || "no valid rows yet" : "0.001 to 2 mm"; }
+  $("rpsub").textContent = !act ? "no profile in use: the times of the print file" : job ? `layer ${E.layer + 1} of ${E.total || "?"} · ${R.err ? "profile file unreadable" : (R.row >= 0 && R.how >= 0 ? RP_HOW[R.how] + " · " : "") + R.n + " point" + (R.n === 1 ? "" : "s")}` : "applies from the first layer of the next job";
   const ban = [];
   if (manual && act) ban.push("Manual Exposure times are set: they take priority over the profile.");
   if (mx) ban.push("Multi Exposure is on: switch it off first.");
@@ -4210,12 +4322,13 @@ function rpRender() {
   $("rpdel").disabled = !!(RP.busy || RP.isnew || !RP.name);
   for (const tr of document.querySelectorAll("#rptab tr[data-i]")) {
     const i = +tr.dataset.i, um = Math.round(parseDec(RP.rows[i] && RP.rows[i].t) * 1000);
+    const fi = (R.um || []).indexOf(um), cnt = fi >= 0 ? R.cnt[fi] : R.um ? null : R.cnt[i];   // the firmware's rows are sorted (R.um); older builds: file order
     tr.classList.toggle("cur", !!(same && job && th && Math.abs(um - th) < 2));
-    tr.querySelector("[data-cn]").textContent = same && job && R.cnt[i] != null ? R.cnt[i] + " layers" : "";
+    tr.querySelector("[data-cn]").textContent = same && job && cnt != null ? cnt + " layers" : "";
   }
   const miss = R.miss || [];
   $("rpmiss").hidden = !(act && miss.length);
-  if (miss.length) $("rpmiss").innerHTML = `<b>NO ROW</b>file times used for: ` + miss.map(m => `${(m[0] / 1000).toFixed(3)} mm × ${m[1]}`).join(" · ");
+  if (miss.length) $("rpmiss").innerHTML = (R.um ? `<b>INTERPOLATED</b>` : `<b>NO ROW</b>file times used for: `) + miss.map(m => `${(m[0] / 1000).toFixed(3)} mm × ${m[1]}`).join(" · ");
 }
 async function rpDo(fn) { RP.busy = true; rpRender(); try { await fn(); } catch (e) { toast("Resin profile: " + e.message, true); } RP.busy = false; rpRender(); }
 $("rpclose").addEventListener("click", () => rpOpen(false));
@@ -4227,6 +4340,7 @@ $("rpnew").addEventListener("click", () => { RP.name = ""; RP.rows = [{t: "0.050
 $("rpname").addEventListener("input", () => { RP.name = $("rpname").value; RP.dirty = true; RP.isnew = RP.isnew || !RP.list.some(p => p.name === RP.name); rpRender(); });
 $("rptab").addEventListener("input", e => { const tr = e.target.closest("tr[data-i]"); if (!tr || !e.target.dataset.k) return; RP.rows[+tr.dataset.i][e.target.dataset.k] = e.target.value; RP.dirty = true; rpRender(); });
 $("rptab").addEventListener("click", e => { const b = e.target.closest("[data-del]"); if (!b) return; RP.rows.splice(+b.dataset.del, 1); RP.dirty = true; rpTable(); rpRender(); });
+$("rpth").addEventListener("input", rpRender);
 $("rpadd").addEventListener("click", () => { RP.rows.push({t: "", b: "", n: "", wb: "", wn: ""}); RP.dirty = true; rpTable(); rpRender(); });
 $("rpcancel").addEventListener("click", () => { RP.isnew = false; rpPick(RP.list.some(p => p.name === rpAct()) ? rpAct() : RP.list.length ? RP.list[0].name : ""); rpTable(); rpRender(); });
 $("rpsave").addEventListener("click", () => rpDo(async () => {
@@ -5246,6 +5360,29 @@ const fmtDate = t => t < 1577836800 ? "date unknown" : new Date(t * 1000).toLoca
 const thumbUrl = f => { const i = f.name.lastIndexOf("."), stem = i > 0 ? f.name.slice(0, i) : f.name;
   return THUMBS + encodeURIComponent(`${stem}_${f.name.slice(i + 1)}.bmp`) + `?m=${f.mtime}`; };
 const fileUrl = f => stores.find(s => s.src === f.src).dir + encodeURIComponent(f.name);
+// print settings from a .goo file's header (tools/goo_info.py layout, V3: fields at fixed offsets after the two previews). Only the first
+// ~195 KB are read (range request; a server that ignores Range is cut off by cancelling the stream). null = not a .goo / unreadable.
+const GOO_END = 195377, GOO_INFO = {};
+async function gooInfo(f) {
+  if (!/\.goo$/i.test(f.name)) return null;
+  const key = f.src + "/" + f.name + "/" + f.mtime + "/" + f.size;
+  if (key in GOO_INFO) return GOO_INFO[key];
+  let buf = new Uint8Array(GOO_END), got = 0;
+  try {
+    const r = await fetch(fileUrl(f), {headers: {Range: "bytes=0-" + (GOO_END - 1)}, cache: "no-store"});
+    if (!r.ok || !r.body) throw new Error("http " + r.status);
+    const rd = r.body.getReader();
+    while (got < GOO_END) {
+      const {done, value} = await rd.read(); if (done) break;
+      const n = Math.min(value.length, GOO_END - got); buf.set(value.subarray(0, n), got); got += n;
+    }
+    rd.cancel().catch(() => {});
+  } catch (e) { return GOO_INFO[key] = null; }
+  if (got < GOO_END || buf[4] !== 7 || buf[8] !== 0x44 || buf[9] !== 0x4c || buf[10] !== 0x50) return GOO_INFO[key] = null;   // magic 07 00 00 00 "DLP"
+  const dv = new DataView(buf.buffer), F = o => dv.getFloat32(o, false);
+  const v = {layers: dv.getUint32(195310, false), lh: F(195332), expo: F(195336), bexpo: F(195369), bcount: dv.getUint32(195373, false)};
+  return GOO_INFO[key] = v.lh > 0 && v.lh < 2 ? v : null;
+}
 const printingName = () => status && curStatus() === 1 && status.PrintInfo ? status.PrintInfo.Filename : null;
 const unent = s => { const t = document.createElement("textarea"); t.innerHTML = s; return t.value; };
 
@@ -5340,9 +5477,23 @@ $("flist").addEventListener("click", async e => {
           if (pfs.length) { $("dchecks").insertAdjacentHTML("beforeend", pick); $("pfsel").addEventListener("change", pfUpd); pfUpd(); }
           if (RP.list.length) {                                   // resin profile of this print (remembered per file in this browser)
             const lastR = localStorage.getItem("sgresinf_" + stem), act = rpAct(), sel = lastR !== null ? lastR : act;
-            $("dchecks").insertAdjacentHTML("beforeend", `<div class="pfpick"><label class="label" for="rpdsel">Resin profile</label>
-              <select id="rpdsel" class="dfield"><option value="">None: the exposure times of the file</option>` +
-              RP.list.map(p => `<option value="${esc(p.name)}"${p.name === sel ? " selected" : ""}>${esc(p.name)}</option>`).join("") + `</select></div>`);
+            $("dchecks").insertAdjacentHTML("beforeend", `<div class="pfpick"><label class="label" for="rpdsel">Exposure</label>
+              <select id="rpdsel" class="dfield"><option value="">Use the print info from the file</option>` +
+              RP.list.map(p => `<option value="${esc(p.name)}"${p.name === sel ? " selected" : ""}>Resin profile: ${esc(p.name)}</option>`).join("") +
+              `</select><div class="sub" id="rpdinfo" role="status" style="margin-top: 6px"></div></div>`);
+            let gi;                                               // the file's own values (.goo header), read in the background
+            const rpdUpd = () => {
+              const v = $("rpdsel") && $("rpdsel").value, p = RP.list.find(x => x.name === v), o = $("rpdinfo"); if (!o) return;
+              const fs = x => +(x).toFixed(2) + " s";
+              const file = gi ? `File: ${gi.lh.toFixed(3)} mm layers · bottom ${fs(gi.bexpo)} × ${gi.bcount} · normal ${fs(gi.expo)}` : gi === null ? "File: layer height is read during the print" : "Reading the file…";
+              if (!p) { o.textContent = file; return; }
+              const pr = gi ? rpDescribe(p.rows, gi.lh) : "";
+              o.textContent = gi ? `${file}\nProfile at ${gi.lh.toFixed(3)} mm: ${pr || "no valid rows"}`
+                                 : `${file}\nThe profile's value for each layer's height is worked out during the print.`;
+            };
+            $("rpdsel").addEventListener("change", rpdUpd); rpdUpd();
+            $("rpdinfo").style.whiteSpace = "pre-line";
+            gooInfo(f).then(v => { gi = v; rpdUpd(); });
           }
         } : null})) return;
     const prof = pfs.length ? $("pfsel").value : "", rem = pfs.length && !$("pfremrow").hidden && $("pfrem").checked;
@@ -5589,7 +5740,7 @@ function renderUpload() {
 let lastCur = null;
 function renderPrintCtl() {
   const cur = curStatus(), ps = status && status.PrintInfo ? status.PrintInfo.Status : null;
-  $("pctl").hidden = cur !== 1;
+  $("pctl").hidden = cur !== 1 || ps === 8 || ps === 9 || !!(L && L.ui && L.ui.fin);   // over: only the finished screen's OK is left
   const paused = ps === 5 || ps === 6;
   $("ppause").textContent = paused ? "Resume" : "Pause";
   $("ppause").dataset.act = paused ? "resume" : "pause";

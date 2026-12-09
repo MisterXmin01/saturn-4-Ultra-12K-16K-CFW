@@ -20,6 +20,13 @@
  *     Idle printer, Z homed, guard armed only. The "heat" command's 5th number (old plate option) is accepted and ignored.
  * Only inside /customer/resources/chitu V1.5.9: every code word below must match before
  * anything is read or written, else heating is off (live.json "heat": null).
+ *   - HEATER MODE (command "heatmode 0|1|2", file <csvdir>/HEATMODE, live.json heat.hmode / heat.hcont): 0 = stock (the app heats
+ *     in the wait only; Wait & heat as before), 1 = all the time: while a print runs with "heating during print" on, the thermostat
+ *     of the heated wait (sgwait.c heat_govern: off at the print target - 0.5 C, 30 s hold, on at - 1.0 C, heater mode 2 = the app's
+ *     own print pulse) also runs through the exposure, the lift and the release; 2 = the same, but the heater stays off while a wait
+ *     is being measured (dynamic wait / tare in the wait not settled yet: clean force readings). The step is sgwait.c heat_cont_step.
+ *     Safety as before: sensor present and ok, print target 20..60 C, the app's vat limit and its own checks stay in force; the mode
+ *     never acts outside a print job and puts the heater back to off when the job ends.
  * Kill switch: /customer/mod/sgheat_disable (checked at start).
  */
 
@@ -50,6 +57,9 @@ static volatile uint32_t h_dev_none;   /* 12K: no heater object; never dereferen
 static int in_chitu;                  /* set by sgtap_init: exe is the real app */
 static int h_ok;                      /* 1 = core app code verified (Z axis, savers, printer state) */
 static int h_heat;                    /* 1 = h_ok and target has a built-in vat heater (16K only) */
+static int h_mode;                    /* heater mode 0 stock, 1 all the time, 2 all the time except while a wait is measured */
+static int h_cont;                    /* 1 = the all-the-time thermostat switched the heater on (it switches it off again) */
+static uint64_t h_cont_off;           /* us: that thermostat switched it off (0 = not) */
 
 /* target-specific code words from sgaddr.h that the addresses above depend on */
 #define h_sig h_sig_target
@@ -67,6 +77,42 @@ static void sgheat_init(void)
     h_ok = 1;
     h_heat = SG_HAS_HEATER;
     z_load();
+    {
+        char path[160], b[8];
+        int fd;
+        ssize_t r;
+        snprintf(path, sizeof path, "%s/HEATMODE", sg_csvdir);
+        fd = real_open(path, O_RDONLY | O_CLOEXEC);
+        r = fd >= 0 ? read(fd, b, sizeof b - 1) : -1;
+        if (fd >= 0)
+            real_close(fd);
+        if (r > 0 && b[0] >= '0' && b[0] <= '2')
+            h_mode = b[0] - '0';
+    }
+}
+
+/* "heatmode 0|1|2" (see the header) */
+static void sgheat_mode_cmd(const char *c, char *res, size_t len)
+{
+    char path[160];
+    int fd;
+    while (*c == ' ')
+        c++;
+    if (!h_heat) {
+        snprintf(res, len, "error: heating not available");
+        return;
+    }
+    if (!(c[0] >= '0' && c[0] <= '2') || c[1]) {
+        snprintf(res, len, "error: heatmode 0|1|2");
+        return;
+    }
+    h_mode = c[0] - '0';
+    snprintf(path, sizeof path, "%s/HEATMODE", sg_csvdir);
+    if ((fd = real_open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)) >= 0) {
+        if (write(fd, c, 1) < 0) {}
+        real_close(fd);
+    }
+    snprintf(res, len, "ok");
 }
 
 /* ---- plate move with the dashboard's pre-heat ---- */
@@ -372,12 +418,13 @@ static int sgheat_json(char *buf, size_t len)
         snprintf(ts, sizeof ts, "%.2f", t);
     return snprintf(buf, len, ",\"heat\":{\"has_heater\":1,\"t\":%s,\"sensor\":%u,\"ready\":%u,\"state\":%u,\"on\":%d,"
                     "\"printing\":%d,\"pre\":%u,\"hp\":%u,\"tpre\":%d,\"tprint\":%d,\"max\":%d,"
-                    "\"mixg\":%d,\"mix\":%d,\"mixleft\":%d,\"mixn\":%u,\"mixlo\":%.1f,\"mixhi\":%.1f,\"zmove\":%d,\"zmsg\":\"%s\"}",
+                    "\"mixg\":%d,\"mix\":%d,\"mixleft\":%d,\"mixn\":%u,\"mixlo\":%.1f,\"mixhi\":%.1f,\"zmove\":%d,\"zmsg\":\"%s\","
+                    "\"hmode\":%d,\"hcont\":%d}",
                     ts, (unsigned)(HW(H_DEV) != 0), (unsigned)HB(H_DEV + 0x118),
                     (unsigned)HW(H_DEV + 0x114), lg_heat_on && HW(H_DEV + 0x114) != 0, HW(H_PSTATE) == 10, (unsigned)HB(H_UI + 0x15),
                     (unsigned)HB(H_UI + 0x14), (int)HI(H_MACH + 0x1a0), (int)HI(H_MACH + 0x198),
                     (int)HI(H_MACH + 0x194), g_off, mix_ph, mixleft,
-                    mix_n, (double)z_pre_mm(), (double)(z_pre_mm() + Z_MIX_SPAN), z_st, z_msg);
+                    mix_n, (double)z_pre_mm(), (double)(z_pre_mm() + Z_MIX_SPAN), z_st, z_msg, h_mode, h_cont);
 }
 
 static int parse_int(const char **p, int *v)

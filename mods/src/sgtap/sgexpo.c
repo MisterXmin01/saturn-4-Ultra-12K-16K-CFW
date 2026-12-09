@@ -57,9 +57,12 @@ static struct {
  * <csvdir>/resins/NAME.txt, one line "um bottom_ms normal_ms [wait_bot_ms wait_norm_ms]" each (wait = 0 keeps slicer wait).
  * The selected name is in <csvdir>/RESIN (command "resin NAME|off").
  * In e_latch, when no Manual Exposure override is set, the thickness of the layer (its target Z P+0x220 minus the one of the layer
- * before; the first layer: minus the Z zero) picks the nearest row (within 1 um) and its time is written like a manual override; a layer
- * without a row keeps the file's time and is counted in rp.miss. Variable layer heights are followed layer by layer. Ends with the job.
+ * before; the first layer: minus the Z zero) gives the exposure from the rows (sgrp.h): an exact row (within 1 um) as it is, a height
+ * between two rows linear between them, a height outside the rows extrapolated from the nearest two (limited to 0.5 .. 2 x the end row).
+ * The value is written like a manual override. Heights without an exact row are counted in rp.miss (shown as "interpolated").
+ * Variable layer heights are followed layer by layer. Ends with the job. Rows may be in any order (sorted at load).
  * When wait_bot_ms / wait_norm_ms > 0, sgwait.c uses it as the layer's max wait before print (replacing the slicer's wait). */
+#include "sgrp.h"
 #define RP_ROWS    16
 #define RP_MISS    8
 #define RP_WAITMAX 900000              /* 900 s (15 min) max wait before print per resin profile row */
@@ -68,7 +71,8 @@ static int zm_zero_mm(double *zero);                  /* sgzmon.c */
 static struct {
     char name[40];                                    /* selected profile ("" = none) */
     int n, err;                                       /* rows loaded, 1 = file missing / empty */
-    struct { int um; float b, n, wb, wn; } row[RP_ROWS];
+    struct rp_row row[RP_ROWS];                       /* sorted by um */
+    struct rp_val cur;                                /* the current layer's values (cur.how RP_NONE = none) */
     int cnt[RP_ROWS];                                 /* layers of this job per row */
     struct { int um, cnt; } miss[RP_MISS];
     int nmiss;
@@ -136,6 +140,7 @@ static void rp_load(void)                             /* elock held or at init *
             rp.n++;
         }
     }
+    rp.n = rp_sort(rp.row, rp.n);
     if (!rp.n)
         rp.err = 1;
 }
@@ -172,22 +177,15 @@ static void rp_track(uintptr_t P, int layer)          /* thickness of this layer
     rp.th = th > 0.001 && th < 1.0 ? (int)(th * 1000.0 + 0.5) : 0;
 }
 
-static void rp_pick(void)                             /* rp.th -> rp.rowi, counters */
+static void rp_pick(void)                             /* rp.th -> rp.cur (interpolated) and rp.rowi (nearest row), counters */
 {
-    int best = -1, bd = 2;
-    for (int i = 0; i < rp.n; i++) {
-        int d = rp.row[i].um > rp.th ? rp.row[i].um - rp.th : rp.th - rp.row[i].um;
-        if (d < bd) {
-            bd = d;
-            best = i;
-        }
-    }
-    rp.rowi = rp.th ? best : -1;
-    if (rp.counted == rp.cur_layer || !rp.th)
+    int how = rp_eval(rp.row, rp.n, rp.th, (float)E_MAXMS, (float)RP_WAITMAX, &rp.cur);
+    rp.rowi = how != RP_NONE ? rp.cur.near : -1;
+    if (rp.counted == rp.cur_layer || how == RP_NONE)
         return;
     rp.counted = rp.cur_layer;
-    if (best >= 0) {
-        rp.cnt[best]++;
+    if (how == RP_EXACT) {
+        rp.cnt[rp.rowi]++;
         return;
     }
     for (int i = 0; i < rp.nmiss; i++)
@@ -205,7 +203,7 @@ static void rp_pick(void)                             /* rp.th -> rp.rowi, count
 /* max wait before print (ms) from the active resin profile for this layer, or 0 if none */
 static double sgexpo_rp_wait_ms(uintptr_t P, int layer, int fallback_bottom)
 {
-    int best = -1, bd = 2;
+    struct rp_val v;
     double w = 0;
     if (!e_ok || sgmx_active())
         return 0;
@@ -218,19 +216,10 @@ static double sgexpo_rp_wait_ms(uintptr_t P, int layer, int fallback_bottom)
         rp_load();
     if (rp.n > 0) {
         rp_track(P, layer);
-        if (rp.th > 0) {
-            for (int i = 0; i < rp.n; i++) {
-                int d = rp.row[i].um > rp.th ? rp.row[i].um - rp.th : rp.th - rp.row[i].um;
-                if (d < bd) {
-                    bd = d;
-                    best = i;
-                }
-            }
-        }
-        if (best >= 0) {
+        if (rp_eval(rp.row, rp.n, rp.th, (float)E_MAXMS, (float)RP_WAITMAX, &v) != RP_NONE) {
             int bot = HI(P + E_BOT);
             int is_bot = (bot >= 0 && bot <= 1000) ? (layer < bot) : fallback_bottom;
-            w = is_bot ? (double)rp.row[best].wb : (double)rp.row[best].wn;
+            w = is_bot ? (double)v.wb : (double)v.wn;
         }
     }
     pthread_mutex_unlock(&elock);
@@ -369,7 +358,7 @@ static void e_latch(uintptr_t P)
             rp_pick();
     }
     if (mode_ok && !(bon || non) && rp.n > 0 && rp.rowi >= 0) {   /* resin profile row of this layer's thickness */
-        float rb = rp.row[rp.rowi].b, rn = rp.row[rp.rowi].n;
+        float rb = rp.cur.b, rn = rp.cur.n;
         if (cls == 0)
             target = rb;
         else if (cls == 2)
@@ -694,8 +683,13 @@ static int sgexpo_json(char *buf, size_t len)
         n += snprintf(buf + n, len - (size_t)n, "%s[%d,%d,%.0f,%.0f,%.0f]", i ? "," : "", estat.runs[i].l0, estat.runs[i].l1,
                       estat.runs[i].file, estat.runs[i].set, estat.runs[i].used / estat.runs[i].n);
     if (n < (int)len)
-        n += snprintf(buf + n, len - (size_t)n, "],\"rp\":{\"name\":\"%s\",\"n\":%d,\"err\":%d,\"th\":%d,\"row\":%d,\"cnt\":[",
-                      rp.name, rp.n, rp.err, rp.th, rp.rowi);
+        n += snprintf(buf + n, len - (size_t)n, "],\"rp\":{\"name\":\"%s\",\"n\":%d,\"err\":%d,\"th\":%d,\"row\":%d,"
+                      "\"how\":%d,\"ib\":%.0f,\"in\":%.0f,\"um\":[",
+                      rp.name, rp.n, rp.err, rp.th, rp.rowi, rp.rowi >= 0 ? rp.cur.how : -1, rp.cur.b, rp.cur.n);
+    for (int i = 0; i < rp.n && n < (int)len; i++)
+        n += snprintf(buf + n, len - (size_t)n, "%s%d", i ? "," : "", rp.row[i].um);
+    if (n < (int)len)
+        n += snprintf(buf + n, len - (size_t)n, "],\"cnt\":[");
     for (int i = 0; i < rp.n && n < (int)len; i++)
         n += snprintf(buf + n, len - (size_t)n, "%s%d", i ? "," : "", rp.cnt[i]);
     if (n < (int)len)

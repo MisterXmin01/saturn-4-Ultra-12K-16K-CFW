@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Mock printer for testing the dashboard page (mods/customer/mod/www/index.html) without a printer.
+
+  python3 tools/dash_mock.py [--state idle|printing|finished|stopped] [--page PATH]
+
+Serves, on 127.0.0.1 (standard library only):
+  :3030  the page at /customer/mod/www/index.html (port 3030, so its redirect does not fire), a synthetic
+         /tmp/sgweb/live.json (libsgtap's feed), directory listings in the app's own format (print files with a
+         generated .goo header, sglog/resins with one profile), range requests, and /websocket = a minimal SDCP V3
+         (Cmd 0 status, 1 attributes, 128 start, 129/131 pause/resume, 130 stop; other commands Ack 0).
+  :8080  sgwebd.tcl's API: ping, session (logged in), login, logout, /api/cmd (finok, light, sound, heatmode, resin are acted on,
+         every other command answers ok), /api/resin; other paths 404 / empty JSON.
+Then e.g.:  chrome --headless --window-size=390,2400 --screenshot=out.png http://127.0.0.1:3030/customer/mod/www/index.html
+Nothing here talks to a real printer.
+"""
+import argparse, base64, hashlib, json, os, socket, struct, threading, time, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GOO_SIZE = 195477 + 64
+
+
+def goo_bytes(lh=0.06, expo=2.5, bexpo=30.0, bcount=5, layers=1200):
+    """a .goo V3 file: header only (+ padding), the fields the page reads at their offsets (tools/goo_info.py)"""
+    b = bytearray(GOO_SIZE)
+    b[0:4] = b"V3.0"
+    b[4:12] = bytes.fromhex("07000000444c5000")
+    struct.pack_into(">I", b, 195310, layers)
+    struct.pack_into(">f", b, 195332, lh)
+    struct.pack_into(">f", b, 195336, expo)
+    struct.pack_into(">f", b, 195369, bexpo)
+    struct.pack_into(">I", b, 195373, bcount)
+    return bytes(b)
+
+
+class State:
+    def __init__(self, mode):
+        self.lock = threading.Lock()
+        self.mode = mode                              # idle printing finished stopped
+        self.seq = 0
+        self.cmd = {"id": "", "res": ""}
+        self.hmode = 0
+        self.resin = "Test Grey"
+        self.fin_pending = 0.0
+        self.sw = {"light": 0, "sound": 1}
+        now = time.time()
+        self.files = {"/media/mmcblk0p3/": {"benchy_0.06mm.goo": (now - 3600, goo_bytes()),
+                                            "cube_0.05mm.goo": (now - 7200, goo_bytes(lh=0.05, expo=2.2)),
+                                            "old.ctb": (now - 86400, b"\0" * 2048)},
+                      "/media/mmcblk0p2/sglog/resins/": {"Test Grey.txt": (now - 600, b"20 25000 1500 0 0\n50 30000 2500 5000 3000\n100 40000 4000 0 0\n")}}
+
+    def ui(self):
+        if self.fin_pending and time.time() - self.fin_pending > 1.0:
+            self.fin_pending = 0.0
+            self.mode = "idle"
+        st = {"finished": 9, "stopped": 8}.get(self.mode, 0)
+        page = 10 if self.mode != "idle" else 3
+        return {"ok": 1, "page": page, "st": st, "fin": int(st in (8, 9)), "pend": int(bool(self.fin_pending)),
+                "note": "confirming" if self.fin_pending else "", **self.sw}
+
+    def live(self):
+        with self.lock:
+            self.seq += 5
+            now = time.time()
+            r = [[self.seq - 4 + i, round(now - 1 + i * 0.2, 3), 120000 + (i * 37) % 50] for i in range(5)]
+            printing = self.mode == "printing"
+            return {"v": 1, "now": now, "seq": self.seq, "have": 1, "frames": self.seq, "crc_bad": 0, "k": 100.33, "r": r,
+                    "ref": None,
+                    "auto": {"on": 0, "note": ""},
+                    "job": {"active": int(printing), "phase": "wait" if printing else "", "layer": 41 if printing else -1,
+                            "csv": "", "file": "benchy_0.06mm.goo" if printing else "", "start": int(now - 900), "log": 1},
+                    "cmd": dict(self.cmd), "alerts": [],
+                    "heat": {"has_heater": 1, "t": 29.4, "sensor": 1, "ready": 1, "state": 2 if printing else 0, "on": int(printing),
+                             "printing": int(self.mode != "idle"), "pre": 0, "hp": 1, "tpre": 30, "tprint": 30, "max": 60,
+                             "mixg": 0, "mix": 0, "mixleft": 0, "mixn": 0, "mixlo": 6.0, "mixhi": 36.0, "zmove": 0, "zmsg": "",
+                             "hmode": self.hmode, "hcont": int(printing and self.hmode > 0)},
+                    "expo": {"job": int(printing), "mode": 1, "bon": 0, "b": -1, "non": 0, "n": -1, "fb": 30000, "fn": 2500,
+                             "hb": 30000, "hn": 2500, "hok": 1, "bot": 5, "trans": 0, "total": 1200, "layer": 41,
+                             "cf": 2500, "cs": 2800 if printing else -1, "inexp": 0, "runs": [],
+                             "rp": {"name": self.resin, "n": 3, "err": 0, "th": 60 if printing else 0, "row": 1 if printing else -1,
+                                    "how": 1 if printing else -1, "ib": 32000, "in": 2800, "um": [20, 50, 100],
+                                    "cnt": [0, 0, 0], "miss": [[60, 36]] if printing else []}},
+                    "wait": None, "tilt": None, "zm": None, "wtest": None, "sys": None, "mach": None, "fan": None,
+                    "flex": None, "spi": None, "mx": None, "layer": None, "disp": None, "ui": self.ui()}
+
+    def sdcp_status(self):
+        with self.lock:
+            self.ui()
+            cur = 0 if self.mode == "idle" else 1
+            ps = {"printing": 3, "finished": 9, "stopped": 8}.get(self.mode, 0)
+            return {"CurrentStatus": [cur], "PrintInfo": {"Status": ps, "CurrentLayer": 42 if cur else 0, "TotalLayer": 1200 if cur else 0,
+                                                          "CurrentTicks": 900000, "TotalTicks": 3600000,
+                                                          "Filename": "/local/benchy_0.06mm.goo" if cur else "", "TaskId": "mock"},
+                    "TempOfUVLED": 31.0, "TempOfBox": 25.0, "TempTargetTank": 30, "TempOfTank": 29.4}
+
+
+def listing(entries):
+    rows = "".join(f'<tr><td><a href="{urllib.parse.quote(n)}">{n}</a></td><td name={int(t)}>x</td><td name={len(d)}>x</td></tr>'
+                   for n, (t, d) in sorted(entries.items()))
+    return f"<html><body><table>{rows}</table></body></html>".encode()
+
+
+def make_handler(S, page_path, port):
+    class H(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *a):
+            pass
+
+        def send(self, code, body, ctype="application/json", extra=None):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-SG-Token")
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_OPTIONS(self):
+            self.send(204, b"")
+
+        # ---- :3030 ----
+        def get_3030(self, path):
+            if path == "/websocket" and self.headers.get("Upgrade", "").lower() == "websocket":
+                return self.websocket()
+            if path == "/customer/mod/www/index.html":
+                return self.send(200, open(page_path, "rb").read(), "text/html; charset=utf-8")
+            if path == "/tmp/sgweb/live.json":
+                return self.send(200, json.dumps(S.live()).encode())
+            d, _, name = path.rpartition("/")
+            d += "/"
+            if path.endswith("/") and path in S.files:
+                return self.send(200, listing(S.files[path]), "text/html")
+            if d in S.files and name in S.files[d]:
+                data = S.files[d][name][1]
+                rng = self.headers.get("Range", "")
+                if rng.startswith("bytes="):
+                    a, _, b = rng[6:].partition("-")
+                    a, b = int(a or 0), min(int(b or len(data) - 1), len(data) - 1)
+                    return self.send(206, data[a:b + 1], "application/octet-stream",
+                                     {"Content-Range": f"bytes {a}-{b}/{len(data)}"})
+                return self.send(200, data, "application/octet-stream")
+            return self.send(404, b"not found", "text/plain")
+
+        # ---- :8080 ----
+        def api(self, method, path, body):
+            if path == "/api/ping":
+                return self.send(200, b"{}")
+            if path == "/api/session":
+                return self.send(200, b'{"in":true,"left":1800,"ttl":1800}')
+            if path == "/api/login":
+                return self.send(200, b'{"ok":true,"token":"mock","ttl":1800}')
+            if method == "POST" and path == "/api/cmd":
+                line = body.decode().strip()
+                cid = f"{time.time():.6f}"
+                res = "ok"
+                with S.lock:
+                    if line == "finok":
+                        if S.mode in ("finished", "stopped"):
+                            S.fin_pending = time.time()
+                            res = "ok: confirming the finished screen"
+                        else:
+                            res = "error: no finished or stopped screen is shown"
+                    elif line[:6] in ("light ", "sound "):
+                        S.sw[line[:5]] = int(line[6])
+                        res = f"ok: {line[:5]} {'on' if line[6] == '1' else 'off'}"
+                    elif line.startswith("heatmode "):
+                        S.hmode = int(line.split()[1])
+                    elif line.startswith("resin "):
+                        S.resin = "" if line == "resin off" else line[6:]
+                threading.Timer(0.3, lambda: S.cmd.update({"id": cid, "res": res})).start()
+                return self.send(200, json.dumps({"id": cid}).encode())
+            if method == "POST" and path == "/api/resin":
+                name, _, text = body.decode().partition("\n")
+                S.files["/media/mmcblk0p2/sglog/resins/"][name + ".txt"] = (time.time(), text.encode())
+                return self.send(200, b'{"ok":true}')
+            if method == "GET":
+                return self.send(404, b'{"error":"not in the mock"}')
+            return self.send(200, b'{"ok":true}')
+
+        def do_GET(self):
+            path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+            return self.get_3030(path) if port == 3030 else self.api("GET", path, b"")
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            body = self.rfile.read(n) if n else b""
+            path = urllib.parse.urlsplit(self.path).path
+            return self.api("POST", path, body) if port == 8080 else self.send(404, b"")
+
+        # ---- minimal websocket (text frames, client frames masked) ----
+        def websocket(self):
+            key = self.headers["Sec-WebSocket-Key"]
+            acc = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+            self.send_response(101)
+            self.send_header("Upgrade", "websocket")
+            self.send_header("Connection", "Upgrade")
+            self.send_header("Sec-WebSocket-Accept", acc)
+            self.end_headers()
+            self.close_connection = True
+            sock = self.connection
+
+            def send(obj):
+                data = json.dumps(obj).encode()
+                hdr = bytes([0x81]) + (bytes([len(data)]) if len(data) < 126 else bytes([126]) + struct.pack(">H", len(data)))
+                sock.sendall(hdr + data)
+
+            def recv_exact(n):
+                buf = b""
+                while len(buf) < n:
+                    c = sock.recv(n - len(buf))
+                    if not c:
+                        raise ConnectionError
+                    buf += c
+                return buf
+            try:
+                while True:
+                    h = recv_exact(2)
+                    op, ln = h[0] & 0x0f, h[1] & 0x7f
+                    if ln == 126:
+                        ln = struct.unpack(">H", recv_exact(2))[0]
+                    elif ln == 127:
+                        ln = struct.unpack(">Q", recv_exact(8))[0]
+                    mask = recv_exact(4) if h[1] & 0x80 else b"\0\0\0\0"
+                    data = bytes(x ^ mask[i % 4] for i, x in enumerate(recv_exact(ln)))
+                    if op == 8:
+                        return
+                    if op != 1:
+                        continue
+                    m = json.loads(data)
+                    d = m.get("Data", {})
+                    c, rid = d.get("Cmd"), d.get("RequestID")
+                    with S.lock:
+                        if c == 128:
+                            S.mode = "printing"
+                        elif c == 130:
+                            S.mode = "stopped"
+                    if c == 0:
+                        send({"Status": S.sdcp_status(), "MainboardID": "mock", "Topic": "sdcp/status/mock"})
+                    elif c == 1:
+                        send({"Attributes": {"MachineName": "Mock Saturn 4 Ultra 16K", "MainboardID": "mock", "RemainingMemory": 5 << 30},
+                              "MainboardID": "mock"})
+                    send({"Id": "", "Data": {"Cmd": c, "Data": {"Ack": 0}, "RequestID": rid, "MainboardID": "mock"},
+                          "MainboardID": "mock", "Topic": "sdcp/response/mock"})
+            except (ConnectionError, OSError, ValueError):
+                return
+    return H
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--state", default="idle", choices=["idle", "printing", "finished", "stopped"])
+    ap.add_argument("--page", default=os.path.join(ROOT, "mods/customer/mod/www/index.html"))
+    a = ap.parse_args()
+    S = State(a.state)
+    for port in (3030, 8080):
+        srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(S, a.page, port))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print(f"mock printer ({a.state}): http://127.0.0.1:3030/customer/mod/www/index.html  (helper :8080)", flush=True)
+    while True:
+        time.sleep(3600)
+
+
+if __name__ == "__main__":
+    main()

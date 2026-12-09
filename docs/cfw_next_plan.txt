@@ -63,5 +63,29 @@ step. Everything below lives in the customer volume (libsgtap, chitu patches, da
   opt-in system partitions (kernel uImage <= stock size, RECOVERY keeps stock; rootfs UBIFS <= volume),
   same rules as tools/pack.py --allow-system. docs/BUILDING.md section 5.
 
+STATE 2026-12-09 (code written, NOT compiled: this PC has no ARM cross compiler, WSL2 off)
+  1) Heater mode (sgheat.c / sgwait.c heat_cont_step): "heatmode 0|1|2" saved in <csvdir>/HEATMODE;
+     0 stock, 1 all the time, 2 all the time but off while a wait reads the force (dynamic wait / wait
+     test settling window). Not the "re-assert mode 2" idea above: our own thermostat on the same mode word
+     (off at target -0.5 C, on at -1.0 C after a 30 s hold) only while printing, page 10, heat-during-print
+     on, sensor ok, target 20..60 C, mode word 0 or 2; the heated wait keeps governing its own window.
+     live.json heat.hmode / heat.hcont, dashboard Heating card select.
+  Smart resin profiles (sgrp.h, host test sgrptest.c "all passed"): rows = layer height points; exact
+  within 1 um, linear between two rows, outside the range the slope of the two nearest rows clamped to
+  0.5..2x the end value, waits blended only when both rows have one, never extrapolated. Example rows
+  0.02/0.05/0.1 mm: a 0.06 mm file gets normal 2.8 s, bottom 32 s. Same formula in the page (rpEval).
+  Print dialog: "Exposure: use the print info from the file | Resin profile: NAME", shows the file's
+  header values (.goo V3 header, ranged fetch) and the profile's values at the file's layer height.
+  Web = touchscreen (sgui.c, kill switch sgui_disable, 16K A/B only, signatures in sgaddr.h):
+   - "finok": OK of the finished / stopped popup. Sets the app's own auto-confirm byte 0x2eba2f, which
+     those popups test on every UI tick (they click their own OK); only while UI page 10 and print status
+     0x2eb700 is 8 or 9; cleared again after 3 s if nobody took it (the stop tip tests the same byte).
+   - "light 0|1": port of upstream PR #2 (app's remote light handler 0xb2310 = Rev B 0xb2440).
+   - "sound 0|1": beep_switch (ui param +0x12) + save_ui_params, like the settings page.
+  Dashboard: phone layout pass (375 px, nothing wider than the screen), tools/dash_mock.py = a mock
+  printer (page, live.json, files with .goo headers, SDCP websocket, helper API) for testing without one.
+  Still missing on the web from the touchscreen: home / jog Z (upstream sgjog.c port), self-test, manual
+  levelling, resin calibration print, print mode S2.
+
 ORDER: 0a/0b -> 0c -> 1 (+ build, flash with go) -> 3 -> 4 (gauge probe, gauge patch, observe, active)
 -> 2 (UI RE, then the picker). Each printer step: say what changes, back up, smallest change, verify.
