@@ -82,6 +82,8 @@ class State:
         self.cmd = {"id": "", "res": ""}
         self.hmode = 0
         self.resin = "Test Grey"
+        self.tilt = [30, 90, 90, 90, 90, 0, 0, 144, 144, 144, 144, 0, 0]
+        self.tcust = 1
         self.fin_pending = 0.0
         self.sw = {"light": 0, "sound": 1}
         now = time.time()
@@ -89,6 +91,7 @@ class State:
                                             "cube_0.05mm.goo": (now - 7200, goo_bytes(lh=0.05, expo=2.2)),
                                             "old.ctb": (now - 86400, b"\0" * 2048)},
                       "/media/mmcblk0p1/": {"machine_param_ref.bin": (now - 9000, mach_bytes())},
+                      "/media/mmcblk0p2/sglog/tiltprofiles/": {"Gentle.txt": (now - 900, b"n 30\nslow release 30 0 30\nslow return 60 0 60\nfast release 60 60 120\nfast return 90 0 90\n")},
                       "/media/mmcblk0p2/sglog/resins/": {"Test Grey.txt": (now - 600, b"bottom 6\ntransition 4\n20 25000 1500 0 0\n50 30000 2500 5000 3000\n100 40000 4000 0 0\n")}}
 
     def ui(self):
@@ -133,7 +136,7 @@ class State:
                              "rp": {"name": self.resin, "n": 3, "err": 0, "th": 60 if printing else 0, "row": 1 if printing else -1,
                                     "how": 1 if printing else -1, "ib": 32000, "in": 2800, "nb": 6, "nt": 4, "ft": 0, "tz": 0, "um": [20, 50, 100],
                                     "cnt": [0, 0, 0], "miss": [[60, 36]] if printing else []}},
-                    "wait": None, "tilt": None, "zm": None, "wtest": None, "sys": None, "mach": {"ok": 1, "rl": 1, "v": {"i_hold": MACH["i_hold"], "i_run": MACH["i_run"]}}, "fan": None,
+                    "wait": None, "tilt": {"n": self.tilt[0], "prof": self.tilt[1:] if self.tcust else [36, 36, 36, 36, 0, 0, 72, 72, 72, 72, 0, 0], "cv": self.tilt, "cust": self.tcust, "eff": self.tcust, "on": 1, "inst": 1, "pend": 0, "res": "applied"}, "zm": None, "wtest": None, "sys": None, "mach": {"ok": 1, "rl": 1, "v": {"i_hold": MACH["i_hold"], "i_run": MACH["i_run"]}}, "fan": None,
                     "flex": None, "spi": None, "mx": None, "layer": None, "disp": None, "ui": self.ui()}
 
     def sdcp_status(self):
@@ -223,6 +226,10 @@ def make_handler(S, page_path, port):
                         S.rate = int(line.split()[1]) or 10
                     elif line.startswith("heatmode "):
                         S.hmode = int(line.split()[1])
+                    elif line.startswith("tilt ") and len(line.split()) == 14:
+                        S.tilt = [int(x) for x in line.split()[1:]]
+                    elif line.startswith("tiltmode "):
+                        S.tcust = int(line.split()[1])
                     elif line.startswith("resin "):
                         S.resin = "" if line == "resin off" else line[6:]
                 threading.Timer(0.3, lambda: S.cmd.update({"id": cid, "res": res})).start()
@@ -248,6 +255,13 @@ def make_handler(S, page_path, port):
             if method == "POST" and path == "/api/resin":
                 name, _, text = body.decode().partition("\n")
                 S.files["/media/mmcblk0p2/sglog/resins/"][name + ".txt"] = (time.time(), text.encode())
+                return self.send(200, b'{"ok":true}')
+            if method == "POST" and path == "/api/tiltprof":
+                name, _, text = body.decode().partition("\n")
+                S.files.setdefault("/media/mmcblk0p2/sglog/tiltprofiles/", {})[name + ".txt"] = (time.time(), text.encode())
+                return self.send(200, b'{"ok":true}')
+            if method == "POST" and path == "/api/tiltprofdel":
+                S.files.setdefault("/media/mmcblk0p2/sglog/tiltprofiles/", {}).pop(body.decode().strip() + ".txt", None)
                 return self.send(200, b'{"ok":true}')
             if method == "GET" and path == "/api/screen":         # a fake 800 x 480 landscape framebuffer (BGRA), double height
                 w, h = 800, 480

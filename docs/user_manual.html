@@ -391,23 +391,24 @@ footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line);
 <section class="s" id="tilt">
   <div class="eyebrow">13 · Print</div>
   <h2>Tilt speed</h2>
-  <figure class="shot"><img src="manual_img/tilt.webp" width="592" height="911" alt="Tilt speed card with the Custom speeds switch, N 50 and four dials: release and return before and after layer N, each with stage 1 and stage 2 speeds and a stage angle" loading="lazy"><figcaption>The Tilt speed card: Custom speeds on, N 50, four dials with the stage speeds and stage angles.</figcaption></figure>
+  <figure class="shot"><img src="manual_img/tilt.webp" width="592" height="911" alt="Tilt speed card with a profile list, the layer where the fast stage starts and a slow and a fast stage, each with release and return speeds and a speed curve" loading="lazy"><figcaption>The Tilt speed card: a profile, the slow stage for the first layers and the fast stage after it.</figcaption></figure>
   <div class="why"><div class="eyebrow">Why it exists</div>
     <p>The stock firmware has two-stage tilt settings but they do not work: it sends stage 2 only 3 ms after stage 1, and the tilt motor chip adds stage 2's distance to where the motor still is, not to where stage 1 will end. The release stopped near 80° instead of 140°, and the return overshot zero by about 60°. That is why stock machine files keep the stage angles at 0. The mod fixes this, so the peel speed can finally be shaped.</p>
     <p>The fix gives the chip the final position at once and only changes the speed when the motor passes the stage angle. The position can never be wrong; at worst the rest of the move runs at stage 1's speed. Tested: two speeds in both directions, every move ending exactly at 0° and 140°.</p>
   </div>
-  <p>The Saturn 4 Ultra peels by tilting the vat. Each move runs in one or two stages: stage 1 at one speed up to a <b>stage angle</b>, stage 2 at another speed for the rest. The card shows four dials: release (0° → 140°) and return (140° → 0°), each for the first N layers and for the layers after.</p>
+  <p>The Saturn 4 Ultra peels by tilting the vat: the <b>release</b> tilts it down (0° → 140°), the <b>return</b> brings it back up (140° → 0°). The card works with <b>profiles</b>. A profile has two stages: a <b>slow stage</b> for the first layers and a <b>fast stage</b> for every layer after it. Each stage has its own release speed and return speed.</p>
   <dl class="kv">
-    <dt>N</dt><dd>The layer where the profile switches from the first block (blue tint) to the second (orange tint).</dd>
-    <dt><span class="chip c-green">green</span></dt><dd>Stage 1 speed, °/s.</dd>
-    <dt><span class="chip c-blue">blue</span></dt><dd>Stage 2 speed, °/s.</dd>
-    <dt><span class="chip c-white">white</span></dt><dd>Stage angle. “off” = one stage at one speed (release uses the blue speed, return the green one). While Dynamic lift is on the release angle shows <b>auto</b>.</dd>
+    <dt>Profile</dt><dd>Choose a saved profile to fill the card, then press <b>Apply</b>. The list marks the profile the printer uses (“✓ on the printer”). <b>Save as</b> + <b>Save profile</b> stores the card's values under a name (as many profiles as you like, stored on the printer in sglog/tiltprofiles); <b>Delete</b> removes the chosen one.</dd>
+    <dt>Fast stage starts after layer</dt><dd>The number of layers of the slow stage (the stock value is 50). 0 = fast from the first layer.</dd>
+    <dt>Speed</dt><dd>The speed of the move, °/s.</dd>
+    <dt>Change at</dt><dd>Optional: the move changes its speed at this tilt angle and goes on with the <b>then</b> speed. “off” = one speed for the whole move. While Dynamic lift is on, the release shows <b>Start</b> and <b>After the peel</b> instead: Dynamic lift lowers the start speed as needed and switches to the second speed after the peel.</dd>
+    <dt>Curve</dt><dd>Under each stage: the speed over the tilt angle, blue the release, green (dashed) the return.</dd>
   </dl>
   <p>Steps of 2. Speeds 10–144 °/s, angles 10–120° or off. The angles are those of the tilting motor, not of the vat itself, which follows the motor through an eccentric (140° of the motor are about 3° of the vat).</p>
-  <div class="note"><b>Advice:</b> keep the stage angle at <b>60° or more</b>. Smaller angles are possible but not recommended; the card shows this note and does not limit the values.</div>
+  <div class="note"><b>Advice:</b> keep a speed change at <b>60° or more</b>. Smaller angles are possible but not recommended; the card shows this note and does not limit the values.</div>
   <ul>
     <li><b>Custom speeds</b> (switch at the top): ON = the printer uses the values set in this card; OFF = the stock speeds are used, the values stay stored. While Dynamic lift is on, the card's values are used whatever the switch says.</li>
-    <li><b>Apply</b> sends the values. When idle they apply at once; during a print they go in at the next wait after retract, when the vat is still. They are saved in the printer's machine settings. <b>Stock values</b> fills the dials with the factory profile (N 50; 36 °/s before, 72 °/s after; one stage), <b>Reload</b> reads the printer's values again.</li>
+    <li><b>Apply</b> sends the values. When idle they apply at once; during a print they go in at the next wait after retract, when the vat is still. They are saved in the printer's machine settings. <b>Stock values</b> fills the card with the factory profile (N 50; 36 °/s before, 72 °/s after; one stage), <b>Reload</b> reads the printer's values again.</li>
     <li>The two-stage fix is always on. It does nothing when no stage angle is set and no feature uses it; stage angles, the gauge sync and Dynamic lift rely on it.</li>
   </ul>
 </section>

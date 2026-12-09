@@ -23,6 +23,12 @@
 #   POST /api/fprof        body "<print file name without extension>\n<profile name>" (empty = none): sglog/fileprofile/<name>.txt
 #   POST /api/flex         body "on" | "off": backup of the machine settings file (sglog/machine_backups), then the library command "flex on|off" (Flex Plate card)
 #   POST /api/profdel      body "<profile name>": deletes sglog/profiles/<name>.txt and the file links to it
+#   POST /api/tiltprof     body "<name>\n<lines>": a tilt speed profile -> sglog/tiltprofiles/<name>.txt; lines "n N" (the fast
+#                          stage starts after layer N, 0-999) and "slow|fast release|return FIRST ANGLE THEN" once each (speeds
+#                          10-144 even; the move starts with FIRST and goes on with THEN from ANGLE, 10-120 even; ANGLE 0 = one
+#                          speed: the release then uses THEN, the return FIRST; Dynamic lift: release FIRST = start, THEN = after the peel); "#" comments. The page
+#                          applies a profile with the library command "tilt ..."
+#   POST /api/tiltprofdel  body "<name>": deletes that tilt profile
 #   (the page reads the lists through :3030, /media/mmcblk0p2/sglog/layertilt/)
 #   POST /api/machine     body "<label>\n<name value>\n..." (settings of machlib.tcl mach_keys, ints in range):
 #                          backup of the saved machine settings file (last 10 in sglog/machine_backups/), the
@@ -982,6 +988,50 @@ proc handle {c method path query host body origin} {
             log "resin profile $name: [llength $rows] rows"
             reply $c 200 {{"ok":true}}
         }
+        "POST /api/tiltprof" {
+            set i [string first \n $body]
+            set name [string trimright [string range $body 0 $i-1] \r]
+            if {$i < 0 || ![valid_profile $name]} { return [err $c 400 "bad profile name"] }
+            set out {}
+            set seen {}
+            foreach ln [split [string range $body $i+1 end] \n] {
+                set ln [string trim $ln]
+                if {$ln eq "" || [string index $ln 0] eq "#"} continue
+                if {[regexp {^n ([0-9]{1,3})$} $ln -> v]} {
+                    set v [string trimleft $v 0]; if {$v eq ""} { set v 0 }
+                    set k n
+                    set ln "n $v"
+                } elseif {[regexp {^(slow|fast) (release|return) ([0-9]{1,3}) ([0-9]{1,3}) ([0-9]{1,3})$} $ln -> st mv v1 a v2]} {
+                    foreach x {v1 a v2} { set y [string trimleft [set $x] 0]; if {$y eq ""} { set y 0 }; set $x $y }
+                    if {$v1 < 10 || $v1 > 144 || $v2 < 10 || $v2 > 144 || $v1 % 2 || $v2 % 2 || ($a != 0 && ($a < 10 || $a > 120 || $a % 2))} {
+                        return [err $c 400 "out of range: $ln"]
+                    }
+                    set k "$st $mv"
+                    set ln "$st $mv $v1 $a $v2"
+                } else {
+                    return [err $c 400 "bad line: $ln"]
+                }
+                if {$k in $seen} { return [err $c 400 "twice: $k"] }
+                lappend seen $k
+                lappend out $ln
+            }
+            if {[llength $seen] != 5} { return [err $c 400 "a profile needs n and the four moves"] }
+            file mkdir $csvdir/tiltprofiles
+            set f [open $csvdir/tiltprofiles/.tmp w]
+            puts $f "# saturn4-fw tilt profile: stage move first angle then (deg/s, deg, deg/s)"
+            puts $f [join $out \n]
+            close $f
+            file rename -force $csvdir/tiltprofiles/.tmp $csvdir/tiltprofiles/$name.txt
+            log "tilt profile $name saved"
+            reply $c 200 {{"ok":true}}
+        }
+        "POST /api/tiltprofdel" {
+            set name [string trim $body]
+            if {![valid_profile $name]} { return [err $c 400 "bad profile name"] }
+            file delete $csvdir/tiltprofiles/$name.txt
+            log "tilt profile $name: deleted"
+            reply $c 200 {{"ok":true}}
+        }
         "POST /api/resindel" {
             set name [string trim $body]
             if {![valid_profile $name]} { return [err $c 400 "bad resin name"] }
@@ -1284,7 +1334,7 @@ proc handle {c method path query host body origin} {
             reply $c 200 "{\"ok\":true,\"id\":\"[send_cmd "k $k"]\"}"
         }
         default {
-            if {$path in {/ /index.html /api/ping /api/telnet /api/cfw/info /api/cfw/stage /api/cfw/apply /api/cfw/clear /api/stock/check /api/stock/restore /api/password /api/cmd /api/calib /api/slow /api/slowdel /api/resin /api/resindel /api/fprof /api/profdel /api/flex /api/machine /api/machine/restore /api/machine/delete /api/logdel /api/tldel /api/clock /api/optin /api/gaugefw /api/diag /api/term /api/term/kill}} {
+            if {$path in {/ /index.html /api/ping /api/telnet /api/cfw/info /api/cfw/stage /api/cfw/apply /api/cfw/clear /api/stock/check /api/stock/restore /api/password /api/cmd /api/calib /api/slow /api/slowdel /api/resin /api/resindel /api/tiltprof /api/tiltprofdel /api/fprof /api/profdel /api/flex /api/machine /api/machine/restore /api/machine/delete /api/logdel /api/tldel /api/clock /api/optin /api/gaugefw /api/diag /api/term /api/term/kill}} {
                 err $c 405 "method not allowed"
             } else {
                 err $c 404 "not found"

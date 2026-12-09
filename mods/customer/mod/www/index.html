@@ -426,6 +426,15 @@
   .dial figcaption { font-size: 13px; color: var(--ink2); text-align: center; margin-top: 4px; }
   .tleg { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin-top: 10px; }
   .tleg b { font-weight: 500; }
+  .tmv { margin-top: 12px; }
+  .tmv-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 14px; }
+  .tmv-h b { font-weight: 600; } .tmv-h span { font-size: 12px; color: var(--ink2); }
+  .tmv-r { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; font-size: 13px; color: var(--ink2); }
+  .tmv-r > span { white-space: nowrap; }
+  .tst { display: flex; align-items: center; gap: 4px; flex: none; }
+  .tst .sb { width: 30px; height: 30px; font-size: 18px; }
+  .tst output { min-width: 54px; text-align: center; font-size: 15px; font-weight: 500; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .tcurve { display: block; width: 100%; height: auto; margin-top: 12px; font-family: Roboto, system-ui, sans-serif; }
   /* one style for the description / note paragraphs of every card, and for the sub-line under a card heading */
   .tnote, .desc { font-size: 13px; line-height: 1.45; color: var(--muted); margin-top: 10px; }
   .phase:not(#phase) { font-size: 13px; color: var(--muted); }
@@ -1537,23 +1546,25 @@
         <div><div id="slst1"></div><div class="sub" id="slst2"></div></div>
         <button class="btn" id="slstbtn">Layers</button>
       </div>
+      <div class="cx rpbar">
+        <div style="flex: 1; min-width: 160px"><label class="label" for="tpsel">Profile</label><select id="tpsel" class="dfield"></select></div>
+        <button class="btn danger" id="tpdel">Delete</button>
+      </div>
+      <div class="cx rpbar">
+        <div style="flex: 1; min-width: 160px"><label class="label" for="tpname">Save as</label><input id="tpname" class="dfield" maxlength="32" autocomplete="off" spellcheck="false" placeholder="Profile name, e.g. Gentle"></div>
+        <button class="btn" id="tpsave">Save profile</button>
+      </div>
+      <div class="cx sub" id="tpinfo" role="status" style="margin-top: 6px"></div>
       <div class="cx tn">
-        <span><b>N</b> · layers switch from slow to fast</span>
-        <div class="step"><button class="sb" data-f="0" data-d="-1" aria-label="N minus 1">−</button><output id="tN">–</output><button class="sb" data-f="0" data-d="1" aria-label="N plus 1">+</button></div>
+        <span><b>Fast stage</b> starts after layer</span>
+        <div class="step"><button class="sb" data-f="0" data-d="-1" aria-label="Fast stage start minus 1">−</button><output id="tN">–</output><button class="sb" data-f="0" data-d="1" aria-label="Fast stage start plus 1">+</button></div>
       </div>
       <div class="cx tgrid">
-        <article class="tm-panel lo"><div class="tm-head"><div><b>Release · down</b><div class="tm-route">0° → 140°</div></div><span class="dtag" data-n="lo">N &lt; 50</span></div><div class="dbox" id="dial-r0"></div></article>
-        <article class="tm-panel hi"><div class="tm-head"><div><b>Release · down</b><div class="tm-route">0° → 140°</div></div><span class="dtag" data-n="hi">N ≥ 50</span></div><div class="dbox" id="dial-r1"></div></article>
-        <article class="tm-panel lo"><div class="tm-head"><div><b>Return · up</b><div class="tm-route">140° → 0°</div></div><span class="dtag" data-n="lo">N &lt; 50</span></div><div class="dbox" id="dial-t0"></div></article>
-        <article class="tm-panel hi"><div class="tm-head"><div><b>Return · up</b><div class="tm-route">140° → 0°</div></div><span class="dtag" data-n="hi">N ≥ 50</span></div><div class="dbox" id="dial-t1"></div></article>
+        <article class="tm-panel lo"><div class="tm-head"><div><b>Slow stage</b><div class="tm-route" id="tsr-lo"></div></div><span class="dtag">slow</span></div><div id="tst-lo"></div></article>
+        <article class="tm-panel hi"><div class="tm-head"><div><b>Fast stage</b><div class="tm-route" id="tsr-hi"></div></div><span class="dtag">fast</span></div><div id="tst-hi"></div></article>
       </div>
-      <div class="cx tleg">
-        <span><b style="color: var(--gtxt)">green</b> stage 1 speed °/s</span>
-        <span><b style="color: var(--cblue)">blue</b> stage 2 speed °/s</span>
-        <span><b style="color: var(--ink)">white</b> stage angle</span>
-      </div>
-      <div class="cx tnote qnote" hidden>The arrows show movement direction. Dynamic lift chooses the release switch angle automatically; its drawn position is illustrative. Angles are those of the tilting motor, not the vat. 0° = vat flat; angle off = one stage.</div>
-      <div class="cx tnote"><b style="color: var(--warn); font-weight: 500">Advice:</b> keep the stage angle equal to or above 60°. Smaller angles are possible (10–120°) but not recommended.</div>
+      <div class="cx tnote qnote" hidden>A profile has a slow stage (the first layers) and a fast stage (all layers after it). Each stage has a speed for the release (vat tilts down, 0° → 140°) and one for the return (back up, 140° → 0°). "Speed change at" splits a move: it starts with the first speed and goes on with the "then" speed from that angle (needs the two-stage fix). The curve under each stage shows the speed over the tilt angle: blue release, green return. Angles are those of the tilting motor, not the vat. Profiles are stored on the printer (sglog/tiltprofiles); Apply makes the values the printer's tilt speeds.</div>
+      <div class="cx tnote"><b style="color: var(--warn); font-weight: 500">Advice:</b> keep a speed change at 60° or more. Smaller angles are possible (10–120°) but not recommended.</div>
       <div class="cx tfoot">
         <div class="desc" style="margin-top: 0">Steps of 2 · speeds 10–144 °/s · angles 10–120°<br><span id="tres"></span></div>
         <div class="fbtns">
@@ -2755,7 +2766,7 @@ async function authPoll() {
 // print control, file delete and upload (SDCP on :3030).
 const WRITE_SEL = ["#mvsave", "#mvlist input", "#pfinok", "#lightsw", "label:has(#lightsw)", "#soundsw", "label:has(#soundsw)", "#tare", "#auto", "label:has(#auto)", "#heatapply", "#dwapply", "#dwm2", "#dwn", "#dwg2", "#dww2", "#dwng", "#uapply", "#setsave", "#setrestore", "#setdef",
   "#dlon", "label:has(#dlon)", "#dlapply", "#dlreset", "#xmminus", "#xmplus", "#xmgo", '[data-xm]:not([data-xm="c"])', "#exapply", "#exrevert", "#exsw", "#rpsw", "label:has(#rpsw)", "#rpsave", "#rpnew", "#rpdel", "#rpadd", "#rpcancel", "label:has(#exsw)", "#mxsw", "label:has(#mxsw)", "#mxfrom", "#mxfromm", "#mxfromp", "#jlsw", "label:has(#jlsw)", "#mxstate", "#qmap input", "#qmap button", "#dwstate", "#hstate", "#gsstate", "#dlstate", "#exstate", "#fxstate", "#tcstate",
-  "#fxsw", "#fxoff", "#fxon", "#slapply", "#tapply", "#tcon", "label:has(#tcon)", "#gsapply", "#gssearch", "#slbeep", "label:has(#slbeep)", "#slbtest",
+  "#fxsw", "#fxoff", "#fxon", "#slapply", "#tapply", "#tcon", "#tpsave", "#tpdel", "label:has(#tcon)", "#gsapply", "#gssearch", "#slbeep", "label:has(#slbeep)", "#slbtest",
   "#slsave", "#sldel", "#hdel", "#htldel", "#mapply", "#calopen", "#calapply", "#logall", "#pwchange", "#cfwup", "#stockrestore", "#telsw", "label:has(#telsw)",
   "#plist button[data-pa]", "#mbaks button[data-restore]", "#mbaks button[data-delbak]", "#tlsw", "#featlist [data-sw]", "#featlist [data-note]", "#featlist label.fnote",
   "#oigf", "label:has(#oigf)", "#oiterm", "label:has(#oiterm)", "#termrun", "#termstop", "#gfbody button[data-gf]", "#gfrate", "[data-dg]"].join(",");
@@ -3610,8 +3621,6 @@ $("uapply").addEventListener("click", async () => {
 // uses D for the release, A for the return).
 const TSTOCK = [50, 36, 36, 36, 36, 0, 0, 72, 72, 72, 72, 0, 0];
 const TL = {d: null, dirty: false, sent: false, busy: false, html: {}};
-// per dial: [angle, stage 1 speed, stage 2 speed] indexes into D
-const TDIAL = {r0: [6, 3, 4], r1: [12, 9, 10], t0: [5, 1, 2], t1: [11, 7, 8]};
 // the values of the card = the custom profile (T.cv = [N, A..Y]); before the first one exists the printer's live profile
 const tiltNow = () => { const T = L && L.tilt; return T && T.cv && !T.cnone ? T.cv.slice() : T && T.prof ? [T.n, ...T.prof] : null; };
 const isAng = i => i === 5 || i === 6 || i === 11 || i === 12;
@@ -3639,11 +3648,62 @@ function bigArrowAt(tipA, dir, len, w) {
   const f = v => v.toFixed(1);
   return {end: baseA, pts: `${f(t[0])},${f(t[1])} ${f(b[0] + w / 2 * n[0])},${f(b[1] + w / 2 * n[1])} ${f(b[0] - w / 2 * n[0])},${f(b[1] - w / 2 * n[1])}`};
 }
-// Reuse the live card's 246 x 136 dial and its exact pill coordinates in each panel (bigArrow = the big arrowheads).
-function tmPanel(key) {
-  const [ia, i1, i2] = TDIAL[key], D = TL.d, ret = key[0] === "t", auto = !ret && !!(L && L.dl && L.dl.on);
-  const blk = key[1] === "0" ? `N below ${D[0]}` : `N ${D[0]} and up`;
-  return dialSvg(D, ia, i1, i2, ret, blk, "f", auto, true);
+// ---------- stages (Tilt Speed card): slow = the first N layers (I200 A-F), fast = after them (S P R T X Y) ----------
+// per stage and move: [first speed, speed change angle, "then" speed] as indexes into D. One speed (angle 0): the firmware
+// moves the release with D[then] and the return with D[first]; the card keeps both equal then. Dynamic lift on: the release
+// starts with D[first] and goes on with D[then] after the peel (it ignores the angle), so both are shown.
+const TMV = {lo: {rel: [3, 6, 4], ret: [1, 5, 2]}, hi: {rel: [9, 12, 10], ret: [7, 11, 8]}};
+const TMV_NAME = {rel: ["Release · down", "0° → 140°"], ret: ["Return · up", "140° → 0°"]};
+const tDl = () => !!(L && L.dl && L.dl.on);
+function tmGet(D, st, mv, dl = tDl()) {
+  const [i1, ia, i2] = TMV[st][mv], a = D[ia];
+  if (dl && mv === "rel") return {v: D[i1], a, w: D[i2], dl: 1};
+  return {v: a > 0 ? D[i1] : mv === "rel" ? D[i2] : D[i1], a, w: a > 0 ? D[i2] : mv === "rel" ? D[i2] : D[i1]};
+}
+const tSpd = v => Math.max(10, Math.min(144, 2 * Math.round(v / 2)));
+function tmStep(st, mv, f, dir) {
+  const D = TL.d, [i1, ia, i2] = TMV[st][mv], m = tmGet(D, st, mv);
+  if (f === "v") { const v = tSpd(m.v + 2 * dir); if (m.a > 0 || m.dl) D[i1] = v; else D[i1] = D[i2] = v; }
+  else if (f === "w") { if (m.a > 0 || m.dl) D[i2] = tSpd(D[i2] + 2 * dir); }
+  else {
+    const a = dir < 0 && m.a <= 10 ? 0 : dir > 0 && m.a < 10 ? 10 : Math.max(10, Math.min(120, 2 * Math.round(m.a / 2) + 2 * dir));
+    D[ia] = a; if (!(a > 0)) D[i1] = D[i2] = m.v; else if (!(m.a > 0)) D[i1] = D[i2] = m.v;
+  }
+  TL.dirty = true; TL.sent = false; tiltRender();
+}
+function tStepper(key, txt, label) {
+  return `<div class="tst"><button class="sb" data-tm="${key}" data-d="-1" aria-label="${label} minus">−</button><output>${txt}</output>` +
+    `<button class="sb" data-tm="${key}" data-d="1" aria-label="${label} plus">+</button></div>`;
+}
+// the speed over the tilt angle of both moves of a stage (release blue, return green, dashed so equal lines both show)
+function tCurve(st, dlOn) {
+  const D = TL.d, X = a => (30 + a / 140 * 182).toFixed(1), Y = v => (84 - v / 144 * 66).toFixed(1);
+  const path = (m, rel) => { const s0 = rel ? 0 : 140, s1 = rel ? 140 : 0;
+    const a = m.dl ? 50 : m.a;                    // Dynamic lift: the peel point moves, drawn at 50°
+    return a > 0 ? `M${X(s0)} ${Y(m.v)} H${X(a)} V${Y(m.w)} H${X(s1)}` : `M${X(s0)} ${Y(m.v)} H${X(s1)}`; };
+  const r = tmGet(D, st, "rel"), t = tmGet(D, st, "ret");
+  let svg = `<svg class="tcurve" viewBox="0 0 220 108" role="img" aria-label="Speed over the tilt angle, ${st === "lo" ? "slow" : "fast"} stage">`;
+  for (const v of [0, 72, 144]) svg += `<line x1="30" x2="212" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--axis)" stroke-width="${v ? .6 : 1}"/><text x="26" y="${(+Y(v) + 4).toFixed(1)}" fill="var(--muted)" font-size="10" text-anchor="end">${v}</text>`;
+  for (const a of [0, 70, 140]) svg += `<text x="${X(a)}" y="102" fill="var(--muted)" font-size="10" text-anchor="middle">${a}°</text>`;
+  svg += `<path d="${path(r, 1)}" fill="none" stroke="var(--cblue)" stroke-width="2.6"${dlOn ? ' stroke-dasharray="2 4"' : ""}/>` +
+    `<path d="${path(t, 0)}" fill="none" stroke="var(--cgreen)" stroke-width="2" stroke-dasharray="7 4"/>` +
+    `<text x="212" y="10" fill="var(--cblue)" font-size="10" text-anchor="end">release${dlOn ? " (auto)" : ""} →</text>` +
+    `<text x="30" y="10" fill="var(--cgreen)" font-size="10">← return</text><text x="0" y="10" fill="var(--muted)" font-size="9">°/s</text>`;
+  return svg + `</svg>`;
+}
+function tStageHtml(st, dlOn) {
+  let h = "";
+  for (const mv of ["rel", "ret"]) {
+    const m = tmGet(TL.d, st, mv), [nm, route] = TMV_NAME[mv], lb = `${st === "lo" ? "Slow" : "Fast"} stage ${nm.split(" ")[0].toLowerCase()}`;
+    h += `<div class="tmv"><div class="tmv-h"><b>${nm}</b><span>${route}</span></div>` +
+      (m.dl ? `<div class="tmv-r"><span>Start</span>${tStepper(`${st},${mv},v`, `${m.v} °/s`, `${lb} start speed (Dynamic lift)`)}</div>` +
+        `<div class="tmv-r"><span>After the peel</span>${tStepper(`${st},${mv},w`, `${m.w} °/s`, `${lb} speed after the peel (Dynamic lift)`)}</div>` +
+        `<div class="sub" style="margin-top: 4px">Dynamic lift is on: it lowers the start speed as needed and switches after the peel</div>` :
+      `<div class="tmv-r"><span>Speed</span>${tStepper(`${st},${mv},v`, `${m.v} °/s`, `${lb} speed`)}</div>` +
+      `<div class="tmv-r"><span title="Speed change at this tilt angle">Change at</span>${tStepper(`${st},${mv},a`, m.a > 0 ? `${m.a}°` : "off", `${lb} speed change angle`)}</div>` +
+      (m.a > 0 ? `<div class="tmv-r"><span>then</span>${tStepper(`${st},${mv},w`, `${m.w} °/s`, `${lb} speed after the change`)}</div>` : "")) + `</div>`;
+  }
+  return h + tCurve(st, dlOn);
 }
 // one dial: D[ia] stage angle, D[i1] / D[i2] stage 1 / 2 speed; attr = the pills' data-* name
 function dialSvg(D, ia, i1, i2, ret, blk, attr, auto, bigArrow = false) {
@@ -3691,10 +3751,11 @@ function tiltRender() {
   $("tcon").checked = !!T.cust;
   $("tcnote").textContent = T.cust ? "· on: the values below are used" : dlOn ? "· off, but Dynamic lift is on: the values below are used" : "· off: the stock speeds are used";
   $("tN").textContent = D[0];
-  card.querySelectorAll(".dtag").forEach(e => e.textContent = e.dataset.n === "lo" ? `N < ${D[0]}` : `N ≥ ${D[0]}`);
-  for (const k of Object.keys(TDIAL)) {
-    const html = tmPanel(k);
-    if (TL.html[k] !== html) { $("dial-" + k).innerHTML = html; TL.html[k] = html; }
+  $("tsr-lo").textContent = D[0] > 0 ? `layers 1–${D[0]}` : "not used (fast from layer 1)";
+  $("tsr-hi").textContent = `from layer ${D[0] + 1}`;
+  for (const st of ["lo", "hi"]) {
+    const html = tStageHtml(st, dlOn);
+    if (TL.html[st] !== html) { $("tst-" + st).innerHTML = html; TL.html[st] = html; }
   }
   tFit();
   const two = [5, 6, 11, 12].some(i => D[i] > 0), SLo = L.slow;
@@ -3704,6 +3765,7 @@ function tiltRender() {
   $("tapply").disabled = TL.busy || !TL.dirty || TL.sent || (two && !fix);
   $("tstock").disabled = TL.busy;
   $("treload").disabled = TL.busy || !TL.dirty;
+  tpRender(now);
   slowRender(fix);
   $("tres").textContent = two && !fix ? "A stage angle needs the two-stage fix (not installed yet)" :
     T.pend ? "Waiting for the next wait after retract…" :
@@ -3713,7 +3775,7 @@ function tiltRender() {
 }
 // All six dials use the live card's compact 246 x 136 px coordinate system.
 function tFit() {
-  for (const k of [...Object.keys(TDIAL), "sr", "st"]) {
+  for (const k of ["sr", "st"]) {
     const b = $("dial-" + k), w = b.parentElement.clientWidth - 12;
     const z = w > 0 ? Math.min(1, w / 246) : 1;
     if (b.style.zoom !== String(z)) b.style.zoom = z;
@@ -3727,10 +3789,94 @@ $("slsetcard").addEventListener("click", e => {
 $("tiltcard").addEventListener("click", e => {
   const s = e.target.closest("button[data-s]");
   if (s && !s.disabled && SW.d) return sStep(+s.dataset.s, +s.dataset.d);
+  const m = e.target.closest("button[data-tm]");
+  if (m && !m.disabled && TL.d) { const [st, mv, f] = m.dataset.tm.split(","); return tmStep(st, mv, f, +m.dataset.d); }
   const b = e.target.closest("button[data-f]");
   if (!b || b.disabled || !TL.d) return;
   tStep(+b.dataset.f, +b.dataset.d);
 });
+
+// ---------- tilt profiles: sglog/tiltprofiles/<name>.txt, lines "n N" and "slow|fast release|return FIRST ANGLE THEN" (the raw
+// values: I200 C F D / A E B, after N R Y T / S X P);
+// saved by sgwebd /api/tiltprof. Choosing one fills the card, Apply sends it ("tilt ..."); the profile whose values the
+// printer uses is marked. Room for later: more lines per move (a speed curve or a speed / force rule) ----------
+const TPDIR = SGLOG + "tiltprofiles/";
+const TP = {list: [], sel: "", busy: false};
+const TP_NAME = /^[A-Za-z0-9_.-]([A-Za-z0-9 _.-]{0,30}[A-Za-z0-9_.-])?$/;
+function tpText(D) {
+  const ln = ["n " + D[0]];
+  for (const [st, sn] of [["lo", "slow"], ["hi", "fast"]])
+    for (const [mv, mn] of [["rel", "release"], ["ret", "return"]]) { const [i1, ia, i2] = TMV[st][mv]; ln.push(`${sn} ${mn} ${D[i1]} ${D[ia]} ${D[i2]}`); }
+  return ln.join("\n");
+}
+function tpParse(t) {
+  const D = new Array(13).fill(0), seen = new Set(), ST = {slow: "lo", fast: "hi"}, MV = {release: "rel", "return": "ret"};
+  for (const l of t.split("\n")) {
+    const p = l.trim().split(/\s+/);
+    if (!p[0] || p[0][0] === "#") continue;
+    if (p[0] === "n" && p.length === 2 && isFinite(p[1])) { D[0] = +p[1]; seen.add("n"); continue; }
+    if (p.length !== 5 || !ST[p[0]] || !MV[p[1]] || !p.slice(2).every(isFinite)) return null;
+    const [i1, ia, i2] = TMV[ST[p[0]]][MV[p[1]]], v = +p[2], a = +p[3], w = +p[4];
+    D[ia] = a; D[i1] = v; D[i2] = w; seen.add(p[0] + p[1]);
+  }
+  return seen.size === 5 ? tNorm(D) : null;
+}
+async function loadTiltProfiles() {
+  const list = []; let items = [];
+  try { items = await listDir(TPDIR); } catch (e) { items = []; }            // no folder before the first save
+  for (const f of items) {
+    if (f.size < 0 || !/\.txt$/i.test(f.name) || f.name.startsWith(".")) continue;
+    try { const r = await fetch(TPDIR + encodeURIComponent(f.name) + "?m=" + f.mtime, {cache: "no-store"});
+      if (r.ok) { const D = tpParse(await r.text()); if (D) list.push({name: f.name.slice(0, -4), d: D}); } } catch (e) {}
+  }
+  TP.list = list.sort((a, b) => a.name.localeCompare(b.name));
+  if (TP.sel && !TP.list.some(p => p.name === TP.sel)) TP.sel = "";
+  TP.html = ""; tiltRender();
+}
+function tpRender(now) {
+  const T = L && L.tilt, live = now ? tpText(now) : "", act = TP.list.find(p => tpText(p.d) === live);
+  const opts = `<option value="">${TP.list.length ? "Choose a profile…" : "No saved profiles yet"}</option>` +
+    TP.list.map(p => `<option value="${esc(p.name)}">${esc(p.name)}${act === p ? "  ✓ on the printer" : ""}</option>`).join("");
+  if (TP.html !== opts) { $("tpsel").innerHTML = opts; TP.html = opts; }
+  if ($("tpsel").value !== TP.sel) $("tpsel").value = TP.sel;
+  $("tpsel").disabled = TP.busy;
+  $("tpdel").disabled = TP.busy || !TP.sel;
+  $("tpsave").disabled = TP.busy || !TL.d;
+  $("tpinfo").textContent = (act ? `On the printer: profile ${act.name}` : "On the printer: values of no saved profile") +
+    (T && !T.cust ? " (custom speeds are off)" : "") +
+    (TL.dirty && TL.d && tpText(TL.d) !== live ? " · the card shows other values: Apply to use them" : "");
+}
+async function tpDo(fn) {
+  TP.busy = true; tiltRender();
+  try { await fn(); } catch (e) { toast("Tilt profile: " + e.message, true); }
+  TP.busy = false; tiltRender();
+}
+$("tpsel").addEventListener("change", () => {
+  const p = TP.list.find(x => x.name === $("tpsel").value);
+  TP.sel = p ? p.name : "";
+  if (!p) return tiltRender();
+  const now = tiltNow();
+  TL.d = p.d.slice(); TL.sent = false; TL.dirty = !now || tpText(now) !== tpText(p.d);
+  $("tpname").value = p.name;
+  tiltRender();
+  toast(TL.dirty ? `Profile ${p.name} loaded: press Apply to use it` : `Profile ${p.name} is what the printer uses`);
+});
+$("tpsave").addEventListener("click", () => tpDo(async () => {
+  const name = $("tpname").value.trim();
+  if (!TP_NAME.test(name) || name.toLowerCase() === "standard") throw new Error("name: 1-32 letters, digits, space . _ - (not at the start or end)");
+  if (TP.list.some(p => p.name === name) && name !== TP.sel &&
+      !await ask({title: "Overwrite the profile?", body: `A tilt profile named <b>${esc(name)}</b> exists. Replace it?`, ok: "Replace"})) return;
+  TL.d = tNorm(TL.d);
+  await helper("/api/tiltprof", name + "\n" + tpText(TL.d));
+  TP.sel = name; toast("Tilt profile saved: " + name + (TL.dirty ? " (press Apply to use it)" : ""));
+  await loadTiltProfiles();
+}));
+$("tpdel").addEventListener("click", () => tpDo(async () => {
+  const n = TP.sel; if (!n) return;
+  if (!await ask({title: "Delete the tilt profile?", body: `<b>${esc(n)}</b> will be deleted from the printer. The printer keeps its current speeds.`, ok: "Delete"})) return;
+  await helper("/api/tiltprofdel", n); toast("Tilt profile deleted: " + n);
+  TP.sel = ""; await loadTiltProfiles();
+}));
 
 // ---------- Dynamic lift (sgtilt.c / sgdl.c): "dynlift ON LIMIT LOWER SLOWER FASTER" | "dynlift reset" ----------
 const DLS = {d: null, dirty: false, busy: false, html: "", open: false};
@@ -5506,7 +5652,7 @@ async function loadFiles() {
     // unknown, but the server lists a store in directory order (oldest first), so those files go first,
     // latest added on top, then the dated ones by time.
     files = all.sort((a, b) => (dated(a) !== dated(b)) ? (dated(a) ? 1 : -1) : dated(a) ? b.mtime - a.mtime : b.ord - a.ord);
-    await loadSlow(); await loadProfiles(); loadResins(); renderFiles(); renderHistory();
+    await loadSlow(); await loadProfiles(); loadResins(); loadTiltProfiles(); renderFiles(); renderHistory();
   } catch (e) { $("finfo").textContent = "Could not read the file list: " + e.message; }
 }
 
