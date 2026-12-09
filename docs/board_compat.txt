@@ -61,3 +61,18 @@ Key findings compared to the original baseline above:
 - Build-time target detection (tools/targets.py) enforces a 5-field match (chitu SHA-256, stock MD5, stock
   size, cbd_board_name, #upgrade_bin_version) and writes /customer/mod/TARGET for stock_restore.sh.
 - See docs/port_12k.txt and docs/stock_checksums.txt for full technical details and hashes.
+
+16K REV A V1.5.9 vs 16K REV B V1.5.7B: THE APP (chitu), compared 2026-12-09 (binary compare of the two stock files + strings)
+- Same file size (2,908,180 B), same ELF layout. The writable data segment (globals, .bss: 0x2d168c..) is at the SAME addresses:
+  every data address of sgaddr.h (print struct pointer, UI page, live settings, heater object, ...) is equal for both.
+- Code: identical up to 0x54fd4; Rev B inserts 0x130 bytes at 0x55150 (a power-off detection routine: strings
+  "enter power_off_detect_routine", "power_detect = %d"), so code and read-only data after it sit at Rev A + 0x130.
+  Start-up code 0x188ac..0x18a5c differs by 4 bytes (+4); the end of the text segment by +0x198 (more strings).
+  Matched functions: 4863 of 4885; besides the power-detect code only one start-up function changed size (+4 B).
+- Other strings: model "ELEGOO Saturn 4 Ultra 16K V2" (Rev A "... 16K"), version V1.5.7B, board zhinengpai-3dbs009s.
+- No other logic difference in the app: the Rev B UV path (FPGA, hw_id 4) is chosen at run time, not by different code.
+- Consequence for the single source tree: Rev B = Rev A addresses with data +0, code/rodata >= 0x55150 +0x130, 0x188ac.. +4,
+  the CPU-patch stub at the end of text +0x198. sgaddr.h's Rev B table follows exactly this rule (checked define by define), and
+  tools/analysis/check_addrs.py passes 250/250 code words against the stock V1.5.7B app. New patch points for Rev B can be derived
+  from Rev A with this rule and must then be confirmed by their code words.
+- Live check of the owner's Rev B (2026-12-09): docs/stock_checksums.txt.

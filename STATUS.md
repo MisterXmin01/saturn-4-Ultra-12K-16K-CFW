@@ -20,7 +20,7 @@
 - **12K (`HAS_HEATER=0`):** Dashboard still shows unused vat heater cards.
 
 ## Next Steps
-0. **Next CFW step (owner, 16K Rev B):** continuous heater, touchscreen profile picker, release curves, force-limited release, builder: [`docs/cfw_next_plan.txt`](docs/cfw_next_plan.txt). Step 0a/0b done 2026-12-09 (printer 16K Rev B, mod V1.10: env/kernel/rootfs stock, stock V1.5.7B in work/s4u16k_revB, `docs/stock_checksums.txt`). Next: 0c heater noise test (owner's go).
+0. **Next CFW step (owner, 16K Rev B):** continuous heater, touchscreen profile picker, release curves, force-limited release, builder: [`docs/cfw_next_plan.txt`](docs/cfw_next_plan.txt). Step 0a/0b done 2026-12-09 (printer 16K Rev B, mod V1.10: env/kernel/rootfs stock, stock V1.5.7B in work/s4u16k_v157B, `docs/stock_checksums.txt`). Next: 0c heater noise test (owner's go).
 1. **Dynamic Tilt Telemetry & Live Verification:** Optional per-layer stop-reason tags (`shortened`, `gate`, `base`, `full`, `slow`, `obs`) + CSV fields, and live print verification/tuning on 12K Rev B (`V1.5.4B`) for single-object center and multi-part plates.
 2. **12K Dashboard Cleanup:** Hide unused vat heater cards when `HAS_HEATER=0`.
 3. **New dashboard parts on a printer:** live on the owner's 16K Rev B (2026-12-08, patched onto its V1.10 index.html / sgwebd.tcl, backup in sglog/live_backup_20261208/): opt-in, diag (all topics), terminal verified under Jim on a test port, print report verified on a real job log. Open: saved-file layout of `axis_params` / `rotate_param` (MALL keys), gauge installer (no images in a V1.10 build). Camera finding on that printer: uvcvideo loaded but no UVC device on USB (only hub + Wi-Fi), RTSP PLAY gives 0 packets; software ruled out.
