@@ -1,6 +1,6 @@
 # Project Status (`saturn-4-Ultra-12K-16K-CFW`)
 
-**Branch:** `main` | **Mod version:** `RELEASE V1.11` | **Test printer:** 12K Rev B (`s4u12k_revB`, `V1.5.4B`, `HAS_HEATER=0`, FPGA UV `hw_id=4`)
+**Branch:** `dashboard-optin-diag-report` (work; `main` = release) | **New PC:** [`docs/NEW_DEVICE.md`](docs/NEW_DEVICE.md) | **Mod version:** `RELEASE V1.11` | **Test printer:** 12K Rev B (`s4u12k_revB`, `V1.5.4B`, `HAS_HEATER=0`, FPGA UV `hw_id=4`)
 **Project plan:** [`openspec/project-plan.md`](openspec/project-plan.md) *(sole high-level plan; do not create OpenSpec change folders)*
 
 ## Supported Targets (4/4 Complete)
@@ -23,5 +23,5 @@
 1. **Dynamic Tilt Telemetry & Live Verification:** Optional per-layer stop-reason tags (`shortened`, `gate`, `base`, `full`, `slow`, `obs`) + CSV fields, and live print verification/tuning on 12K Rev B (`V1.5.4B`) for single-object center and multi-part plates.
 2. **12K Dashboard Cleanup:** Hide unused vat heater cards when `HAS_HEATER=0`.
 3. **New dashboard parts on a printer:** live on the owner's 16K Rev B (2026-12-08, patched onto its V1.10 index.html / sgwebd.tcl, backup in sglog/live_backup_20261208/): opt-in, diag (all topics), terminal verified under Jim on a test port, print report verified on a real job log. Open: saved-file layout of `axis_params` / `rotate_param` (MALL keys), gauge installer (no images in a V1.10 build). Camera finding on that printer: uvcvideo loaded but no UVC device on USB (only hub + Wi-Fi), RTSP PLAY gives 0 packets.
-4. **16K gauge at 40 Hz:** board patch + probe/revert images built (`tools/gauge_fw.py`, notes in `docs/strain_gauge_board_fw.txt` "40 Hz PATCH"), NOT flashed. Next: owner's go for step 1 (probe image) on the 16K Rev B; stage 2 in libsgtap = shorten chitu's partial-frame usleep (Rev B RA `0x7ea68`) for >= 40/s, runtime NRISE 4 and gauge sync off when the gauge is fast.
+4. **16K gauge at 40 Hz:** board patch + probe/revert images built (`tools/gauge_fw.py`, notes in `docs/strain_gauge_board_fw.txt` "40 Hz PATCH"), NOT flashed. Next: owner's go for step 1 (probe image) on the 16K Rev B; stage 2 in libsgtap = shorten chitu's partial-frame usleep (Rev B RA `0x7ea68`) for >= 40/s, runtime NRISE 4 and gauge sync off when the gauge is fast. 80/120 readings/s: design only (640 Hz + IIR K=3 on the board, libsgtap paces chitu's poll loop), end of the same note.
 5. **Dynamic Retract (force-limited tilt release):** design only, see [`docs/dynamic_retract.txt`](docs/dynamic_retract.txt). Read-only RE first (is-idle op / move timeout, stock ramp registers, hold current), then `sgfl.c` + host test, VMAX arbiter in `sgtilt.c`, observe mode on 12K Rev B.

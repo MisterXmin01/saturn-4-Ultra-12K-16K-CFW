@@ -98,3 +98,53 @@ PROCEDURE (only with the owner's go; one step per power cycle, a FULL power cycl
 2. Install 2_40hz the same way; power cycle. Check: readings/s (live.json / CSV counts), "read data:%d" every 5 s, no "read timeout",
    chitu CPU / RAM, then a dry run: calibrate, probe, level (LEVELS.csv Z zero vs before), foreign-matter guard, a few layers.
 3. Revert at any time: install 3_revert, power cycle (and put the stock file back afterwards if wanted).
+
+80 / 120 READINGS PER SECOND (design 2026-12-08, nothing built or flashed; needs the 40 Hz steps above first)
+==========================================================================================================
+Short answer: 80/s is realistic, 120/s is realistic on the link and in chitu, but only with the ADC at 640 Hz plus a filter on the board
+and libsgtap pacing chitu's poll loop. Neither the board at 40 Hz nor chitu's stock 30 ms of sleeps can get there.
+WHERE THE LIMITS ARE
+- ADC: the CS1237 has only 10 / 40 / 640 / 1280 Hz. 40 Hz gives at most 40 new values/s; 80-120/s needs 640 Hz (config 0x2C).
+  640 Hz alone is ~8x the 10 Hz noise (~2.8 g rms, ESTIMATE from the noise-vs-rate figures above): it needs a filter on the board.
+- Link: request 4 bytes + answer 9 bytes at 115200 = ~1.2 ms on the wire (+ board answer delay): ~3 ms per reading with a 1 ms
+  partial-frame sleep -> ceiling ~300/s. Not the bottleneck.
+- Kernel: the 16K kernel (Rev B V1.5.7B) has high-resolution timers (strings "highres=", "hrtimer: interrupt took %llu ns"):
+  1 ms sleeps are real, not 10 ms jiffies.
+- chitu: the three usleep(10 ms) calls of the poll loop. Rev B (V1.5.7B) call sites, all "movw r0, #0x2710; bl usleep@plt 0x18598",
+  checked: return address 0x7ea68 (partial frame, read again), 0x7eb54 (after a valid frame), 0x80e88 (thread, before the next
+  request 0x7e904). These are the only usleep calls in 0x7e904 / 0x80d68. Rev A V1.5.9: same structure, addresses still to find.
+BOARD SIDE: 640 Hz + IIR FILTER (assembled and disassembled with capstone, fits the 40 Hz patch's space; image size unchanged)
+- Same idea as the 40 Hz sampler (read only when PA6 = DRDY is low, never block; Read/WriteConfig 'PA6 = output' NOPed as in 2_40hz),
+  plus: latest += (v - latest) >> K. The old ReadSample 0x08004ab8 (20 bytes, its only caller was the stock sampler) becomes the filter:
+    0x08004ab8 POST (r0 = sample, r4 = 0x200000d0): push {lr}; ldr r3,[r4]; subs r0,r0,r3; asrs r0,r0,#K; adds r0,r0,r3; str r0,[r4];
+               bl GetTick; str r0,[r4,#0xc]; pop {pc}                                              (20 / 20 bytes)
+    0x08004ae0 sampler: as 2_40hz but WriteConfig(0x2C), resync after 20 ms without a sample, read tail = bl Read; bl POST; bl SetInput
+                                                                                                    (52 / 56 bytes + literal)
+  K = 3: POST 00b52368c01ac010c018206000f0bcffe06000bd
+         sampler 10b50d4c00f0acffe368c01a142803d92c20fff74fff06e0a020c005402100f087fe002805d1fff7d5fefff7d5fffff791fe10bdc046c046
+  (K = 2: the asrs is 8010 instead of c010. K = 0 is NOT "asrs #0" (that encodes #32): a raw image needs a NOP there.)
+- Filter figures (white noise; noise relative to stock 10 Hz, ESTIMATE; delay = DC group delay):
+    K = 2: noise x3.0 (~1.1 g), -3 dB ~29 Hz, delay ~5 ms
+    K = 3: noise x2.1 (~0.7 g, like native 40 Hz), -3 dB ~14 Hz, delay ~11 ms   <- proposed
+    K = 4: noise x1.4 (~0.5 g), -3 dB ~7 Hz, delay ~23 ms
+  Native 40 Hz: value age 0-25 ms + the ADC's own filter -> ~25 ms on average. K = 3 halves that latency at the same noise and gives a new
+  value every 1.6 ms. Polls faster than ~2x the bandwidth add timing resolution (where the peak is), not new information.
+  Truncation bias of asrs: < 2^K counts (< 0.1 g), constant, removed by tare.
+- Risks: a Read that starts late in the 1.56 ms conversion window can overlap the next update (corrupt bits). Read = 45 clock pulses of
+  ~12 NOPs each (est. 0.1-0.3 ms) and the main loop only adds the UART handler, so it is probably rare; the filter would hide it
+  (a glitch moves the value by 1/8 of its size): measure once with a raw (K = 0, NOP) image, compare with chitu's spike filter
+  (|delta| > 200000). The board's clock speed and the main-loop period are not known.
+CHITU SIDE: libsgtap paces the poll loop (sgsys.c already wraps usleep by return address)
+- 0x7ea68 -> 1 ms; 0x7eb54 -> 0; 0x80e88 -> max(0, period - time since the last request), period = 1 s / rate (80/s 12.5 ms,
+  120/s 8.3 ms). Signature words at each call site; kill switch file; setting "gauge rate" (0 = stock 10 ms sleeps).
+- Rate-dependent things in chitu (from the 40 Hz section): recorder P+0x380 2 x 1024 records = 8.5 s at 120/s (bounded, the peel peak
+  comes early in the lift; the exposure slot is cut); typed message 0xf1 per reading = 120 msgs/s on the app's bus (watch CPU / RAM);
+  stuck counter > 41 repeats = 0.35 s at 120/s (only a stalled board repeats: earlier detection, no false trips with a noisy value);
+  probe / level stop sooner (compare LEVELS.csv Z zero).
+  Safer variant: the high rate only during the lift (libsgtap knows the phase), 40/s otherwise.
+- libsgtap stage 2: LIVE_N (sgweb.c, 20 readings = 0.17 s at 120/s) and the CSV row rate must become time based / decimated, GSYNC off,
+  16K DL_NRISE as in the 40 Hz section.
+STEPS (each only with the owner's go)
+1. 1_probe and 2_40hz as above (bootloader rule, chitu at ~32-45/s).  2. libsgtap pacing at 40 Hz (no board change): measured
+   readings/s, CPU.  3. Board image 640 Hz + K = 3 (next header version, plus a new revert image above it); then pacing 80/s,
+   then 120/s, each with a dry run (calibrate, probe, level, a few layers) and the print report's peak force vs before.
