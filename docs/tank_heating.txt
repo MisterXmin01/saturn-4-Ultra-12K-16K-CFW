@@ -61,7 +61,8 @@ DASHBOARD (8.9, mods/src/sgtap/sgheat.c): libsgtap runs inside chitu, so it does
 the touch screen does: write the live fields, then call the app's own savers 0x686f4/0x68728
 (correct format + CRC + mutex). Guard: 39 code words of V1.5.9 are compared first; any
 mismatch (other app version) or /customer/mod/sgheat_disable -> heating off, "heat": null.
-Printer state word 0x30280c (10 = printing, live check: 3 / 10 while printing).
+UI current page 0x30280c (10 = the print page, used as "printing"; live check: 3 / 10 while printing;
+it is not the print engine state: that is P+0x2b8).
 
 LIVE CHECK 2026-10-19 (read-only, dd of /proc/<chitu>/mem over telnet, pid 748)
 - live 0x39fbc4 and ref 0x34a7a0: 60 40 1440 30 (= max limit, print target, pre-heat max

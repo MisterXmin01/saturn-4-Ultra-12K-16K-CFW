@@ -31,3 +31,28 @@ Supported 4-target stock firmware identity matrix (verified by tools/targets.py)
    ChituUpgrade.bin md5:    aefc7970734a940e05863824bade1987
    ChituUpgrade.bin size:   86212632
    resources/chitu sha256:  c4e74ff8cb0ceb3ccdacdde03a910f0b6c349e6c67903ef93185919a237c1629
+
+---
+16K "repair" image from Elegoo (owner's download 2026-12-09, zip "16K repair firmware.zip" with the folder
+"16K机器恢复固件" = "16K machine recovery firmware"; kept in work/dl/repair16k/, never committed)
+   zip md5:                 2b8b43506e8879643807f7d90dad4a56
+   ChituUpgrade.bin md5:    ca8acd2970a444b73afe25c723f601e6   (size 79966232, file date 2025-10-24)
+   #upgrade_bin_version:    V1.5.1recover   cbd_board_name: zhinengpai-3dbs009 (= the REV A board name)
+   resources/chitu sha256:  beaa5ba158e67d464266edd58a904f0ba40a734d1cd8e054ecdd6bcab2f7339b
+   Same IPL / IPL_CUST / CIS chunks as V1.5.9; older U-Boot (0x3d078 bytes) and kernel (built 2025-10-24,
+   bootcmd reads 0x1fc310 bytes). The script erases the WHOLE UBI area (nand erase.part UBI, all five
+   volumes recreated, parameter volume empty) and rewrites IPL, U-Boot, kernel and the U-Boot board variables.
+   => A full factory reset for a Rev A board. Not one of the 4 targets; on a Rev B (3dbs009s) it would set the
+      Rev A board name and Rev A app (UV PWM routing differs, docs/board_compat.txt): do not use it on Rev B.
+   Useful as a read-only reference for tools/compare_live.py (unpacked in work/s4u16k_rec151).
+
+---
+Elegoo website image the owner took for a 16K reset (2026-12-09; kept in work/dl/elegoo_v116/, never committed)
+   ChituUpgrade.bin md5:    46a953cb78a875a90ad846d2d2eb5aff   (size 83005464)
+   #upgrade_bin_version:    V1.1.6   (no cbd_board_name line in its script)
+   resources/chitu sha256:  d52356ea28852af863ffa8c831ec009c0c9a25de55c6f1bb21ead17d3555a30e
+   It is a Saturn 4 Ultra **12K** image: chitu names "ELEGOO SATURN 4 Ultra" and board zhinengpai-3ds006 (12K Rev A),
+   reads the gauge via cs1237 (12K), no 16K gauge-board firmware in /customer/resources, no "16K" string.
+   U-Boot 2015.01 of Jun 13 2024 (has usbstar/sdstar); same CIS / IPL / IPL_CUST as V1.5.9; different UBI split
+   (miservice 0xA00000, customer 0x2800000); erases the whole UBI area like every full image.
+   => NOT for a 16K (Rev A or Rev B). Unpacked in work/elegoo_v116 as a reference only.

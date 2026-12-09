@@ -32,7 +32,7 @@ static volatile uint32_t h_dev_none;   /* 12K: no heater object; never dereferen
 #define H_DEV      ((uintptr_t)&h_dev_none)
 #define H_SETSTATE ((uintptr_t)0)
 #endif
-#define H_PSTATE   SG_PSTATE   /* printer state, 10 = printing */
+#define H_PSTATE   SG_PSTATE   /* UI current page, 10 = print page ("printing") */
 #define H_UI       SG_UI       /* live ui params: +0x14 heat during print, +0x15 pre-heat (RAM) */
 #define H_MACH     SG_MACH     /* live machine params: +0x194 vat limit, +0x198 print target,
                                   +0x1a0 pre-heat target (int32, C) */

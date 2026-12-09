@@ -49,7 +49,7 @@
 #define SG_TR_CUR       0x2f2a98u
 #define SG_TR_FLAG      0x2d73c9u
 #define SG_PPTR         0x2e04d8u       /* print object 0x2dffc0 + 0x518 -> print struct P */
-#define SG_PSTATE       0x2f7434u       /* printer state word (10 = printing) */
+#define SG_PSTATE       0x2f7434u       /* UI current page (10 = print page = "printing"); not the print engine state */
 #define SG_MACH         0x394550u       /* live machine settings */
 #define SG_UI           0x394930u       /* live UI settings */
 #define SG_UI_EMODE     0xa68u          /* UI + this: -1 = exposure ends on P+SG_PO_EXPO */

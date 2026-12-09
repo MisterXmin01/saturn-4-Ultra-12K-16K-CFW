@@ -11,7 +11,7 @@
  * UI loop sleep (step 8.22): tools/patch_cpu.py (8.21) routes chitu's main loop (UI update +
  * lv_timer_handler, 0x188ac..0x188b4) through a stub at 0x2c14b4: movw r0, #us; bl usleep;
  * b 0x188ac. Our usleep below sees that call by its return address (U_RET) and sleeps the
- * dashboard's value instead: one value while printing (printer state 10), one when idle.
+ * dashboard's value instead: one value while printing (UI page 10, the print page), one when idle.
  * Nothing in the app is written; with libsgtap off the stub's own value applies. Only if the
  * stub's words are the patch's (else pass-through). Settings <csvdir>/UISLEEP "IDLE PRINT" (ms,
  * 5-500, default 50 200), command "uisleep IDLE PRINT"; live.json sys.ui {ok,idle,print,cur}.
