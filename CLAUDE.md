@@ -12,10 +12,12 @@ service (`sgwebd.tcl`, Jim Tcl), shell hooks, and the Python/bash tools that unp
 pack the update image.
 
 ## Hard constraints (never break these)
-1. **Only the `customer` UBI volume is modified.** Never modify or rewrite CIS, IPL, IPL_CUST,
-   U-Boot, the partition layout or the U-Boot environment layout; keep kernel and rootfs stock
-   (the kernel size is hard-coded in `bootcmd`). `tools/pack.py` refuses to replace those chunks;
-   do not weaken that.
+1. **Only the `customer` UBI volume is modified by default.** Never modify or rewrite CIS, IPL,
+   IPL_CUST, U-Boot, the partition layout or the U-Boot environment; `tools/pack.py` and the
+   Windows builder refuse those; do not weaken that. Kernel and rootfs stay stock unless the user
+   opts in (owner decision 2026-12-09): `pack.py --allow-system` / the builder's "system partitions"
+   checkbox. Then a kernel must be a valid uImage no larger than the stock one (`bootcmd` reads a
+   fixed length) and RECOVERY keeps the stock kernel; recovery stays the stock USB stick.
 2. **The only way into the printer and the only recovery is the USB firmware update.** Never
    suggest opening the printer, UART, JTAG or NAND dumps.
 3. **The printer does not verify update data** (U-Boot `crccheck` is a no-op): always compare the

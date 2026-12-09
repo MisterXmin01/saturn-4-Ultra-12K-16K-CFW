@@ -324,12 +324,50 @@ class CFWBuilderApp(ctk.CTk):
         self.pbar.set(0.0)
         self.pbar.pack(fill="x", padx=16, pady=(0, 14))
 
+        # ---------- Advanced: local "next step" build + opt-in system partitions ----------
+        adv = ctk.CTkFrame(c2, fg_color="transparent")
+        adv.pack(fill="x", padx=16, pady=(0, 12))
+        self._adv_paths: dict[str, str | None] = {"customer": None, "kernel": None, "rootfs": None}
+        self._adv_labels: dict[str, ctk.CTkLabel] = {}
+        self.var_system = ctk.BooleanVar(value=False)
+
+        def file_row(key: str, title: str, types):
+            row = ctk.CTkFrame(adv, fg_color="transparent")
+            row.pack(fill="x", pady=(2, 0))
+            btn = self._pill_btn(row, title, lambda: self._on_pick_part(key, types), kind="secondary")
+            btn.pack(side="left")
+            clr = self._pill_btn(row, "Clear", lambda: self._on_pick_part(key, None), kind="secondary")
+            clr.pack(side="left", padx=(6, 0))
+            lbl = ctk.CTkLabel(row, text="(not set)", text_color=MUTED,
+                               font=ctk.CTkFont(family="Segoe UI", size=11), anchor="w")
+            lbl.pack(side="left", padx=(10, 0))
+            self._adv_labels[key] = lbl
+            return btn, clr
+
+        ctk.CTkLabel(
+            adv,
+            text="Advanced: build the next step from your own files (leave empty for the release build).",
+            text_color=MUTED, font=ctk.CTkFont(family="Segoe UI", size=12), anchor="w",
+        ).pack(fill="x")
+        file_row("customer", "Own customer.ubifs...", [("UBIFS image", "*.ubifs *.bin"), ("All files", "*.*")])
+        self.chk_system = ctk.CTkCheckBox(
+            adv,
+            text="Also write system partitions (kernel / rootfs) - advanced, outside the customer volume",
+            variable=self.var_system, command=self._on_toggle_system,
+        )
+        self.chk_system.pack(fill="x", pady=(6, 0))
+        self._sys_btns = []
+        self._sys_btns += file_row("kernel", "Kernel uImage...", [("uImage", "*.bin *.img uImage*"), ("All files", "*.*")])
+        self._sys_btns += file_row("rootfs", "rootfs.ubifs...", [("UBIFS image", "*.ubifs *.bin"), ("All files", "*.*")])
+        self._on_toggle_system()
+
         # ---------- Card 3: Output & Safe FAT32 USB Copy ----------
         c3 = self._make_card(wrap, "3. Save or Flash to FAT32 USB Stick (MD5 Verified)")
 
         self.lbl_out = ctk.CTkLabel(
             c3,
-            text="Build a CFW image first. Only the customer volume is modified (bootloader, kernel & rootfs stay stock).",
+            text="Build a CFW image first. Only the customer volume is modified (bootloader, kernel & rootfs stay stock) "
+                 "unless you opt in to system partitions under Advanced; bootloader, layout and U-Boot settings are never written.",
             text_color=MUTED,
             font=ctk.CTkFont(family="Segoe UI", size=12),
             anchor="w",
@@ -471,10 +509,19 @@ class CFWBuilderApp(ctk.CTk):
             self.dot_patches.configure(text_color=GREEN)
             self._log(f"Loaded patch manifest ({tag}, built {self._manifest.get('built_utc', '')}): {names}")
         except Exception as e:
-            self.badge_release.configure(text="No patches bundled", fg_color=ERR_BG, text_color=BAD)
-            self.dot_patches.configure(text_color=BAD)
-            self._log(f"ERROR loading patches: {e}")
-            messagebox.showerror(APP_TITLE, f"Could not load CFW patch manifest:\n{e}", parent=self)
+            try:
+                self._manifest, self._patches_dir = core.local_manifest(), patches_dir or ""
+            except Exception as e2:  # targets.py missing too
+                self._manifest = None
+                self.badge_release.configure(text="No patches bundled", fg_color=ERR_BG, text_color=BAD)
+                self.dot_patches.configure(text_color=BAD)
+                self._log(f"ERROR loading patches: {e}; local targets: {e2}")
+                messagebox.showerror(APP_TITLE, f"Could not load CFW patch manifest:\n{e}", parent=self)
+                return
+            self.badge_release.configure(text="Local build mode", fg_color=ERR_BG, text_color=MUTED)
+            self.dot_patches.configure(text_color=MUTED)
+            self._log(f"No release patches ({e}).")
+            self._log("Local build mode: choose your own customer.ubifs under Advanced to build.")
 
     def _poll_queue(self) -> None:
         try:
@@ -902,9 +949,50 @@ class CFWBuilderApp(ctk.CTk):
         base = dl if os.path.isdir(dl) else os.path.expanduser("~")
         return os.path.join(base, "Saturn4Ultra-CFW", target_id)
 
+    def _on_pick_part(self, key: str, types) -> None:
+        path = None
+        if types is not None:
+            path = filedialog.askopenfilename(parent=self, title=f"Choose {key} image", filetypes=types) or None
+            if not path:
+                return
+        self._adv_paths[key] = path
+        self._adv_labels[key].configure(
+            text=(f"{os.path.basename(path)} ({os.path.getsize(path):,} B)" if path else "(not set)"),
+            text_color=ON_TXT if path else MUTED,
+        )
+        if path:
+            self._log(f"Advanced: {key} = {path}")
+
+    def _on_toggle_system(self) -> None:
+        on = bool(self.var_system.get())
+        for b in self._sys_btns:
+            b.configure(state="normal" if on else "disabled")
+        if not on:
+            for k in ("kernel", "rootfs"):
+                self._on_pick_part(k, None)
+
+    def _confirm_system(self) -> bool:
+        parts = [k for k in ("kernel", "rootfs") if self._adv_paths.get(k)]
+        if not parts:
+            return True
+        return messagebox.askyesno(
+            APP_TITLE,
+            "You chose to replace: " + ", ".join(parts) + ".\n\n"
+            "These are outside the customer volume. The bootloader, partition layout and U-Boot "
+            "settings are never written, so a stock ChituUpgrade.bin on a USB stick still recovers "
+            "the printer (power-cycle with the stick inserted). A new kernel only goes to KERNEL; "
+            "RECOVERY keeps the stock kernel and is used automatically if the new one fails its checksum.\n\n"
+            "A rootfs or kernel that boots but does not work still needs that USB recovery.\n\nBuild it?",
+            parent=self,
+        )
+
     def _on_build(self) -> None:
         if not self._manifest:
             return
+        if not self._confirm_system():
+            return
+        adv = dict(self._adv_paths)
+        allow_system = bool(self.var_system.get())
         from_printer = self._probe is not None and self._probe.get("matched_target") is not None
         from_local = self._local_stock is not None and self._local_stock.get("matched_target") is not None
         if not (from_printer or from_local):
@@ -932,7 +1020,7 @@ class CFWBuilderApp(ctk.CTk):
                         stock_path,
                         progress_cb=lambda f, m: self._q.put(("prog", (0.2 * f, "Checking cached stock backup..."))),
                     )
-                    if h["md5"] == target["stock_md5"] and h["sha256"] == target["stock_sha256"]:
+                    if h["md5"] == target["stock_md5"] and core._sha_ok(target, "stock_sha256", h["sha256"]):
                         reuse = True
                         self._q.put(("log", "Existing stock backup verified OK — skipping download."))
 
@@ -945,7 +1033,7 @@ class CFWBuilderApp(ctk.CTk):
                         cancel_check=lambda: self._cancel_flag,
                     )
                     self._q.put(("log", f"Downloaded {dl_info['size']:,} bytes (MD5 {dl_info['md5']})."))
-                    if dl_info["md5"] != target["stock_md5"] or dl_info["sha256"] != target["stock_sha256"]:
+                    if dl_info["md5"] != target["stock_md5"] or not core._sha_ok(target, "stock_sha256", dl_info["sha256"]):
                         raise ValueError(
                             f"Downloaded stock image checksum mismatch!\n"
                             f"Expected MD5 {target['stock_md5']}, got {dl_info['md5']}.\n"
@@ -963,7 +1051,13 @@ class CFWBuilderApp(ctk.CTk):
                 target,
                 self._patches_dir,
                 progress_cb=lambda f, m: self._q.put(("prog", (base_frac + (1.0 - base_frac) * f, m))),
+                customer_path=adv["customer"],
+                kernel_path=adv["kernel"] if allow_system else None,
+                rootfs_path=adv["rootfs"] if allow_system else None,
+                allow_system=allow_system,
             )
+            if res["build"] == "custom":
+                self._q.put(("log", "Custom build: sections " + ", ".join(res["sections"])))
             web_name = target.get("webgui_update_file")
             if web_name:
                 web_src = os.path.join(self._patches_dir, web_name)

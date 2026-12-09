@@ -12,7 +12,13 @@ Usage:
                      nothing else is erased or written on the printer
 --version VER        set #upgrade_bin_version
 
-Safety: chunks that hold boot code (cis, ipl, ipl_cust, uboot) can never be replaced.
+--allow-system       also allow kernel / rootfs in --replace and --only (opt-in, needs --only).
+                     A new kernel must be a valid uImage no larger than the stock one (bootcmd reads a
+                     fixed length); it is padded to that size and RECOVERY keeps the stock kernel
+                     (bootcmd falls back to RECOVERY when the new uImage fails its CRC).
+
+Safety: chunks that hold boot code (cis, ipl, ipl_cust, uboot) can never be replaced; the
+partition layout (set_partition) and the U-Boot env (set_config) are never in an --only image.
 """
 
 import argparse
@@ -24,6 +30,8 @@ import sys
 import zlib
 
 PROTECTED = {"cis_0", "cis_1", "ipl", "ipl_cust", "uboot"}
+SYSTEM = {"kernel", "rootfs"}          # outside the customer volume: --allow-system only
+RECOVERY_RE = re.compile(r"^\s*nand (erase\.part|write\.e \S+) RECOVERY\b")
 FOOTER_MAGIC = b"12345678"
 LEB_SIZE = 126976
 SCRIPT_MAX = 4096
@@ -62,6 +70,22 @@ def replace_size_tokens(line, old_size, new_size):
     return re.sub(r"0x[0-9a-fA-F]+", sub, line)
 
 
+def check_uimage(data, max_len):
+    """Legacy uImage: magic, header CRC, data CRC, fits the stock KERNEL read size."""
+    import struct
+    if len(data) < 64:
+        sys.exit("kernel: file too small for a uImage")
+    magic, hcrc, _t, size, _l, _e, dcrc = struct.unpack_from(">IIIIIII", data, 0)
+    hdr = bytearray(data[:64])
+    hdr[4:8] = bytes(4)
+    if magic != 0x27051956 or zlib.crc32(bytes(hdr)) != hcrc:
+        sys.exit("kernel: not a valid uImage (magic / header CRC)")
+    if 64 + size > len(data) or zlib.crc32(data[64:64 + size]) != dcrc:
+        sys.exit("kernel: uImage data truncated or CRC mismatch")
+    if 64 + size > max_len:
+        sys.exit(f"kernel: uImage {64 + size:#x} bytes > stock read size {max_len:#x} (bootcmd is locked)")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("work_dir")
@@ -69,6 +93,8 @@ def main():
     ap.add_argument("--replace", action="append", default=[], metavar="NAME=FILE")
     ap.add_argument("--only", help="comma separated partition sections to keep (e.g. customer)")
     ap.add_argument("--version", help="new #upgrade_bin_version value")
+    ap.add_argument("--allow-system", action="store_true",
+                    help="opt-in: allow kernel / rootfs (never boot chain, layout or env)")
     args = ap.parse_args()
 
     manifest = json.load(open(os.path.join(args.work_dir, "manifest.json")))
@@ -85,7 +111,11 @@ def main():
             sys.exit(f"unknown chunk '{name}' (known: {', '.join(by_name)})")
         if name in PROTECTED:
             sys.exit(f"refusing to replace boot-critical chunk '{name}'")
+        if name in SYSTEM and not args.allow_system:
+            sys.exit(f"'{name}' is outside the customer volume: add --allow-system (opt-in)")
         replacements[name] = path
+    if SYSTEM & set(replacements) and not args.only:
+        sys.exit("--allow-system replacements need --only (no boot chain / layout / env sections)")
 
     payloads = {}
     for c in chunks:
@@ -93,6 +123,10 @@ def main():
         payloads[c["name"]] = open(path, "rb").read()
         if c["name"] not in replacements and hashlib.sha256(payloads[c["name"]]).hexdigest() != c["sha256"]:
             print(f"warning: {path} differs from the unpacked original", file=sys.stderr)
+        if c["name"] == "kernel" and c["name"] in replacements:
+            check_uimage(payloads["kernel"], c["payload_size"])
+            p = payloads["kernel"][:c["payload_size"]]
+            payloads["kernel"] = p + b"\xff" * (c["payload_size"] - len(p))
 
     # --- script --------------------------------------------------------------
     script = open(os.path.join(args.work_dir, "script.txt"), "rb").read().decode("ascii")
@@ -110,6 +144,8 @@ def main():
             sys.exit(f"unknown section(s) {keep - known} (known: {', '.join(sorted(known))})")
         if keep & {"cis", "set_partition", "ipl", "ipl_cust", "uboot", "set_config"}:
             sys.exit("--only must not include boot-critical or layout/env sections")
+        if keep & SYSTEM and not args.allow_system:
+            sys.exit("--only with kernel / rootfs needs --allow-system (opt-in)")
         # header (comments) + kept sections + the end-of-script line
         end_line = sections[-1][1][-1]
         new_sections = [s for s in sections if s[0] is None or s[0] in keep]
@@ -134,6 +170,8 @@ def main():
     for name, sec_lines in sections:
         sec_chunks = [c for c in used if c["section"] == name]
         new_lines = list(sec_lines)
+        if keep and name == "kernel":
+            new_lines = [l for l in new_lines if not RECOVERY_RE.match(l)]   # RECOVERY keeps stock
         for c in sec_chunks:
             new_off, new_size = layout[c["name"]]
             old_payload = c["payload_size"]

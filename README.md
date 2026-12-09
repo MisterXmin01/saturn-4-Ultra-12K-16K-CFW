@@ -99,7 +99,7 @@ The dashboard in the dark theme (default) and the light theme, during a print wi
 
 ## Safety
 
-* **Customer-volume-only:** Only the `/customer` UBI volume is replaced. Bootloader (CIS, IPL, IPL_CUST, U-Boot), partition layout, kernel, and root filesystem stay stock (`tools/pack.py` and the Windows builder refuse to touch boot-critical chunks).
+* **Customer-volume-only by default:** Only the `/customer` UBI volume is replaced. Bootloader (CIS, IPL, IPL_CUST, U-Boot), partition layout and U-Boot settings are never touched (`tools/pack.py` and the Windows builder refuse them). Kernel and root filesystem stay stock unless you opt in (`pack.py --allow-system` / the builder's *System partitions* checkbox, see `docs/BUILDING.md`); the stock USB image still recovers the printer.
 * **Never open the printer or touch UART/JTAG/NAND.** The only entry and recovery path is the official USB update. Keep your printer's original stock `ChituUpgrade.bin` backup handy on a USB stick.
 * **Never cross-flash between 12K and 16K or between Rev A and Rev B.**
 * **Always verify MD5 on the USB stick before flashing:** U-Boot's `crccheck` is a no-op, so a corrupt USB copy can break the app volume. The Windows app's **Copy to USB & Verify MD5** button checks this automatically.

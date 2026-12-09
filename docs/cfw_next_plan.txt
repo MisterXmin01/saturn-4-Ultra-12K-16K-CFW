@@ -1,0 +1,66 @@
+NEXT CFW STEP - PLAN (owner requests 2026-12-09, target: owner's 16K Rev B, s4u16k_revB V1.5.7B)
+====================================================================================================
+Owner decisions 2026-12-09: builder may opt in to kernel/rootfs (never boot chain / layout / env);
+material profile picker ON THE TOUCHSCREEN; test on the owner's 16K Rev B, owner's go for every printer
+step. Everything below lives in the customer volume (libsgtap, chitu patches, dashboard) unless noted.
+
+0. PREREQUISITES (printer, read-only, owner's go)
+  a) python tools/fetch_stock.py <ip> --check-only, then without --check-only: the printer's cached stock
+     V1.5.7B (md5 769c9b10...). Without it no Rev B image can be built (build_mod.sh unpacks the stock image).
+  b) python tools/compare_live.py <ip>: board name 3dbs009s, U-Boot env vs stock, every file vs stock.
+  c) Heater noise test (idle, no job): gauge readings 5 min pre-heat off, 5 min on (dashboard live log),
+     compare standard deviation and drift. Decides item 1's default.
+
+1. HEATER ALL THE TIME (sgheat.c)
+  Stock: heats only in the wait after the release (heater mode word +0x114 of the heater object = 2 from
+  wait start + 1 s to planned end - 1 s); the app's heater thread is the thermostat (print target, allowed
+  error, max limit 60 C, single-cycle limit P35 min). Our dynamic wait does the same (docs/dynamic_wait.txt).
+  Why stock pauses is not documented: likely clean force readings (microvolt bridge signal vs a switched
+  heater current) and/or the power budget with UV on. Not measured yet (0c).
+  Design: mode "continuous" (setting HEATMODE stock|cont|cont_np): while printing and "heating during print"
+  is on, the writer re-asserts mode 2 whenever the app set 0 (checked every 0.1 s in the wait thread),
+  so the thermostat keeps running through exposure, release and return. cont_np = pause only while a
+  force feature reads the release (dynamic tilt / force limit / dynamic wait settling window).
+  Safety unchanged: the app's thermostat, max limit, sensor-ok flag and single-cycle limit still decide;
+  we only stop the app from switching the request off. Log heater on-time per layer in the job CSV.
+  Check on the printer: UV power stays stable (exposure log, no brownout/restart), vat temp holds +-1 C.
+
+2. MATERIAL PROFILE PICKER ON THE TOUCHSCREEN
+  Base: resin profiles already exist (sgexpo.c: <csvdir>/resins/NAME.txt, layer height -> bottom/normal
+  exposure + max wait, command "resin NAME"). Extend a profile to a full set: exposure table, waits,
+  release curve (3), force limit (4), heater target + mode (1), tilt profile.
+  Touchscreen: LVGL is linked into chitu; its UI loop already runs through our usleep hook (sgsys.c, CPU
+  patch stub), i.e. we get a call in the UI thread every loop. Plan: locate the LVGL object API in chitu
+  (create button/label, set text, add event callback, current screen) for V1.5.7B; on the print-confirm
+  page add one button "Profile: <name>" that opens a list of the profiles; the choice = "resin NAME".
+  All LVGL calls only from that UI-thread hook; signature-checked like every patch; kill switch file.
+  Effort: the largest item (static RE of the UI first). Dashboard picker stays as the fallback.
+
+3. CUSTOM RELEASE CURVES (sgtilt.c)
+  The release (tilt 0 -> 140 deg) is already driven live: tilt_thread polls XACTUAL every 4 ms and writes
+  VMAX mid-move (TMC5130 ramp chip applies it at once with its AMAX/DMAX ramp).
+  Design: a curve = up to 8 points (angle deg, speed deg/s), linear in between, speeds 10..144 like the
+  tilt profile; separate curves for bottom and normal layers; stored per profile (2). The stage-2 fix and
+  the slow-layer list keep working (curve replaces stage speeds when set). Host test like sgpeeltest.c.
+  Z lift: the app's own axis_move; its step generator is not RE'd, so Z gets only the stock speed stages.
+
+4. FORCE-LIMITED RELEASE (design: docs/dynamic_retract.txt)
+  Needs a faster force signal: today ~5 readings/s, ~0.35 s late. Built, not flashed: 40 Hz gauge board
+  firmware (tools/gauge_fw.py, docs/strain_gauge_board_fw.txt "40 HZ PATCH"); probe image first, then the
+  patch, each with the owner's go; revert image ready. Then libsgtap paces chitu's gauge poll (>= 40/s).
+  Controller in tilt_thread: below F_soft full curve speed; F_soft..F_max speed scaled down linearly;
+  above F_max VMAX 0 (hold) until the force falls below F_soft, then continue to the same target; timeout
+  -> continue at minimum speed (never leave the plate stuck). Observe mode first (logs what it would do).
+
+5. SETTINGS FROM THE DASHBOARD
+  Already there: exposure override + resin profiles, waits, tilt profile, slow layers, every machine
+  setting (Machine settings card). Missing: show/override the active profile's values per print in one
+  place (part of 2), release curve editor (3), force limit (4), heater mode (1).
+
+6. WINDOWS BUILDER (done 2026-12-09)
+  Own customer.ubifs (next step from a local build, works without bundled release patches) and the
+  opt-in system partitions (kernel uImage <= stock size, RECOVERY keeps stock; rootfs UBIFS <= volume),
+  same rules as tools/pack.py --allow-system. docs/BUILDING.md section 5.
+
+ORDER: 0a/0b -> 0c -> 1 (+ build, flash with go) -> 3 -> 4 (gauge probe, gauge patch, observe, active)
+-> 2 (UI RE, then the picker). Each printer step: say what changes, back up, smallest change, verify.

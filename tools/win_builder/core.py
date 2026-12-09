@@ -85,6 +85,35 @@ def load_manifest(patches_dir: str | None = None) -> tuple[dict, str]:
         return json.load(f), pdir
 
 
+def local_manifest() -> dict:
+    """Targets from tools/targets.py, for builds from your own customer.ubifs when no release
+    patches are bundled. Stock images are identified by size + MD5 + script header (board, version)
+    + chunk CRC32; there is no release patch, so a customer volume must be chosen."""
+    import targets  # tools/targets.py (on sys.path above; PyInstaller: --paths tools)
+
+    return {
+        "release_tag": "local",
+        "local_only": True,
+        "targets": [
+            {
+                "target_id": t["id"],
+                "label": t["label"],
+                "board": t["board_name"],
+                "stock_version": t["fw_version"],
+                "stock_md5": t["stock_md5"],
+                "stock_size": t["stock_size"],
+                "build": "local",
+            }
+            for t in targets.TARGETS
+        ],
+    }
+
+
+def _sha_ok(entry: dict, key: str, value: str) -> bool:
+    """sha256 fields exist only in release manifests; md5 + size are always checked."""
+    return entry.get(key) in (None, value)
+
+
 def discover_printers(timeout: float = 2.5) -> list[dict]:
     """Broadcast SDCP M99999 on UDP port 3000 to discover Elegoo printers on the LAN."""
     found: dict[str, dict] = {}
@@ -377,7 +406,7 @@ def identify_stock_file(stock_path: str, manifest: dict, progress_cb=None) -> di
     for t in manifest.get("targets", []):
         if (
             t["stock_md5"] == h["md5"]
-            and t["stock_sha256"] == h["sha256"]
+            and _sha_ok(t, "stock_sha256", h["sha256"])
             and t["stock_size"] == h["size"]
         ):
             matched = t
@@ -487,85 +516,134 @@ def _verify_ubifs_superblock(ubifs_bytes: bytes, max_vol_bytes: int) -> dict:
     }
 
 
-def repack_customer_only(stock_bytes: bytes, new_customer_ubifs: bytes) -> bytes:
-    """Repack ChituUpgrade.bin replacing ONLY the `customer` partition section.
+SYSTEM_SECTIONS = ("kernel", "rootfs")          # opt-in only (allow_system=True)
+REPLACEABLE = ("customer",) + SYSTEM_SECTIONS
+UIMAGE_MAGIC = 0x27051956
+RECOVERY_LINE_RE = re.compile(r"^\s*nand (erase\.part|write\.e \S+) RECOVERY\b")
 
-    Matches `tools/pack.py --only customer --replace customer=...` byte-for-byte.
-    Never includes CIS, IPL, IPL_CUST, U-Boot, partition layout, kernel, or rootfs.
+
+def check_uimage(kernel: bytes, max_len: int) -> dict:
+    """Legacy uImage sanity check: magic, header CRC, data CRC, fits the stock KERNEL read size."""
+    if len(kernel) < 64:
+        raise ValueError("Kernel file is too small to be a uImage")
+    magic, hcrc, _time, size, _load, _ep, dcrc = struct.unpack_from(">IIIIIII", kernel, 0)
+    if magic != UIMAGE_MAGIC:
+        raise ValueError("Kernel file is not a legacy uImage (magic 0x27051956)")
+    hdr = bytearray(kernel[:64])
+    hdr[4:8] = b"\0\0\0\0"
+    if zlib.crc32(bytes(hdr)) != hcrc:
+        raise ValueError("Kernel uImage header CRC mismatch")
+    if 64 + size > len(kernel):
+        raise ValueError("Kernel uImage is truncated")
+    if zlib.crc32(kernel[64:64 + size]) != dcrc:
+        raise ValueError("Kernel uImage data CRC mismatch")
+    if 64 + size > max_len:
+        raise ValueError(
+            f"Kernel uImage ({64 + size:#x} bytes) is larger than the stock KERNEL read size {max_len:#x}: "
+            "bootcmd (U-Boot env, locked) would cut it off"
+        )
+    return {"image_size": 64 + size, "name": kernel[32:64].split(b"\0")[0].decode("ascii", "replace")}
+
+
+def repack_sections(stock_bytes: bytes, replacements: dict, allow_system: bool = False) -> bytes:
+    """Repack ChituUpgrade.bin with ONLY the sections in `replacements` ({name: payload bytes}).
+
+    customer is always allowed; kernel / rootfs only with allow_system=True. CIS, IPL, IPL_CUST,
+    U-Boot, the partition layout and the U-Boot env (set_config) are never written. A new kernel is
+    padded to the stock size (bootcmd reads a fixed length) and RECOVERY keeps the stock kernel,
+    so U-Boot's bootcmd falls back to it when the new uImage fails its checksum.
+    For {"customer": x} the result is byte-identical to tools/pack.py --only customer.
     """
+    names = list(replacements)
+    if not names:
+        raise ValueError("Nothing to replace")
+    for n in names:
+        if n not in REPLACEABLE:
+            raise ValueError(f"Refusing to replace section '{n}' (allowed: {', '.join(REPLACEABLE)})")
+        if n in SYSTEM_SECTIONS and not allow_system:
+            raise ValueError(f"'{n}' is outside the customer volume: enable the system-partition option first")
+
     script, _, _ = parse_script_header(stock_bytes)
     chunks = _parse_chunks(script)
-    cust_chunks = [c for c in chunks if c["section"] == "customer" and c["name"] == "customer"]
-    if len(cust_chunks) != 1:
-        raise ValueError("Stock firmware script does not contain a unique 'customer' chunk")
-    cust = cust_chunks[0]
-
-    # Verify original chunk CRC and detect original alignment (exact same logic as unpack.py)
-    cust_blob = stock_bytes[cust["offset"]: cust["offset"] + cust["size"]]
-    orig_payload, orig_trailer = cust_blob[:-CRC_LEN], cust_blob[-CRC_LEN:]
-    orig_crc = "%08x" % zlib.crc32(orig_payload)
-    if orig_trailer.decode("ascii", "replace") != orig_crc:
-        raise ValueError("Stock firmware 'customer' chunk CRC32 mismatch (corrupt stock file)")
-    cust["payload_size"] = len(orig_payload)
-
-    # Alignment matches tools/unpack.py (fixed 0x1000)
+    creates = dict(re.findall(r"ubi create (\S+) (0x[0-9a-fA-F]+)", script))
     end_last = max(c["offset"] + c["size"] for c in chunks)
-    footer_pos = stock_bytes.find(FOOTER_MAGIC, end_last)
-    if footer_pos < 0:
+    if stock_bytes.find(FOOTER_MAGIC, end_last) < 0:
         raise ValueError("Stock firmware footer magic not found")
     alignment = 0x1000
 
-    # Verify UBI volume size limit from stock script
-    creates = dict(re.findall(r"ubi create (\S+) (0x[0-9a-fA-F]+)", script))
-    if "customer" not in creates:
-        raise ValueError("Stock script missing 'ubi create customer' size declaration")
-    vol_limit = int(creates["customer"], 16)
-    _verify_ubifs_superblock(new_customer_ubifs, vol_limit)
+    payloads = {}
+    sel = {}
+    for n in names:
+        cs = [c for c in chunks if c["section"] == n and c["name"] == n]
+        if len(cs) != 1:
+            raise ValueError(f"Stock firmware script does not contain a unique '{n}' chunk")
+        c = cs[0]
+        blob = stock_bytes[c["offset"]: c["offset"] + c["size"]]
+        orig_payload, trailer = blob[:-CRC_LEN], blob[-CRC_LEN:]
+        if trailer.decode("ascii", "replace") != "%08x" % zlib.crc32(orig_payload):
+            raise ValueError(f"Stock firmware '{n}' chunk CRC32 mismatch (corrupt stock file)")
+        c["payload_size"] = len(orig_payload)
+        data = bytes(replacements[n])
+        if n == "kernel":
+            check_uimage(data, c["payload_size"])
+            if len(data) > c["payload_size"]:
+                data = data[:c["payload_size"]]           # only padding beyond the uImage is cut
+            data = data + b"\xff" * (c["payload_size"] - len(data))
+        else:
+            if n not in creates:
+                raise ValueError(f"Stock script missing 'ubi create {n}' size declaration")
+            _verify_ubifs_superblock(data, int(creates[n], 16))
+        payloads[n] = data
+        sel[n] = c
 
-    # Keep ONLY header comments + customer section + '%' end marker
     lines = script.split("\n")
     trailing_newline = lines[-1] == ""
     if trailing_newline:
         lines = lines[:-1]
     sections = _split_sections(lines)
     end_line = sections[-1][1][-1]
-    new_sections = [s for s in sections if s[0] is None or s[0] == "customer"]
+    new_sections = [s for s in sections if s[0] is None or s[0] in replacements]
     if any(s[0] in PROTECTED_SECTIONS for s in new_sections):
         raise RuntimeError("Safety abort: boot-critical section leaked into output")
     if new_sections[-1][1][-1] != end_line:
         new_sections.append(("__end__", [end_line]))
 
-    # Layout single customer chunk right after 0x4000 header
-    new_off = HEADER_SIZE
-    new_size = len(new_customer_ubifs) + CRC_LEN
-    data_end = _align(new_off + new_size, alignment)
+    # layout: chunks in stock order, packed after the 0x4000 header
+    layout = {}
+    off = HEADER_SIZE
+    for n in sorted(names, key=lambda k: sel[k]["offset"]):
+        size = len(payloads[n]) + CRC_LEN
+        layout[n] = (off, size)
+        off = _align(off + size, alignment)
+    data_end = off
 
-    # Rewrite fatload offset/size and write/crc size tokens in customer section
     out_lines: list[str] = []
     for sec_name, sec_lines in new_sections:
-        if sec_name != "customer":
+        if sec_name not in replacements:
             out_lines.extend(sec_lines)
             continue
+        c = sel[sec_name]
+        new_off, new_size = layout[sec_name]
         nl = list(sec_lines)
+        if sec_name == "kernel":
+            nl = [l for l in nl if not RECOVERY_LINE_RE.match(l)]
+            if any("RECOVERY" in l for l in nl):
+                raise RuntimeError("Safety abort: unexpected RECOVERY line left in the kernel section")
         idx = next(
             i for i, l in enumerate(nl)
-            if FATLOAD_RE.search(l) and int(FATLOAD_RE.search(l).group(3), 16) == cust["offset"]
+            if FATLOAD_RE.search(l) and int(FATLOAD_RE.search(l).group(3), 16) == c["offset"]
         )
         m = FATLOAD_RE.search(nl[idx])
         assert m is not None
         nl[idx] = (
-            nl[idx][:m.start()]
-            + m.group(1)
-            + _hex_like(m.group(2), new_size)
-            + " "
-            + _hex_like(m.group(3), new_off)
-            + nl[idx][m.end():]
+            nl[idx][:m.start()] + m.group(1) + _hex_like(m.group(2), new_size) + " "
+            + _hex_like(m.group(3), new_off) + nl[idx][m.end():]
         )
-        if len(new_customer_ubifs) != cust["payload_size"]:
+        if len(payloads[sec_name]) != c["payload_size"]:
             j = idx + 1
             while j < len(nl) and not FATLOAD_RE.search(nl[j]):
-                nl[j] = _replace_size_tokens(nl[j], cust["size"], new_size)
-                nl[j] = _replace_size_tokens(nl[j], cust["payload_size"], len(new_customer_ubifs))
+                nl[j] = _replace_size_tokens(nl[j], c["size"], new_size)
+                nl[j] = _replace_size_tokens(nl[j], c["payload_size"], len(payloads[sec_name]))
                 j += 1
         out_lines.extend(nl)
 
@@ -574,13 +652,24 @@ def repack_customer_only(stock_bytes: bytes, new_customer_ubifs: bytes) -> bytes
         raise ValueError(f"Output U-Boot script too large ({len(new_script)} bytes)")
     if b"%" not in new_script:
         raise ValueError("Output U-Boot script missing '%' terminator")
+    for bad in (b"setenv", b"saveenv", b"mtdparts", b"ubi create", b"nand erase.part UBI", b"writecis"):
+        if bad in new_script:
+            raise RuntimeError(f"Safety abort: '{bad.decode()}' in the output script")
 
     out = bytearray(b"\xff" * data_end)
     out[:len(new_script)] = new_script
-    crc_hex = b"%08x" % zlib.crc32(new_customer_ubifs)
-    out[new_off:new_off + new_size] = new_customer_ubifs + crc_hex
-    out = out[:data_end] + FOOTER_MAGIC + new_script[:16]
-    return bytes(out)
+    for n, (o, sz) in layout.items():
+        out[o:o + sz] = payloads[n] + (b"%08x" % zlib.crc32(payloads[n]))
+    return bytes(out[:data_end]) + FOOTER_MAGIC + new_script[:16]
+
+
+def repack_customer_only(stock_bytes: bytes, new_customer_ubifs: bytes) -> bytes:
+    """Repack ChituUpgrade.bin replacing ONLY the `customer` partition section.
+
+    Matches `tools/pack.py --only customer --replace customer=...` byte-for-byte.
+    Never includes CIS, IPL, IPL_CUST, U-Boot, partition layout, kernel, or rootfs.
+    """
+    return repack_sections(stock_bytes, {"customer": new_customer_ubifs}, allow_system=False)
 
 
 def build_cfw_image(
@@ -589,8 +678,22 @@ def build_cfw_image(
     target_entry: dict,
     patches_dir: str,
     progress_cb=None,
+    customer_path: str | None = None,
+    kernel_path: str | None = None,
+    rootfs_path: str | None = None,
+    allow_system: bool = False,
 ) -> dict:
-    """Build and strictly verify a customer-only CFW ChituUpgrade.bin from stock_path."""
+    """Build and strictly verify a CFW ChituUpgrade.bin from stock_path.
+
+    Default: customer volume from the bundled release patch, checked against the release manifest.
+    customer_path: use this customer.ubifs instead (a local "next step" build, e.g. from
+    tools/build_volume.py); it is checked structurally (UBIFS superblock, volume size).
+    kernel_path / rootfs_path: opt-in system partitions, only with allow_system=True
+    (see repack_sections: boot chain, layout and env are never written).
+    """
+    if (kernel_path or rootfs_path) and not allow_system:
+        raise ValueError("Kernel / rootfs files given but the system-partition option is off")
+    custom = bool(customer_path or kernel_path or rootfs_path)
     if progress_cb:
         progress_cb(0.05, "Reading stock firmware image...")
     stock_bytes = open(stock_path, "rb").read()
@@ -601,7 +704,7 @@ def build_cfw_image(
         )
     stock_md5 = hashlib.md5(stock_bytes).hexdigest()
     stock_sha = hashlib.sha256(stock_bytes).hexdigest()
-    if stock_md5 != target_entry["stock_md5"] or stock_sha != target_entry["stock_sha256"]:
+    if stock_md5 != target_entry["stock_md5"] or not _sha_ok(target_entry, "stock_sha256", stock_sha):
         raise ValueError(
             f"Stock image checksum does not match {target_entry['target_id']} ({target_entry['label']}). "
             "Refusing to build to prevent cross-flashing."
@@ -622,37 +725,37 @@ def build_cfw_image(
     raw_customer, trailer = cust_blob[:-CRC_LEN], cust_blob[-CRC_LEN:]
     if trailer.decode("ascii", "replace") != "%08x" % zlib.crc32(raw_customer):
         raise ValueError("Stock 'customer' chunk CRC32 failed")
-    if hashlib.sha256(raw_customer).hexdigest() != target_entry["stock_customer_sha256"]:
+    if not _sha_ok(target_entry, "stock_customer_sha256", hashlib.sha256(raw_customer).hexdigest()):
         raise ValueError("Stock 'customer' volume SHA-256 mismatch")
+    if not customer_path and not target_entry.get("patch_file"):
+        raise ValueError("No release patch for this target: choose your own customer.ubifs (Advanced)")
 
-    if progress_cb:
-        progress_cb(0.25, f"Loading binary delta patch ({target_entry['patch_file']})...")
-    patch_path = os.path.join(patches_dir, target_entry["patch_file"])
-    patch_bytes = open(patch_path, "rb").read()
-    if hashlib.sha256(patch_bytes).hexdigest() != target_entry["patch_sha256"]:
-        raise ValueError("Bundled CFW patch integrity check failed (corrupt installation)")
-
-    def _delta_cb(frac: float, msg: str):
+    if customer_path:
         if progress_cb:
-            progress_cb(0.30 + 0.45 * frac, msg)
+            progress_cb(0.30, f"Loading local customer volume {os.path.basename(customer_path)}...")
+        mod_customer = open(customer_path, "rb").read()
+    else:
+        mod_customer = _release_customer(raw_customer, target_entry, patches_dir, progress_cb)
 
-    mod_customer = delta.apply_bytes(raw_customer, patch_bytes, progress_cb=_delta_cb)
-    if hashlib.sha256(mod_customer).hexdigest() != target_entry["mod_customer_sha256"]:
-        raise ValueError("Generated customer.ubifs SHA-256 does not match release manifest")
-
+    parts = {"customer": mod_customer}
+    for name, path in (("kernel", kernel_path), ("rootfs", rootfs_path)):
+        if path:
+            parts[name] = open(path, "rb").read()
     if progress_cb:
-        progress_cb(0.80, "Packing customer-only ChituUpgrade.bin...")
-    out_bytes = repack_customer_only(stock_bytes, mod_customer)
+        progress_cb(0.80, "Packing " + " + ".join(parts) + " into ChituUpgrade.bin...")
+    out_bytes = repack_sections(stock_bytes, parts, allow_system=allow_system)
 
     if progress_cb:
         progress_cb(0.92, "Verifying final ChituUpgrade.bin MD5 & SHA-256...")
     out_md5 = hashlib.md5(out_bytes).hexdigest()
     out_sha = hashlib.sha256(out_bytes).hexdigest()
-    if out_md5 != target_entry["out_bin_md5"] or out_sha != target_entry["out_bin_sha256"]:
+    if not custom and (out_md5 != target_entry["out_bin_md5"] or out_sha != target_entry["out_bin_sha256"]):
         raise ValueError(
             f"Final ChituUpgrade.bin verification failed!\n"
             f"Expected MD5 {target_entry['out_bin_md5']}, got {out_md5}."
         )
+    if custom and repack_sections(stock_bytes, parts, allow_system=allow_system) != out_bytes:
+        raise ValueError("Repack is not deterministic (internal error)")
 
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     tmp_path = out_path + ".tmp"
@@ -671,8 +774,28 @@ def build_cfw_image(
         "sha256": out_sha,
         "target_id": target_entry["target_id"],
         "label": target_entry["label"],
-        "build": target_entry["build"],
+        "build": "custom" if custom else target_entry["build"],
+        "sections": list(parts),
     }
+
+
+def _release_customer(raw_customer: bytes, target_entry: dict, patches_dir: str, progress_cb=None) -> bytes:
+    """customer.ubifs of the bundled release: stock customer volume + SGPATCH1 delta, sha256-checked."""
+    if progress_cb:
+        progress_cb(0.25, f"Loading binary delta patch ({target_entry['patch_file']})...")
+    patch_path = os.path.join(patches_dir, target_entry["patch_file"])
+    patch_bytes = open(patch_path, "rb").read()
+    if hashlib.sha256(patch_bytes).hexdigest() != target_entry["patch_sha256"]:
+        raise ValueError("Bundled CFW patch integrity check failed (corrupt installation)")
+
+    def _delta_cb(frac: float, msg: str):
+        if progress_cb:
+            progress_cb(0.30 + 0.45 * frac, msg)
+
+    mod_customer = delta.apply_bytes(raw_customer, patch_bytes, progress_cb=_delta_cb)
+    if hashlib.sha256(mod_customer).hexdigest() != target_entry["mod_customer_sha256"]:
+        raise ValueError("Generated customer.ubifs SHA-256 does not match release manifest")
+    return mod_customer
 
 
 # ---------- Windows FAT32 USB detection & read-back MD5 verified copy ----------

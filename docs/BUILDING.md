@@ -65,6 +65,15 @@ WORK=work/s4u12k_v154B VARIANT=normal tools/build_mod.sh <number>_<name>_12k_rev
 * The image header shows `build <number> · mod <version>` taken from the name and `mods/customer/mod/VERSION`.
 * Windows users who only want to build a ready-to-flash image from their stock `.bin` can also use the standalone
   **Saturn 4 Ultra CFW Builder** (`SGPATCH1` delta engine, see `README.md`).
+  *Advanced* (in card 2): **own customer.ubifs** builds the next step from your own `build/customer.ubifs`
+  instead of the release patch (works without bundled patches: models from `tools/targets.py`, stock image
+  checked by size, md5, script header and chunk CRC). **System partitions** (opt-in checkbox): also a kernel
+  uImage and/or a rootfs UBIFS. Same rules as `tools/pack.py --allow-system`: never boot chain, layout or
+  U-Boot env; a kernel must be a valid uImage no larger than the stock one (the 16K V1.5.9 kernel already
+  fills its 0x1fc1e0-byte `bootcmd` read exactly) and only KERNEL is written, RECOVERY keeps the stock kernel
+  (`bootcmd` boots it when the new uImage fails its CRC). Recovery for anything else: stock USB stick.
+* CLI equivalent: `python3 tools/pack.py work/<t> out/x.bin --only customer,kernel --allow-system
+  --replace customer=build/customer.ubifs --replace kernel=<uImage>`.
 
 ## 6. Flash
 1. FAT32 USB stick with **no** `ChituUpgrade.bin` on it yet; copy the new one to its root.
