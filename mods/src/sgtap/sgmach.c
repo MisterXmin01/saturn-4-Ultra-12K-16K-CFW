@@ -130,6 +130,59 @@ static int ml_check(void)
 static int ml_check(void) { return 0; }
 #endif
 
+#ifdef SG_MLOAD
+/* the whole number of "key": in the JSON text (exactly once), 1 = found */
+static int ml_file_int(const char *t, const char *key, int *v)
+{
+    char pat[64];
+    const char *p;
+    int neg = 0, n = 0, d = 0;
+    snprintf(pat, sizeof pat, "\"%s\":", key);
+    if (!(p = strstr(t, pat)) || strstr(p + 1, pat))
+        return 0;
+    p += strlen(pat);
+    if (*p == '-') {
+        neg = 1;
+        p++;
+    }
+    while (*p >= '0' && *p <= '9' && d < 9) {
+        n = n * 10 + (*p++ - '0');
+        d++;
+    }
+    if (!d || *p == '.' || *p == 'e' || *p == 'E')
+        return 0;
+    *v = neg ? -n : n;
+    return 1;
+}
+
+/* after a load: do the live heater targets / X hold current equal the file? 1 = yes (or nothing to compare), 0 = no */
+static int ml_verify(void)
+{
+    static char t[16384];
+    const char *j;
+    int fd, v, ok = 1;
+    ssize_t n;
+    fd = real_open((const char *)(uintptr_t)SG_MPATH, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 1;
+    n = read(fd, t, sizeof t - 1);
+    real_close(fd);
+    if (n <= 0)
+        return 1;
+    t[n] = 0;
+    j = memchr(t, '{', (size_t)n);            /* the header starts with 00 bytes */
+    if (!j)
+        return 1;
+    if (ml_file_int(j, "tank_temperature_target", &v) && HI(SG_MACH + 0x198) != v)
+        ok = 0;
+    if (ml_file_int(j, "tank_pre_heat_temperature_target", &v) && HI(SG_MACH + 0x1a0) != v)
+        ok = 0;
+    if (ml_file_int(j, "i_hold", &v) && HB(SG_MACH + 0x101) != v)
+        ok = 0;
+    return ok;
+}
+#endif
+
 /* "mreload": the saved file -> the live settings, by the app's own loader */
 static void sgmach_reload(char *res, size_t len)
 {
@@ -148,6 +201,8 @@ static void sgmach_reload(char *res, size_t len)
     pthread_mutex_unlock((pthread_mutex_t *)(uintptr_t)SG_MLOCK);
     if (r < 0)
         snprintf(res, len, "error: the app did not take the saved file (code %d), live settings unchanged", r);
+    else if (!ml_verify())
+        snprintf(res, len, "error: the app did not take the saved file, live settings unchanged: restart the printer");
     else
         snprintf(res, len, "ok: saved settings are live");
 #else

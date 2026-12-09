@@ -481,8 +481,12 @@ static void poll_cmds(void)
     qsort(ptr, (size_t)n, sizeof ptr[0], cmp_str);
     for (int i = 0; i < n; i++) {
         snprintf(path, sizeof path, "%s/%s", sg_livedir, ptr[i]);
-        if (read_small(path, buf, sizeof buf) >= 0)
+        if (read_small(path, buf, sizeof buf) >= 0) {
+            size_t l = strlen(buf);
+            while (l && (buf[l - 1] == '\n' || buf[l - 1] == '\r' || buf[l - 1] == ' ' || buf[l - 1] == '\t'))
+                buf[--l] = 0;                     /* sgwebd's line break (exact compares: mreload, heatmode, finok, light / sound, gaugerate) */
             run_cmd(ptr[i] + 4, buf);
+        }
         unlink(path);
     }
 }

@@ -2276,10 +2276,11 @@ function render() {
     $("tempsrow").classList.toggle("noheat", noVat);
     const tv = hasH && H.t != null ? H.t.toFixed(1) : !noVat && st.TempOfTank != null ? st.TempOfTank : null;
     const hon = hasH && (H.on !== undefined ? !!H.on : H.state > 0);                   // heater output on (the app's heat_control lines; an older library: the heater mode)
-    $("ttank").innerHTML = (tv != null ? `${tv} °C` + (tgt != null ? ` <span class="warm">/ ${tgt}</span>` : "") : "–") +
+    const tgtWhat = H && hasH ? (H.printing ? "Print temperature (heating during print)" : "Pre-heat temperature") : "Target";
+    $("ttank").innerHTML = (tv != null ? `${tv} °C` + (tgt != null ? ` <span class="warm" title="${tgtWhat}">/ ${tgt}</span>` : "") : "–") +
       (hon ? '<i class="hdot" title="Heater on" aria-label="Heater on"></i>' : "");
     const Wt = wait();
-    if (!active && hasH && H.pre) { $("phase").textContent = "Pre-heating vat"; $("phase").className = "phase warm"; }
+    if (!active && hasH && H.pre) { $("phase").textContent = `Pre-heating vat to ${H.tpre} °C`; $("phase").className = "phase warm"; }
     else if (active && Wt && Wt.heating) { $("phase").textContent = `Heating in the wait · layer ${Wt.layer}`; $("phase").className = "phase warm"; }
     else $("phase").className = "phase";
     { const Z = L && L.zm;                                                 // live Z position = plate position minus the Z zero of the machine settings (rewritten by the levelling)

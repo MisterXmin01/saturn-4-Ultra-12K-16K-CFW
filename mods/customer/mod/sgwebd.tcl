@@ -343,7 +343,7 @@ proc send_cmd {line} {
     # fixed width, so the ids sort in order (jimsh's format ignores zero padding)
     set id [clock milliseconds][string range 0000[expr {[incr seq] % 10000}] end-3 end]
     set f [open $livedir/.tmp$id w]
-    $f puts $line
+    $f puts -nonewline $line                  ;# no line break: libsgtap compares some commands exactly
     $f close
     file rename $livedir/.tmp$id $livedir/cmd.$id
     log "cmd $id: $line"
