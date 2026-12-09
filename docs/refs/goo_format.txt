@@ -1,0 +1,51 @@
+ELEGOO .goo PRINT FILE, FORMAT V3.0 (reference 2026-12-09)
+==========================================================
+What chitu reads for every print (SDCP SupportFileType "CTB, GOO"). Facts from sn4k3/UVtools
+UVtools.Core/FileFormats/GooFile.cs (AGPL, not copied), checked with tools/goo_info.py on a real CHITUBOX file
+(ROOK.goo from the TaiwanTech USB-stick repo: 1000 layers, all RLE checksums ok, a layer decodes to exactly 11520 x 5120 px).
+ALL numbers BIG-endian. float = IEEE 754 single. bool = 1 byte.
+
+HEADER (195477 bytes, LayerDefAddress points right after it)
+  off     size  field
+  0       4     Version "V3.0"
+  4       8     Magic 07 00 00 00 44 4C 50 00 ("DLP")
+  12      32    SoftwareName      44 24 SoftwareVersion    68 24 FileCreateTime   (strings, NUL padded)
+  92      32    MachineName       124 32 MachineType       156 32 ProfileName
+  188     2x3   AntiAliasingLevel, GreyLevel, BlurLevel (u16)
+  194     26912 small preview 116x116 RGB565 + "\r\n"
+  27108   168200 big preview 290x290 RGB565 + "\r\n"
+  195310  4     LayerCount        195314 2 ResolutionX   195316 2 ResolutionY
+  195318  1+1   MirrorX, MirrorY
+  195320  4x5   DisplayWidth, DisplayHeight, MachineZ (mm), LayerHeight, ExposureTime (s)
+  195340  1     DelayMode (0 light-off delay, 1 wait times)
+  195341  4x7   LightOffDelay, BottomWaitAfterCure/AfterLift/BeforeCure, WaitAfterCure/AfterLift/BeforeCure
+  195369  4     BottomExposureTime     195373 4 BottomLayerCount (u32)
+  195377  4x16  Bottom/normal Lift+Retract height/speed, then the same set "2" (two-stage moves)
+  195441  2+2   BottomLightPWM, LightPWM (0..255)
+  195445  1     PerLayerSettings (1 = use the per-layer table below)
+  195446  4     PrintTime (s)   195450 4x3 Volume (mm3: 11708 for 12.88 g in the sample), MaterialGrams, MaterialCost
+  195462  8     PriceCurrencySymbol
+  195470  4     LayerDefAddress   195474 1 GrayScaleLevel   195475 2 TransitionLayerCount
+
+LAYER (repeated LayerCount times from LayerDefAddress)
+  u16 Pause (1 = pause at this layer), float PausePositionZ, PositionZ, ExposureTime, LightOffDelay,
+  WaitTimeAfterCure, WaitTimeAfterLift, WaitTimeBeforeCure, LiftHeight, LiftSpeed, LiftHeight2, LiftSpeed2,
+  RetractHeight, RetractSpeed, RetractHeight2, RetractSpeed2, u16 LightPWM, "\r\n", u32 DataLength,
+  DataLength bytes of image RLE, "\r\n".
+FOOTER  3 padding bytes + the 8-byte magic.
+
+IMAGE RLE (one 8-bit grey image per layer, row-major, ResolutionX x ResolutionY)
+  byte 0 = 0x55, last byte = ~(sum of the bytes between) & 0xFF.
+  chunk byte b0, type = b0[7:6]:
+    00 run of 0x00     11 run of 0xFF     01 run of the grey value in the NEXT byte
+       run length: b0[5:4] = number of extra bytes (0..3); run = b0[3:0] + extra bytes as the high part
+       (1 extra: b1<<4 | lo; 2: b1<<12 | b2<<4 | lo; 3: b1<<20 | b2<<12 | b3<<4 | lo).
+    10 difference from the previous pixel value: b0[5:4] 00 +b0[3:0] run 1, 01 +b0[3:0] run = b1,
+       10 -b0[3:0] run 1, 11 -b0[3:0] run = b1.
+
+HOW THE S4U USES IT (from this repo's notes)
+  - Tilting vat: the Lift/Retract values are ignored; tilt comes from the machine file (docs/tilt_motor.txt, sgtilt.c).
+  - chitu re-encodes each layer for the FPGA (docs/exposure_lcd_pipeline.txt: [0x80 | gray][run <= 72] stream over SPI,
+    "image_fpga_compress ticks" in the log) - sglayer.c taps that stream, not the .goo.
+  - SDCP has Acks for a model (7) and resolution (5) mismatch; which header fields chitu compares is not traced yet.
+  - 16K panel 15120 x 6230 (218.88 x 128.88 mm area per Cmd 1), 12K panel 11520 x 5120 (218.88 x 122.88 mm).

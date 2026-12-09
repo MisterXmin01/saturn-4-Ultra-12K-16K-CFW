@@ -19,3 +19,6 @@ ChituFPGA.bin
 
 # local assistant settings
 .claude/settings.local.json
+
+# local-only reverse engineering (decompile pipeline, names, derived notes): never on GitHub
+re_private/

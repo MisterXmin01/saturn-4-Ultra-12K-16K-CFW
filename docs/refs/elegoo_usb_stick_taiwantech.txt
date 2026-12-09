@@ -1,0 +1,19 @@
+TaiwanTechDigitalAtelier/Elegoo-Saturn4-Ultra - the stock USB stick content (survey 2026-12-09)
+=============================================================================================
+Source: https://github.com/TaiwanTechDigitalAtelier/Elegoo-Saturn4-Ultra (5c675dd6, 2024-07-05; a Taiwanese reseller, 168 MB).
+Nothing copied: all files are Elegoo / third-party material (CLAUDE.md rule 6). What it holds and what is useful:
+
+  Printer USB/Multilingual User Manual.pdf (19 MB)  the 12K (first) model's manual. Spec page:
+      System "EL3D-4.0", 4.0-inch capacitive touch screen, ChituBox slicer, USB + Wi-Fi.
+      COB light source + Fresnel collimating lens, 405 nm; XY 19 x 24 um (11520 x 5120); Z accuracy 0.02 mm;
+      layer 0.01-0.2 mm; max 150 mm/h; power 100-240 V 50/60 Hz -> 24 V 6 A.
+      Printer 327.4 x 329.2 x 548 mm, build volume 218.88 x 122.88 x 220 mm, net 14.5 kg.
+      Back panel: anti-UV cover, Wi-Fi antenna, USB, switch, DC socket, "Extension Port"; an "AI Camera" is listed among the parts.
+      (The 16K menu as in its own manual: docs/printer_menu.txt.)
+  Printer USB/使用指南.pdf, Mercury XS Bundle Operations Guide.pdf  quick guide (ZH), wash & cure station guide.
+  Printer USB/Printing Test/ROOK.goo  a CHITUBOX V1.9.6 file sliced for the SATURN 3 ULTRA (11520 x 5120, MirrorX 1,
+      1000 layers x 0.05 mm, 2.5 s / bottom 35 s x 5, wait-before-cure 1 s, PWM 255, AA 4, blur 2). Useful only as a
+      format sample for tools/goo_info.py (see goo_format.txt). Plus the STL chess set it came from.
+  eSun PW100 water-washable resin parameters (PDF), README with a YouTube playlist (3dpbase).
+
+No firmware, no source, no board information in this repo.

@@ -1,0 +1,71 @@
+SDCP V3.0.0 - THE APP'S NETWORK PROTOCOL (condensed reference, 2026-12-09)
+=========================================================================
+Official spec: https://github.com/cbd-tech/SDCP-Smart-Device-Control-Protocol-V3.0.0 (CBD = Chitu, commit f9772157, 2024-06-07;
+EN + ZH markdown, no licence file, so it is summarised here, not copied). Real-device behaviour on a 16K V1.5.6:
+sdcp_s4u_alfiedennen/ (MIT, copied verbatim). chitu implements the server side: a clean-room app must speak this to keep
+Elegoo's slicer / phone app / Home Assistant clients working.
+
+TRANSPORT
+  Discovery   UDP broadcast "M99999" to port 3000 -> JSON {Id, Data:{Name, MachineName, BrandName, MainboardIP, MainboardID (16 hex),
+              ProtocolVersion "V3.0.0", FirmwareVersion}}.
+  Control     WebSocket ws://<ip>:3030/websocket. Heartbeat: text "ping" -> "pong".
+  Topics      sdcp/request/<MainboardID> (client->board), sdcp/response/, sdcp/status/, sdcp/attributes/, sdcp/error/, sdcp/notice/.
+  Upload      POST http://<ip>:3030/uploadFile/upload, multipart/form-data, 1 MB packets. Fields: S-File-MD5 (whole file), Check ('1' = verify),
+              Offset, Uuid (same for all packets), TotalSize, File. Reply {"code":"000000","success":true,...} or code "111111" with
+              messages[{field:"common_field", message:<code>}]; codes -1 offset < 0, -2 offset mismatch, -3 open failed, -4 unknown.
+              Measured ~170 KB/s on the 16K's Wi-Fi.
+  Camera      rtsp://<ip>:554/video (VideoUrl from Cmd 386). MaximumVideoStreamAllowed = 2 on the S4U; leaked sessions need a power cycle.
+
+REQUEST ENVELOPE
+  {Id, Data:{Cmd, Data:{...}, RequestID (16 hex), MainboardID, TimeStamp (s), From}, Topic:"sdcp/request/<MainboardID>"}
+  From: 0 LAN PC software, 1 PC via web, 2 web client, 3 app, 4 server. Response: same Cmd/RequestID on sdcp/response, Data.Ack.
+
+COMMANDS (S4U column = observed on 16K V1.5.6, see sdcp_s4u_alfiedennen/README.md)
+  Cmd  name                     Data                                 S4U
+    0  status refresh           {}                                   ok, state comes as a separate sdcp/status push
+    1  attributes               {}                                   ok, data in the sdcp/attributes push
+  128  start print              {Filename, StartLayer}               ok; Ack 1 BUSY for ~15 s after an upload even if listed
+  129  pause / 130 stop / 131 continue                               ok
+  132  stop feeding (FDM)                                            no reply at all
+  133  skip preheating                                               no reply at all (the 16K still holds layer 0 while heating)
+  192  rename printer           {Name}
+  255  terminate file transfer  {Uuid, FileName}                     Ack 0 ok, 1 not transferring, 2 already checking, 3 not found
+  258  file list                {Url:"/local"|"/usb"}                ok, FileList[{name, type 1 file / 0 folder}]
+  259  batch delete             {FileList, FolderList}               Ack 0 even for a missing file
+  260  file info                                                     no reply (no file size over SDCP)
+  320  history task ids         {}                                   ok, HistoryData[]
+  321  task details             {Id:[...]}                           ok, HistoryDetailList[] (thumbnail, times, TaskStatus 0 other /
+                                                                     1 done / 2 error / 3 stopped, MD5, TimeLapseVideoUrl, ErrorStatusReason)
+  386  video stream             {Enable 0|1}                         Ack 0 ok + VideoUrl, 1 over the limit (also for Enable 0), 2 no camera
+  387  timelapse                {Enable 0|1}                         must be set before Cmd 128
+  Print-control Ack (128..131): 0 ok, 1 busy, 2 not found, 3 md5 failed, 4 file io, 5 resolution, 6 unknown format, 7 model mismatch.
+
+STATUS PUSH  Status{CurrentStatus[], PreviousStatus, PrintScreen (s of LCD use), ReleaseFilm (count), TempOfUVLED, TimeLapseStatus,
+             TempOfBox, TempTargetBox, PrintInfo{Status, CurrentLayer, TotalLayer, CurrentTicks, TotalTicks (ms), Filename, ErrorNumber, TaskId}}
+  Machine status: 0 idle, 1 printing, 2 file transferring, 3 exposure test, 4 device self-test.
+  PrintInfo.Status: 0 idle, 1 homing, 2 dropping, 3 exposing, 4 lifting, 5 pausing, 6 paused, 7 stopping, 8 stopped, 9 complete,
+                    10 file checking. (Stays at the last value after a job.)
+  ErrorNumber: 0 none, 1 md5, 2 file io, 3 resolution, 4 format, 5 model.
+  The tank fields (TempOfTank / TempTargetTank, docs/tank_heating.txt) are an Elegoo addition not in the spec.
+
+ATTRIBUTES PUSH  Name, MachineName, BrandName, ProtocolVersion, FirmwareVersion, Resolution, XYZsize, MainboardIP/ID,
+  NumberOfVideoStreamConnected, MaximumVideoStreamAllowed, NetworkStatus, UsbDiskStatus, Capabilities[FILE_TRANSFER, PRINT_CONTROL,
+  VIDEO_STREAM], SupportFileType (S4U: CTB, GOO), DevicesStatus{TempSensorStatusOfUVLED, LCDStatus, SgStatus (0 off, 1 ok, 2 calib failed),
+  ZMotorStatus, RotateMotorStatus, RelaseFilmState, XMotorStatus}, ReleaseFilmMax, TempOfUVLEDMax, CameraStatus, RemainingMemory,
+  TLPNoCapPos, TLPStartCapPos, TLPInterLayers. S4U values: ResolutionX/Y 15120x6230 (16K), build 218.88 x 128.88 x 220 mm.
+
+ERROR / NOTICE PUSH  sdcp/error ErrorCode 1 transfer md5 failed, 2 bad format. sdcp/notice {Message, Type 1 = history synced}.
+
+ErrorStatusReason (Cmd 321, print end causes) - the full list the app may report:
+   0 ok             1 over-temperature        2 gauge calibration failed  3 resin low            4 model volume > vat
+   5 no resin found 6 foreign object          7 auto-level failed         8 model detached       9 gauge offline
+  10 LCD connection 11 release film worn out  12 USB removed             13 X motor              14 Z motor
+  15 resin too high 16 resin too low          17 home failed              18 model on the plate  19 print exception
+  20 motor movement 21 AI: no model           22 AI: warping              23 (deprecated, Y)     24 bad file
+  25 camera error   26 network error          27 server connect failed    28 app not bound (timelapse)
+  29..32 auto resin feeder (check install, container low, bottle disconnected, feed timeout)
+  33 tank temp sensor offline                 34 tank over-temperature
+
+CLIENTS WORTH READING
+  danielcherubini/elegoo-homeassistant (broadest client, const.py), WalkerFrederick/sdcp-centauri-carbon (FDM sibling captures),
+  sn4k3/UVtools (file formats, HaveTiltingVat: the .goo lift/retract values are ignored by the tilting-vat firmware).

@@ -39,7 +39,8 @@ mods/customer/       overlay copied into /customer: app0.sh, mod/hook.sh, mod/sg
                      machlib.tcl + machguard.tcl (machine settings file), stock_restore.sh, VERSION
 tools/               unpack.py / pack.py / build_volume.py / build_mod.sh / build_sgtap.sh, tsh.py (telnet runner),
                      re/ (capstone xref helpers), analysis/ (force / wait / tilt analysis), manual + screenshot tools
-docs/                ARCHITECTURE.md, BUILDING.md, RE notes (*.txt), user_manual.html (+ manual_src.html)
+docs/                ARCHITECTURE.md, BUILDING.md, RE notes (*.txt), user_manual.html (+ manual_src.html),
+                     refs/ (third-party SDCP / .goo / upstream notes)
 board-report/        read-only report script for other board / firmware revisions
 ```
 
