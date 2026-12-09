@@ -249,6 +249,12 @@ def make_handler(S, page_path, port):
                 name, _, text = body.decode().partition("\n")
                 S.files["/media/mmcblk0p2/sglog/resins/"][name + ".txt"] = (time.time(), text.encode())
                 return self.send(200, b'{"ok":true}')
+            if method == "GET" and path == "/api/screen":         # a fake 800 x 480 landscape framebuffer (BGRA), double height
+                w, h = 800, 480
+                row = bytes(b for x in range(w) for b in (x * 255 // w, 60, 255 - x * 255 // w, 255))
+                S.files.setdefault("/tmp/sgweb/", {})["screen.raw"] = (time.time(), row * (h * 2))
+                return self.send(200, b'{"virtual_size":"800,960","bits_per_pixel":"32","stride":"3200","pan":"0,0",'
+                                      b'"rotate":"","modes":"U:800x480p-60","file":"/tmp/sgweb/screen.raw"}')
             if method == "GET":
                 return self.send(404, b'{"error":"not in the mock"}')
             return self.send(200, b'{"ok":true}')

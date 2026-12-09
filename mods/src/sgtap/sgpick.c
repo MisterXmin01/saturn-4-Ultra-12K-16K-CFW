@@ -16,7 +16,8 @@
  * them with the popup; the button's DELETE event clears our pointers (we never touch an object after that). Before anything is
  * added the popup's layout is compared with widget2.bin (sizes of widgets 1, 10, 14, 16; 14 hidden). Signatures pk_sig_target
  * (each called function's first words, the popup manager's code); kill switch /customer/mod/sgpick_disable.
- * live.json "pick": null (not available) or {"ok":1,"shown":N,"err":"last error"}.
+ * live.json "pick": null (not available) or {"ok":1,"shown":N popups with the button,"seen":N popups looked at,"why":pk_fits of the
+ * last one,"btn"/"panel":[x1,y1,x2,y2,flags] as LVGL has placed them,"err":"last error"}.
  */
 #ifdef SG_PK_POP
 #include <dirent.h>
@@ -75,7 +76,9 @@ static struct {
     int n;                             /* rows: names[0..n-1], then "No profile" */
     char shown[48];                    /* button text */
     unsigned shown_n;                  /* popups that got the button */
-    unsigned tick;
+    unsigned tick, seen;               /* UI loop calls with the popup up, popups looked at */
+    int why;                           /* pk_fits result of the last popup */
+    int bc[5], pc[5];                  /* button / panel: x1 y1 x2 y2 on the screen, flags */
     char err[96];
 } pk;
 
@@ -260,21 +263,34 @@ static void pk_list_close(void)
     pk.ov = pk.msgl = NULL;
 }
 
-/* the popup is the file details popup for a print, laid out as widget2.bin says, and the slot is free */
+/* the popup is the file details popup for a print, laid out as widget2.bin says, and the slot is free: 0 = yes, else why not
+ * (live.json pick.why): 1 another popup, 2 calibration test / print history, 3 window header, 4 widget 14, 5 panel / box / Print,
+ * 6 widget 14 shown */
 static int pk_fits(uintptr_t win, uintptr_t msg)
 {
     uintptr_t w14;
     lvo o14;
-    if ((HW(msg) >> 16 & 0xffffu) != 21u || HW(msg + 4) != SG_PK_CB || HW(msg + 8) == SG_PK_CAL || HW(SG_PK_SRC) >= 3u)
-        return 0;
+    if ((HW(msg) >> 16 & 0xffffu) != 21u || HW(msg + 4) != SG_PK_CB)
+        return 1;
+    if (HW(msg + 8) == SG_PK_CAL || HW(SG_PK_SRC) >= 3u)
+        return 2;
     if ((HW(win + 4) >> 16) != (17u | 21u << 8))      /* {offset, u16, count 17, window 21} as read from widget2.bin */
-        return 0;
+        return 3;
     w14 = pk_wid(win, 14);
     if (!pk_geom(w14, 14, 271, 386, 148, 56) || !(o14 = pk_obj(w14)))
-        return 0;
-    return pk_geom(pk_wid(win, 1), 1, 16, 12, 448, 664) && pk_geom(pk_wid(win, 10), 10, 24, 400, 247, 46) &&
-           pk_geom(pk_wid(win, 16), 16, 24, 582, 400, 62) &&
-           (HW((uintptr_t)o14 + 0x1c) & F_HIDDEN);    /* lv_obj_t flags: widget 14 hidden (prints) */
+        return 4;
+    if (!pk_geom(pk_wid(win, 1), 1, 16, 12, 448, 664) || !pk_geom(pk_wid(win, 10), 10, 24, 400, 247, 46) ||
+        !pk_geom(pk_wid(win, 16), 16, 24, 582, 400, 62))
+        return 5;
+    return HW((uintptr_t)o14 + 0x1c) & F_HIDDEN ? 0 : 6;   /* lv_obj_t flags: widget 14 hidden (prints) */
+}
+
+/* where LVGL has put an object (lv_obj_t coords +0x14: int16 x1 y1 x2 y2) and its flags (+0x1c) */
+static void pk_where(lvo o, int *c)
+{
+    for (int i = 0; i < 4; i++)
+        c[i] = o ? (int)*(volatile int16_t *)((uintptr_t)o + 0x14u + 2u * (unsigned)i) : 0;
+    c[4] = o ? (int)HW((uintptr_t)o + 0x1c) : 0;
 }
 
 /* UI thread, from the UI loop's sleep */
@@ -312,8 +328,11 @@ static void sgpick_tick(void)
             if (!pk.ov && (panel = pk_obj(pk_wid(win, 1))))
                 pk_list_open(panel);
         }
-        if (!(++pk.tick & 15))                         /* the dashboard may change it too */
+        if (!(++pk.tick & 15)) {                       /* the dashboard may change it too */
             pk_btn_text();
+            pk_where(pk.btn, pk.bc);                   /* for live.json: where the button really is */
+            pk_where(pk_obj(pk_wid(win, 1)), pk.pc);
+        }
         return;
     }
     pk.win = win;                                      /* a new popup: ours or not, look at it once */
@@ -321,13 +340,15 @@ static void sgpick_tick(void)
     pk.btn = pk.btnl = pk.ov = pk.msgl = NULL;
     pk.req_open = pk.req_close = pk.req_pick = 0;
     pk.shown[0] = pk.err[0] = 0;
-    if (!pk_fits(win, msg) || !(panel = pk_obj(pk_wid(win, 1))))
+    pk.seen++;
+    if ((pk.why = pk_fits(win, msg)) != 0 || !(panel = pk_obj(pk_wid(win, 1))))
         return;
     if (!(pk.btn = lv_btn_create_(panel)))
         return;
     lv_obj_set_pos_(pk.btn, 271, 400);
     lv_obj_set_size_(pk.btn, 153, 46);
-    pk_box(pk.btn, C_BOX, C_BOXLINE, 8);
+    pk_box(pk.btn, C_BOX, C_SELLINE, 8);
+    lv_obj_set_style_(pk.btn, S_BORDER_W, 2);
     lv_obj_add_event_cb_(pk.btn, pk_ev, EV_CLICKED, (void *)(uintptr_t)1);
     lv_obj_add_event_cb_(pk.btn, pk_ev, EV_DELETE, (void *)(uintptr_t)1);
     pk.btnl = pk_label(pk.btn, 0x12, C_WHITE, 1, "Profile");
@@ -345,7 +366,9 @@ static int sgpick_json(char *buf, size_t len)
         if (pk.err[i] != '"' && pk.err[i] != '\\' && (unsigned char)pk.err[i] >= 32)
             e[j++] = pk.err[i];
     e[j] = 0;
-    return snprintf(buf, len, ",\"pick\":{\"ok\":1,\"shown\":%u,\"err\":\"%s\"}", pk.shown_n, e);
+    return snprintf(buf, len, ",\"pick\":{\"ok\":1,\"shown\":%u,\"seen\":%u,\"why\":%d,\"btn\":[%d,%d,%d,%d,%d],"
+                    "\"panel\":[%d,%d,%d,%d,%d],\"err\":\"%s\"}", pk.shown_n, pk.seen, pk.why, pk.bc[0], pk.bc[1], pk.bc[2],
+                    pk.bc[3], pk.bc[4], pk.pc[0], pk.pc[1], pk.pc[2], pk.pc[3], pk.pc[4], e);
 }
 #else
 static void sgpick_tick(void) {}

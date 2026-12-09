@@ -1884,6 +1884,11 @@
       <span style="display: flex; gap: 8px; flex: none"><button class="btn" id="camdg" hidden title="Find out why the camera is not available">Diagnose…</button><span id="fcam" hidden><button class="btn" id="camopen" aria-expanded="false" aria-controls="camcard" title="Live view of the printer's camera">Camera…</button></span></span>
     </div>
     <div class="msrow">
+      <div style="min-width: 0"><div style="font-weight: 500">Touch screen</div><div class="sub" id="scrinfo">A picture of what the printer's screen shows right now</div></div>
+      <span style="display: flex; gap: 8px; flex: none"><button class="btn" id="scrrot" hidden title="Turn the picture by 90°">Rotate</button><button class="btn" id="scrcap">Capture</button></span>
+    </div>
+    <div id="scrbox" hidden style="text-align: center; margin: 4px 0 10px"><canvas id="scrcv" style="max-width: 100%; max-height: 70vh; border: 1px solid var(--line); border-radius: 6px"></canvas></div>
+    <div class="msrow">
       <div style="min-width: 0"><div style="font-weight: 500">Job logging</div><div class="sub">Write a CSV file per print (sglog, Job history card)</div></div>
       <label class="hsw" style="min-height: 0; border: 0; padding: 0"><input type="checkbox" id="jlsw" role="switch" aria-label="Job logging"></label>
     </div>
@@ -1978,6 +1983,39 @@
 if (location.port !== "3030") location.replace(`http://${location.hostname}:3030/customer/mod/www/index.html`);
 const $ = id => document.getElementById(id);
 const parseDec = s => { const t = String(s ?? "").trim().replace(",", "."); return /^\d*(?:\.\d+)?$/.test(t) && t !== "" && t !== "." ? Number(t) : NaN; };
+/* Touch screen capture: sgwebd copies /dev/fb0 to /tmp/sgweb/screen.raw (+ sysfs geometry); drawn here, turnable by 90° */
+const SCR = {rot: 0, img: null};
+function scrDraw() {
+  const im = SCR.img; if (!im) return;
+  const cv = $("scrcv"), r = SCR.rot, sw = r % 180 ? im.height : im.width, sh = r % 180 ? im.width : im.height;
+  cv.width = sw; cv.height = sh; const c = cv.getContext("2d");
+  c.save(); c.translate(sw / 2, sh / 2); c.rotate(r * Math.PI / 180); c.drawImage(im, -im.width / 2, -im.height / 2); c.restore();
+}
+async function scrCapture() {
+  const b = $("scrcap"); b.disabled = true; $("scrinfo").textContent = "Reading the screen…";
+  try {
+    const r = await fetch(HELPER + "/api/screen", {cache: "no-store"}), g = await r.json();
+    if (!r.ok) throw new Error(g.error || r.status);
+    const [w, h] = String(g.virtual_size).split(",").map(Number), bpp = +g.bits_per_pixel || 32;
+    const stride = +g.stride || w * bpp / 8, py = +(String(g.pan || "0,0").split(",")[1]) || 0;
+    const buf = new Uint8Array(await (await fetch(g.file + "?t=" + Date.now(), {cache: "no-store"})).arrayBuffer());
+    // the visible page (display mode "U:800x480p-60"; the buffer may be taller: double buffering, panned to py)
+    const mm = /(\d+)x(\d+)/.exec(String(g.modes || "")), vis = mm && +mm[2] > 0 && +mm[2] <= h ? +mm[2] : h;
+    const off = py * stride, oh = Math.max(0, Math.min(vis, Math.floor((buf.length - off) / stride)));
+    const cv = document.createElement("canvas"); cv.width = w; cv.height = oh;
+    const c = cv.getContext("2d"), id = c.createImageData(w, oh), d = id.data;
+    for (let y = 0; y < oh; y++) for (let x = 0; x < w; x++) {
+      const s = off + y * stride + x * bpp / 8, o = (y * w + x) * 4;
+      if (bpp === 16) { const v = buf[s] | buf[s + 1] << 8; d[o] = (v >> 11) * 255 / 31; d[o + 1] = (v >> 5 & 63) * 255 / 63; d[o + 2] = (v & 31) * 255 / 31; }
+      else { d[o] = buf[s + 2]; d[o + 1] = buf[s + 1]; d[o + 2] = buf[s]; }
+      d[o + 3] = 255;
+    }
+    c.putImageData(id, 0, 0); SCR.img = cv; scrDraw();
+    $("scrbox").hidden = false; $("scrrot").hidden = false;
+    $("scrinfo").textContent = `${w} × ${oh} · ${bpp} bit · ${new Date().toLocaleTimeString()}`;
+  } catch (e) { $("scrinfo").textContent = "Capture failed: " + e.message; }
+  b.disabled = false;
+}
 const HELPER = `http://${location.hostname}:8080`, LIVE = "/tmp/sgweb/live.json", LAYER_PGM = "/tmp/sgweb/layer.pgm", SGLOG = "/media/mmcblk0p2/sglog/", TLDIR = "/media/mmcblk0p3/.timelapse/";
 // ---------- live current-layer preview (sglayer.c -> /tmp/sgweb/layer.pgm + live.json "limg") ----------
 const LPV = {mode: (() => { try { return localStorage.getItem("sglpmode") || "layer"; } catch (e) { return "layer"; } })(),
@@ -2473,9 +2511,9 @@ function drawChart() {
     for (let i = pts.length - 1; i >= 0; i--) c.lineTo(X(pts[i][0]), Y(grams(rMin(pts[i][2]))));
     c.closePath(); c.fill(); c.globalAlpha = 1;
   }
-  // the line: printer green, 2px
+  // the line: printer green, 2px; a gap of over 1 s in the readings (tab asleep, helper restart) is left open, not bridged
   c.strokeStyle = TH.cgreen; c.lineWidth = 2; c.lineJoin = "round"; c.beginPath();
-  pts.forEach((p, i) => { const x = X(p[0]), y = Y(p[1]); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+  pts.forEach((p, i) => { const x = X(p[0]), y = Y(p[1]); i && p[0] - pts[i - 1][0] <= 1 ? c.lineTo(x, y) : c.moveTo(x, y); });
   c.stroke();
   // per layer: ▲ at the highest and ▼ at the lowest reading (only layers with a clear spread, so the idle noise stays clean)
   { const ext = layerExt(), top = r => X(r[1]) >= L_ && X(r[1]) <= L_ + pw;
@@ -6542,6 +6580,8 @@ $("dgsave").addEventListener("click", () => {
 });
 const dgOpen = (open, topic) => devOpen("diagcard", "dgopen", open, () => { if (topic) dgRun(topic); });
 $("dgopen").addEventListener("click", () => dgOpen($("diagcard").hidden));
+$("scrcap").addEventListener("click", scrCapture);
+$("scrrot").addEventListener("click", () => { SCR.rot = (SCR.rot + 90) % 360; scrDraw(); });
 $("dgclose").addEventListener("click", () => dgOpen(false));
 $("camdg").addEventListener("click", () => dgOpen(true, "camera"));
 

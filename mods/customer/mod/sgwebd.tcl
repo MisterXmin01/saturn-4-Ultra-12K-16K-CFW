@@ -1225,6 +1225,17 @@ proc handle {c method path query host body origin} {
             reply $c 200 "{\"ok\":true,\"optin\":[optin_json]}"
         }
         "GET /api/gaugefw" { reply $c 200 [gf_info] }
+        "GET /api/screen" {
+            # read-only copy of the touch screen (framebuffer) to /tmp/sgweb/screen.raw; the page draws it from the geometry
+            set g {}
+            foreach k {virtual_size bits_per_pixel stride pan rotate modes} {
+                set v ""
+                catch {set f [open /sys/class/graphics/fb0/$k r]; set v [string trim [$f read]]; $f close}
+                lappend g "\"$k\":\"[json_esc $v]\""
+            }
+            if {[catch {exec cat /dev/fb0 > $livedir/screen.raw}]} { return [err $c 500 "cannot read the screen"] }
+            reply $c 200 "{[join $g ,],\"file\":\"$livedir/screen.raw\"}"
+        }
         "POST /api/gaugefw" {
             if {$origin ne "http://$host:3030"} { return [err $c 403 "open the printer dashboard to install this"] }
             set pa [take_auth $body]
