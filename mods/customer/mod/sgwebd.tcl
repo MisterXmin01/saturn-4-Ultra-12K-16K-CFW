@@ -891,6 +891,7 @@ proc handle {c method path query host body origin} {
             } elseif {[regexp {^gsync ([01] [01] [0-9]{1,3}|search)$} $cmd]} {
             } elseif {[regexp {^(slowlayers|tilt2|joblog) [01]$} $cmd]} {
             } elseif {[regexp {^slowbeep (0|1|test)$} $cmd]} {
+            } elseif {[regexp {^gaugerate (0|40|80|120)$} $cmd]} {
             } elseif {[regexp {^heatmode [012]$} $cmd]} {
             } elseif {$cmd eq "finok" || [regexp {^(light|sound) [01]$} $cmd]} {
             } elseif {$cmd eq "lcdoff"} {

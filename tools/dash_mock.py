@@ -69,12 +69,23 @@ class State:
 
     def live(self):
         with self.lock:
-            self.seq += 5
             now = time.time()
-            r = [[self.seq - 4 + i, round(now - 1 + i * 0.2, 3), 120000 + (i * 37) % 50] for i in range(5)]
+            if self.rate <= 40:
+                self.seq += 5
+                r = [[self.seq - 4 + i, round(now - 1 + i * 0.2, 3), 120000 + (i * 37) % 50] for i in range(5)]
+            else:                       # fast gauge: 20 slices [seq_last, t_last, mean, min, max, n] per 0.5 s, a peel-like bump
+                per = self.rate // 40
+                r = []
+                for i in range(20):
+                    self.seq += per
+                    t = now - 0.5 + (i + 1) * 0.025
+                    bump = 3000 * max(0.0, 1 - abs((t % 6) - 3))     # 30 g peak every 6 s
+                    m = 120000 + bump
+                    r.append([self.seq, round(t, 3), round(m), round(m - 80 - bump * 0.1), round(m + 80 + bump * 0.1), per])
             printing = self.mode == "printing"
             return {"v": 1, "now": now, "seq": self.seq, "have": 1, "frames": self.seq, "crc_bad": 0, "k": 100.33, "r": r,
-                    "ref": None,
+                    "gs": {"rps": float(self.rate if self.rate > 40 else 10), "sd": 70.0, "age": 3, "set": self.rate if self.rate > 40 else 0, "ok": 1},
+                    "ref": {"raw": 120000.0, "src": "tare", "t": int(now) - 60, "layer": -1},
                     "auto": {"on": 0, "note": ""},
                     "job": {"active": int(printing), "phase": "wait" if printing else "", "layer": 41 if printing else -1,
                             "csv": "", "file": "benchy_0.06mm.goo" if printing else "", "start": int(now - 900), "log": 1},
@@ -175,6 +186,8 @@ def make_handler(S, page_path, port):
                     elif line[:6] in ("light ", "sound "):
                         S.sw[line[:5]] = int(line[6])
                         res = f"ok: {line[:5]} {'on' if line[6] == '1' else 'off'}"
+                    elif line.startswith("gaugerate "):
+                        S.rate = int(line.split()[1]) or 10
                     elif line.startswith("heatmode "):
                         S.hmode = int(line.split()[1])
                     elif line.startswith("resin "):
@@ -261,9 +274,11 @@ def make_handler(S, page_path, port):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--state", default="idle", choices=["idle", "printing", "finished", "stopped"])
+    ap.add_argument("--rate", type=int, default=10, help="gauge readings per second to mimic (above 40: slices like a fast gauge)")
     ap.add_argument("--page", default=os.path.join(ROOT, "mods/customer/mod/www/index.html"))
     a = ap.parse_args()
     S = State(a.state)
+    S.rate = a.rate
     for port in (3030, 8080):
         srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(S, a.page, port))
         threading.Thread(target=srv.serve_forever, daemon=True).start()

@@ -15,6 +15,14 @@
  * Nothing in the app is written; with libsgtap off the stub's own value applies. Only if the
  * stub's words are the patch's (else pass-through). Settings <csvdir>/UISLEEP "IDLE PRINT" (ms,
  * 5-500, default 50 200), command "uisleep IDLE PRINT"; live.json sys.ui {ok,idle,print,cur}.
+ *
+ * GAUGE RATE (16K, docs/strain_gauge_board_fw.txt "CHITU SIDE"): chitu's strain gauge poll loop sleeps 10 ms three times per
+ * reading (after a partial frame, after a valid frame, before the next request) -> ~30 ms + the board's reply time per reading.
+ * With a fast board (2_40hz / 4_640hz image) our usleep paces it by return address: partial frame 1 ms, valid frame 0, next
+ * request when 1 s / rate has passed since the previous one. Setting <csvdir>/GAUGERATE "0|40|80|120" (0 = stock sleeps),
+ * command "gaugerate N". Only with the call sites' code words (gr_sig_target) and without /customer/mod/sggauge_disable.
+ * The stock board answers only every ~170 ms: pacing then changes nothing. Gauge sync (sgtilt.c) is off while paced.
+ * live.json sys.gr {ok,set}.
  */
 #include <sys/statfs.h>
 
@@ -32,6 +40,61 @@ static int (*real_usleep)(useconds_t);
 static volatile int u_ok;              /* stub found: the wrapper may act */
 static volatile unsigned u_cur_us;     /* what the UI loop sleeps now (0 = the stub's value) */
 static int u_idle = U_DEF_IDLE, u_print = U_DEF_PRINT, u_printing;
+#ifdef SG_GR_POLL
+static uint64_t gr_t;                  /* poll thread: time of the last request (that thread only) */
+#endif
+
+static int gr_valid(int r) { return r == 0 || r == 40 || r == 80 || r == 120; }
+
+#ifdef SG_GR_POLL
+static void gr_load(void)
+{
+    char path[160], b[16];
+    int fd, r = 0;
+    ssize_t n;
+    snprintf(path, sizeof path, "%s/GAUGERATE", sg_csvdir);
+    fd = real_open(path, O_RDONLY | O_CLOEXEC);
+    n = fd >= 0 ? read(fd, b, sizeof b - 1) : -1;
+    if (fd >= 0)
+        real_close(fd);
+    if (n > 0) {
+        b[n] = 0;
+        for (const char *p = b; *p >= '0' && *p <= '9' && r < 1000; p++)
+            r = r * 10 + (*p - '0');
+    }
+    gr_rate = gr_valid(r) ? r : 0;
+}
+#endif
+
+/* "0|40|80|120" */
+static void sggr_cmd(const char *c, char *res, size_t len)
+{
+    char path[160], line[16];
+    int r = 0, fd, k;
+    const char *p = c;
+    while (*p >= '0' && *p <= '9' && r < 1000)
+        r = r * 10 + (*p++ - '0');
+    if (p == c || *p || !gr_valid(r)) {
+        snprintf(res, len, "error: gauge rate 0, 40, 80 or 120");
+        return;
+    }
+    if (!gr_ok) {
+        snprintf(res, len, "error: gauge pacing not available with this firmware");
+        return;
+    }
+    snprintf(path, sizeof path, "%s/GAUGERATE", sg_csvdir);
+    k = snprintf(line, sizeof line, "%d\n", r);
+    fd = real_open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0 || write(fd, line, (size_t)k) != k) {
+        if (fd >= 0)
+            real_close(fd);
+        snprintf(res, len, "error: saving the gauge rate failed");
+        return;
+    }
+    real_close(fd);
+    gr_rate = r;
+    snprintf(res, len, r ? "ok: gauge polled %d times per second" : "ok: gauge polling stock", r);
+}
 
 static const struct { const char *name, *path; } s_fs[] = {
     {"files", "/media/mmcblk0p3"}, {"logs", "/media/mmcblk0p2"},
@@ -190,6 +253,17 @@ static void sgsys_tick(void)
                (HW(U_STUB) & 0xfff0f000u) == 0xe3000000u &&      /* movw r0, #imm */
                HW(U_STUB + 4) == u_branch(U_STUB + 4, U_PLT, 1) &&
                HW(U_STUB + 8) == u_branch(U_STUB + 8, U_LOOP, 0);
+    if (ticks == 0) {
+#ifdef SG_GR_POLL
+        int ok = in_chitu && access("/customer/mod/sggauge_disable", F_OK) != 0;
+        for (unsigned i = 0; ok && i < sizeof gr_sig_target / sizeof gr_sig_target[0]; i++)
+            if (HW(gr_sig_target[i].a) != gr_sig_target[i].w)
+                ok = 0;
+        if (ok)
+            gr_load();
+        gr_ok = ok;
+#endif
+    }
     if (ticks % 20 == 0)
         u_load();
     u_printing = h_ok ? HW(H_PSTATE) == 10 : s_active;
@@ -220,8 +294,8 @@ static int sgsys_json(char *buf, size_t len)
         first = 0;
     }
     if (n < (int)len)
-        n += snprintf(buf + n, len - (size_t)n, "],\"ui\":{\"ok\":%d,\"idle\":%d,\"print\":%d,\"cur\":%u}}",
-                      u_ok, u_idle, u_print, u_cur_us / 1000u);
+        n += snprintf(buf + n, len - (size_t)n, "],\"ui\":{\"ok\":%d,\"idle\":%d,\"print\":%d,\"cur\":%u},\"gr\":{\"ok\":%d,\"set\":%d}}",
+                      u_ok, u_idle, u_print, u_cur_us / 1000u, gr_ok, gr_rate);
     return n;
 }
 
@@ -230,8 +304,24 @@ int usleep(useconds_t us)
 {
     if (!real_usleep)
         real_usleep = (int (*)(useconds_t))dlsym(RTLD_NEXT, "usleep");
-    if (u_ok && u_cur_us && __builtin_return_address(0) == (void *)(uintptr_t)U_RET)
+    void *ra = __builtin_return_address(0);
+    if (u_ok && u_cur_us && ra == (void *)(uintptr_t)U_RET)
         us = u_cur_us;
+#ifdef SG_GR_POLL
+    else if (gr_ok && gr_rate && us == 10000u) {
+        if (ra == (void *)(uintptr_t)SG_GR_FRAME)
+            return 0;                                        /* valid frame: straight on */
+        if (ra == (void *)(uintptr_t)SG_GR_PART)
+            us = 1000;                                       /* partial frame: read again after 1 ms */
+        else if (ra == (void *)(uintptr_t)SG_GR_POLL) {      /* next request 1 s / rate after the previous one */
+            uint64_t now = now_us(), per = 1000000u / (unsigned)gr_rate;
+            us = gr_t && now < gr_t + per ? (useconds_t)(gr_t + per - now) : 0;
+            gr_t = now + us;
+            if (!us)
+                return 0;
+        }
+    }
+#endif
     if (real_usleep)
         return real_usleep(us);
     struct timespec t = {(time_t)(us / 1000000u), (long)(us % 1000000u) * 1000};

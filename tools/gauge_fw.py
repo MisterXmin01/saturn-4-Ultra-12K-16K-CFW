@@ -19,6 +19,11 @@ Images (all under the SAME file name on the printer):
   2_40hz   : 40 Hz code, header version N+1
   3_revert : stock code, header version N+2   -> back to stock behaviour (a newer header, so a bootloader that only
              takes newer versions takes it too; it stands to 2_40hz exactly as 2_40hz stood to the image before it)
+  4_640hz  : 640 Hz + IIR filter (K = 3) code, header version N+3 -> a new value every ~1.6 ms for 80 / 120 polls per second
+  5_revert2: stock code, header version N+4   -> the way back from 4_640hz (as 3_revert from 2_40hz)
+640 Hz code (docs/strain_gauge_board_fw.txt "640 Hz + IIR FILTER"): the sampler as in 40 Hz but WriteConfig(0x2C) and a 20 ms
+resync, and the old ReadSample 0x08004ab8 (its only caller was the stock sampler) becomes the filter POST:
+latest += (sample - latest) >> 3, then the sample time. Noise ~0.7 g rms (like native 40 Hz), -3 dB ~14 Hz, delay ~11 ms.
 
 Usage:
   tools/gauge_fw.py info FILE [FILE..]       header, MD5 check, which code (stock / 40 Hz patch / unknown)
@@ -61,6 +66,22 @@ PATCHES = [
 ]
 
 
+# 640 Hz + filter: the same two NOP sites as 40 Hz, plus (address, stock bytes, new bytes)
+PATCHES_640 = [
+    PATCHES[0], PATCHES[1],
+    # POST (was ReadSample): push {lr}; ldr r3,[r4]; subs r0,r0,r3; asrs r0,r0,#3; adds r0,r0,r3; str r0,[r4];
+    # bl HAL_GetTick; str r0,[r4,#0xc]; pop {pc}
+    (0x08004ab8, "10b504000c20fff769fffff7f7fe206010bd0000", "00b52368c01ac010c018206000f0bcffe06000bd"),
+    # sampler: push {r4,lr}; ldr r4,=0x200000d0; bl HAL_GetTick; ldr r3,[r4,#0xc]; subs r0,r0,r3; cmp r0,#20; bls check
+    # movs r0,#0x2c; bl WriteConfig; b read; check: PA6 low? (bne done); read: bl Read; bl POST; bl PA6_input;
+    # done: pop {r4,pc}; 2 x nop; .word 0x200000d0
+    (0x08004ae0, PATCHES[2][1],
+     "10b50d4c00f0acffe368c01a142803d92c20fff74fff06e0a020c005402100f087fe002805d1fff7d5fefff7d5fffff791fe10bdc046c046"
+     "d0000020"),
+]
+KINDS = {"40hz": PATCHES, "640hz": PATCHES_640}
+
+
 def md5(b):
     return hashlib.md5(b).hexdigest()
 
@@ -76,12 +97,13 @@ def put(data, addr, b):
 
 
 def code_kind(data):
-    """'stock', '40hz' or 'unknown' from the bytes at the patch sites."""
-    kinds = set()
-    for addr, old, new in PATCHES:
-        cur = at(data, addr, len(bytes.fromhex(old))).hex()
-        kinds.add("stock" if cur == old else "40hz" if cur == new else "unknown")
-    return kinds.pop() if len(kinds) == 1 else "unknown"
+    """'stock', '40hz', '640hz' or 'unknown' from the bytes at the patch sites."""
+    for kind, pl in KINDS.items():
+        if all(at(data, a, len(bytes.fromhex(new))).hex() == new for a, old, new in pl):
+            return kind
+    if all(at(data, a, len(bytes.fromhex(old))).hex() == old for a, old, new in PATCHES_640):
+        return "stock"
+    return "unknown"
 
 
 def header(data):
@@ -110,9 +132,8 @@ def info(path):
 
 def make(stock, code, ver):
     d = bytearray(stock)
-    if code == "40hz":
-        for addr, old, new in PATCHES:
-            put(d, addr, bytes.fromhex(new))
+    for addr, old, new in KINDS.get(code, []):
+        put(d, addr, bytes.fromhex(new))
     d[6] = ver
     d[16:32] = hashlib.md5(bytes(d[HDR:])).digest()
     return bytes(d)
@@ -124,12 +145,13 @@ def build(stock_path, out, ver):
         sys.exit("refused: %s is not the stock %s (md5 %s, want %s)" % (stock_path, NAME, md5(stock), STOCK_MD5))
     if stock[16:32].hex() != STOCK_CODE_MD5 or md5(stock[HDR:]) != STOCK_CODE_MD5:
         sys.exit("refused: stock header MD5 field does not match its image")
-    for addr, old, new in PATCHES:
+    for addr, old, new in PATCHES + PATCHES_640:
         if at(stock, addr, len(bytes.fromhex(old))).hex() != old or len(old) != len(new):
             sys.exit("refused: unexpected bytes at %#x" % addr)
-    if not 6 <= ver <= 250:
+    if not 6 <= ver <= 246:
         sys.exit("refused: --ver must be 6..250 (stock header is 1.1.5; use a number above any image flashed before)")
-    plan = [("1_probe", "stock", ver), ("2_40hz", "40hz", ver + 1), ("3_revert", "stock", ver + 2)]
+    plan = [("1_probe", "stock", ver), ("2_40hz", "40hz", ver + 1), ("3_revert", "stock", ver + 2),
+            ("4_640hz", "640hz", ver + 3), ("5_revert2", "stock", ver + 4)]
     lines = []
     for sub, code, v in plan:
         b = make(stock, code, v)
@@ -151,9 +173,10 @@ def disasm(path):
     import capstone
     data = open(path, "rb").read()
     md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB | capstone.CS_MODE_MCLASS)
-    for addr, old, new in PATCHES:
+    kind = code_kind(data)
+    for addr, old, new in KINDS.get(kind, PATCHES_640):
         n = len(bytes.fromhex(old)) - (12 if addr == 0x08004ae0 else 0)
-        n = n if code_kind(data) == "stock" else len(bytes.fromhex(new)) - (4 if addr == 0x08004ae0 else 0)
+        n = n if kind == "stock" else len(bytes.fromhex(new)) - (4 if addr == 0x08004ae0 else 0)
         for i in md.disasm(at(data, addr, n), addr):
             print("%08x: %-10s %-6s %s" % (i.address, i.bytes.hex(), i.mnemonic, i.op_str))
         print()

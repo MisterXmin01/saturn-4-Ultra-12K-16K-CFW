@@ -62,6 +62,8 @@ IMAGES (tools/gauge_fw.py build STOCK build/gauge_fw [--ver N], default N 6; all
   1_probe  stock code, header 1.1.6  md5 c232b499c6745ee026843c8227870911   (bootloader test: behaviour unchanged)
   2_40hz   40 Hz,      header 1.1.7  md5 5f37676da74d7dfd86f08de5aadaa401
   3_revert stock code, header 1.1.8  md5 3ae2cca4db1cb0109b7916ee6b4db731   (stands to 2_40hz as 2_40hz stood to 1_probe)
+  4_640hz  640 Hz + IIR K=3, header 1.1.9  md5 d6ce1c9932be1f899de5a52857f9004d (built 2026-12-09, see "640 Hz + IIR FILTER")
+  5_revert2 stock code, header 1.1.10 md5 8065c48a71a2b3dd63dec592a64d38f6 (the way back after 4_640hz)
   stock    stock code, header 1.1.5  md5 b6979fd45a811fac2e7a1e74742c9ef9
 
 CHITU SIDE (16K Rev B V1.5.7B, read-only RE; V1.5.9 has the same structure at other addresses)
@@ -148,3 +150,14 @@ STEPS (each only with the owner's go)
 1. 1_probe and 2_40hz as above (bootloader rule, chitu at ~32-45/s).  2. libsgtap pacing at 40 Hz (no board change): measured
    readings/s, CPU.  3. Board image 640 Hz + K = 3 (next header version, plus a new revert image above it); then pacing 80/s,
    then 120/s, each with a dry run (calibrate, probe, level, a few layers) and the print report's peak force vs before.
+
+IMPLEMENTED 2026-12-09 (not on a printer yet)
+- tools/gauge_fw.py builds 4_640hz / 5_revert2 too (1_probe..3_revert byte-identical to before); the dashboard installer offers them.
+- libsgtap pacing (sgsys.c usleep wrapper, signatures gr_sig_target, kill switch /customer/mod/sggauge_disable): setting
+  <csvdir>/GAUGERATE 0|40|80|120, command "gaugerate N"; partial frame 1 ms, valid frame 0, next request 1 s / rate after the
+  previous one. Rev B 0x7ea68 / 0x7eb54 / 0x80e88, Rev A 0x7e938 / 0x7ea24 / 0x80d58 (movw r0,#10000; bl usleep@plt checked on both).
+  Gauge sync (sgtilt.c) is skipped while paced. The job CSV was already one row per 0.5 s (last / min / max): no growth.
+- live.json: "r" = the readings since the last write; more than 20 -> 20 slices [seq_last, t_last, mean, min, max, n] (peaks kept);
+  "gs":{rps, sd (raw counts, last 0.5 s), age (ms), set, ok}. Force card: readings/s, noise in g, poll rate; min/max band on the chart.
+- TO CHECK ON THE PRINTER (each with the owner's go): readings/s at 40 / 80 / 120, chitu CPU (typed message per reading), no
+  "read timeout", calibrate / probe / level (LEVELS.csv Z zero vs before), foreign-matter guard, a few layers, the print report.

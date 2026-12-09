@@ -120,6 +120,8 @@ static int sg_hist_mean(int n, double *mean)      /* 1 = ok (at least one readin
 static volatile uint64_t gp_last_us;      /* gauge poll clock for the release sync (sgtilt.c): time of the app's last request */
 static volatile double gp_dt_us = 196700; /* its interval, learned (150-260 ms replies only) */
 static unsigned gp_n;
+static volatile int gr_rate;                /* sgsys.c: chitu's gauge polls per second set by us (0 = stock sleeps) */
+static volatile int gr_ok;                  /* sgsys.c: the poll-loop call sites were verified */
 static volatile unsigned lg_lift2;        /* app log "lifting = 2" lines (end of a release) seen */
 static char print_file[160];         /* last print file opened by the app */
 

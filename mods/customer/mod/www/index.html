@@ -2063,7 +2063,8 @@ const PRINT = {0: "", 1: "Homing", 2: "Dropping", 3: "Exposing", 4: "Lifting", 5
                6: "Paused", 7: "Stopping", 8: "Stopped", 9: "Complete", 10: "Checking file"};
 const PHASE = {start: "Start", calibrate: "Calibrate", probe: "Probe", level: "Level", layer: "Wait", wait: "Wait",
                exposure: "Exposure", rest: "Rest", lift: "Lift", drop: "Retract", settle: "Settle"};
-// readings: [seq, t, raw, phase, layer, job csv]; L = last live.json
+// readings: [seq, t, raw, phase, layer, job csv(, min, max, n of a slice of a fast gauge)]; L = last live.json
+const rMax = r => r.length > 7 ? r[7] : r[2], rMin = r => r.length > 7 ? r[6] : r[2];
 // highest / lowest reading of each layer (of the readings kept, ~15 min): Map "csv|layer" -> {mx: reading, mn: reading}
 function layerExt() {
   const m = new Map();
@@ -2071,7 +2072,7 @@ function layerExt() {
     if (!r[5] || r[4] === "") continue;
     const k = r[5] + "|" + r[4]; let e = m.get(k);
     if (!e) { e = {layer: r[4], mx: r, mn: r}; m.set(k, e); }
-    else { if (r[2] > e.mx[2]) e.mx = r; if (r[2] < e.mn[2]) e.mn = r; }
+    else { if (rMax(r) > rMax(e.mx)) e.mx = r; if (rMin(r) < rMin(e.mn)) e.mn = r; }
   }
   return m;
 }
@@ -2281,13 +2282,15 @@ function render() {
   // force (live.json)
   const last = readings[readings.length - 1];
   $("g").textContent = last ? fmtG(grams(last[2])) : "–";
-  { const rs = rateNow();
-    $("raw").innerHTML = last ? `raw ${last[2].toLocaleString("en-US")}<br>${clock(last[1])}` + (rs != null ? `<br><span title="Readings per second from the force sensor (last 10 s). Stock board: about 5; 40 Hz board: about 30">${rs.toFixed(1)} readings/s</span>` : "") : ""; }
+  { const G = L && L.gs, rs = G && G.rps > 0 ? G.rps : rateNow();
+    const info = (rs != null ? `${rs.toFixed(1)} readings/s` : "") + (G && G.sd > 0 && L.k > 0 ? ` · noise ${(G.sd / L.k).toFixed(2)} g` : "") +
+      (G && G.ok && G.set ? ` · polled ${G.set}/s` : "");
+    $("raw").innerHTML = last ? `raw ${Math.round(last[2]).toLocaleString("en-US")}<br>${clock(last[1])}` + (info ? `<br><span title="Readings per second from the force sensor, their spread (standard deviation over the last 0.5 s) and the poll rate set in the Strain gauge firmware card. Stock board: about 5/s; 40 Hz board: about 30/s, more with a poll rate set; 640 Hz board: up to 120/s">${info}</span>` : "") : ""; }
   const jobCsv = L && L.job.csv;
   const jobR = readings.filter(r => r[5] && r[5] === jobCsv);
   if (L && L.ref && jobR.length) {
     let mx = -Infinity, mn = Infinity;
-    for (const r of jobR) { const g = grams(r[2]); if (g > mx) mx = g; if (g < mn) mn = g; }
+    for (const r of jobR) { const a = grams(rMin(r)), b = grams(rMax(r)); if (b > mx) mx = b; if (a < mn) mn = a; }
     $("peak").textContent = fmtG(mx) + " g"; $("min").textContent = fmtG(mn) + " g";
   } else { $("peak").textContent = "–"; $("min").textContent = "–"; }
   { const ext = layerExt(), jb = L && L.job;                // current layer while a job runs, else the last layer of the last job
@@ -2391,7 +2394,7 @@ function drawChart() {
   const tEnd = readings.length ? readings[readings.length - 1][1] : Date.now() / 1000, t0 = tEnd - winS;
   const pts = L && L.ref ? readings.filter(r => r[1] >= t0).map(r => [r[1], grams(r[2]), r]) : [];
   let lo = 0, hi = 10;
-  for (const p of pts) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; }
+  for (const p of pts) { const a = grams(rMin(p[2])), b = grams(rMax(p[2])); if (a < lo) lo = a; if (b > hi) hi = b; }
   const step = niceStep(hi - lo || 1, 4); lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
   const X = t => L_ + (t - t0) / winS * pw, Y = g => T + (hi - g) / (hi - lo) * ph;
   const YT = d => T + (TMAX - d) / TMAX * ph;               // vat C, fixed 0..50 on the right
@@ -2449,6 +2452,13 @@ function drawChart() {
     c.fillText(L && !L.ref ? "Waiting for a zero reference" : "Waiting for readings…", L_ + pw / 2, T + ph / 2);
     $("tip").style.display = "none";
     return;
+  }
+  // fast gauge: the spread of each slice (min .. max) as a light band behind the line
+  if (pts.some(p => p[2].length > 7)) {
+    c.fillStyle = TH.cgreen; c.globalAlpha = .22; c.beginPath();
+    pts.forEach((p, i) => { const x = X(p[0]), y = Y(grams(rMax(p[2]))); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+    for (let i = pts.length - 1; i >= 0; i--) c.lineTo(X(pts[i][0]), Y(grams(rMin(pts[i][2]))));
+    c.closePath(); c.fill(); c.globalAlpha = 1;
   }
   // the line: printer green, 2px
   c.strokeStyle = TH.cgreen; c.lineWidth = 2; c.lineJoin = "round"; c.beginPath();
@@ -2596,7 +2606,8 @@ async function pollLive() {
     if (j.seq < lastSeq) { readings = []; temps = []; lastSeq = 0; }   // the app restarted
     const jb = j.job;
     for (const x of j.r) if (x[0] > lastSeq) {
-      readings.push([x[0], x[1], x[2], jb.active ? jb.phase : "", jb.active && jb.layer >= 0 ? jb.layer : "", jb.active ? jb.csv : null]);
+      readings.push([x[0], x[1], x[2], jb.active ? jb.phase : "", jb.active && jb.layer >= 0 ? jb.layer : "", jb.active ? jb.csv : null]
+        .concat(x.length >= 5 ? [x[3], x[4], x[5]] : []));             // fast gauge: a slice = mean, min, max, n
       lastSeq = x[0];
     }
     if (readings.length && readings[0][1] < readings[readings.length - 1][1] - 900)
@@ -2696,7 +2707,7 @@ const WRITE_SEL = ["#pfinok", "#lightsw", "label:has(#lightsw)", "#soundsw", "la
   "#fxsw", "#fxoff", "#fxon", "#slapply", "#tapply", "#tcon", "label:has(#tcon)", "#gsapply", "#gssearch", "#slbeep", "label:has(#slbeep)", "#slbtest",
   "#slsave", "#sldel", "#hdel", "#htldel", "#mapply", "#calopen", "#calapply", "#logall", "#pwchange", "#cfwup", "#stockrestore", "#telsw", "label:has(#telsw)",
   "#plist button[data-pa]", "#mbaks button[data-restore]", "#mbaks button[data-delbak]", "#tlsw", "#featlist [data-sw]", "#featlist [data-note]", "#featlist label.fnote",
-  "#oigf", "label:has(#oigf)", "#oiterm", "label:has(#oiterm)", "#termrun", "#termstop", "#gfbody button[data-gf]", "[data-dg]"].join(",");
+  "#oigf", "label:has(#oigf)", "#oiterm", "label:has(#oiterm)", "#termrun", "#termstop", "#gfbody button[data-gf]", "#gfrate", "[data-dg]"].join(",");
 // The cards made for writing are greyed as a whole while logged out, except their graphs (canvas / svg role="img"): a block of the card
 // that holds no graph is greyed, the graph and the path to it stay. The other controls (Force card, Features list) are greyed one by one.
 const WRITE_CARDS = "#xmcard, #wtcard, #excard, #rpcard, #mxcard, #fxcard, #heatcard, #fancard, #dwcard, #gscard, #dlcard, #spcard, #tiltcard, #slsetcard, #slowcard, #setcard, #machcard";
@@ -6319,8 +6330,18 @@ for (const k in OI_TXT) $(OI_TXT[k].sw).addEventListener("click", e => { e.preve
 const GF = {i: null, busy: false};
 const GF_IMG = {probe: ["Probe (1.1.6)", "stock program, newer number: does the boot loader take a file?"],
   "40hz": ["40 readings/s (1.1.7)", "the sensor is read at 40 Hz"], revert: ["Revert (1.1.8)", "stock program, still newer number: the way back"],
+  "640hz": ["Up to 120 readings/s (1.1.9)", "the sensor is read at 640 Hz and smoothed on the board (a new value every ~1.6 ms); set the poll rate below"],
+  revert2: ["Revert from 640 Hz (1.1.10)", "stock program, the newest number: the way back after 1.1.9"],
   stock: ["Original file", "puts the stock file back (the board may keep a newer one)"]};
-const GF_STATE = {stock: "Original (stock 1.1.0)", probe: "Probe 1.1.6 installed", "40hz": "40 readings/s 1.1.7 installed", revert: "Revert 1.1.8 installed", unknown: "Unknown file"};
+const GF_STATE = {stock: "Original (stock 1.1.0)", probe: "Probe 1.1.6 installed", "40hz": "40 readings/s 1.1.7 installed", revert: "Revert 1.1.8 installed",
+  "640hz": "640 Hz 1.1.9 installed", revert2: "Revert 1.1.10 installed", unknown: "Unknown file"};
+// poll rate of the app's gauge loop (libsgtap "gaugerate N", live.json gs.set / gs.ok)
+function gfRateHtml() {
+  const G = L && L.gs; if (!G || !G.ok) return "";
+  const o = [[0, "Stock (about 30/s with a fast board)"], [40, "40 per second"], [80, "80 per second (640 Hz board)"], [120, "120 per second (640 Hz board)"]];
+  return `<div class="gfrow"><div style="min-width: 0"><div style="font-weight: 500">Poll rate</div><div class="sub">How often the printer asks the board for a value: for the force-based release. The page shows the same data as slices (min / max / mean) and stays light.</div></div>` +
+    `<select id="gfrate" class="dfield" style="width: auto; margin: 0">${o.map(([v, t]) => `<option value="${v}"${G.set === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>`;
+}
 async function gfLoad() {
   try { const r = await fetch(HELPER + "/api/gaugefw", {cache: "no-store"}); GF.i = r.ok ? await r.json() : null; } catch (e) { GF.i = null; }
   gfRender();
@@ -6336,8 +6357,15 @@ function gfRender() {
     `<div class="sub" style="margin-top: 8px">File on the printer: <span style="font-family: 'Roboto Mono', monospace">${esc(i.md5 || "–")}</span>${i.backup ? " · original kept" : ""}</div>` +
     keys.map(k => `<div class="gfrow"><div style="min-width: 0"><div style="font-weight: 500">${esc((GF_IMG[k] || [k])[0])}${i.state === k ? ' <span class="pill">installed</span>' : ""}</div><div class="sub">${esc((GF_IMG[k] || ["", ""])[1])}</div></div>` +
       `<button class="btn" data-gf="${esc(k)}" ${lock || !i.idle || i.state === k || GF.busy ? "disabled" : ""}>Install</button></div>`).join("") +
-    `<div class="desc">After installing: switch the printer off with its power switch, wait 10 s, switch it on and do not switch it off for the next minute. Then check the readings per second (Force card) and the levelling. One step per power cycle: Probe → 40 readings/s → (Revert whenever you want).</div>`;
+    gfRateHtml() +
+    `<div class="desc">After installing: switch the printer off with its power switch, wait 10 s, switch it on and do not switch it off for the next minute. Then check the readings per second (Force card) and the levelling. One step per power cycle: Probe → 40 readings/s → 640 Hz (then a poll rate of 80 or 120) → (Revert whenever you want: Revert after 40 Hz, Revert from 640 Hz after 640 Hz).</div>`;
 }
+$("gfbody").addEventListener("change", async e => {
+  if (e.target.id !== "gfrate") return;
+  const v = +e.target.value;
+  try { await cmd("gaugerate " + v); toast(v ? `Gauge polled ${v} times per second` : "Gauge polling: stock"); } catch (err) { toast("Poll rate: " + err.message, true); }
+  gfRender();
+});
 $("gfbody").addEventListener("click", async e => {
   const bt = e.target.closest("button[data-gf]"); if (!bt || GF.busy) return;
   if (!AUTH.in && !await loginAsk()) return;

@@ -233,8 +233,8 @@ static void gs_release_delay(void)
     uint64_t now, last, tgt;
     double dt, need, k, off;
     struct timespec ts;
-    if (!gs.on || HW(H_PSTATE) != 10)
-        return;
+    if (!gs.on || HW(H_PSTATE) != 10 || (gr_ok && gr_rate))
+        return;                        /* a paced (fast) gauge has no slow poll clock to sync to */
     if (!s_active || s_layer < 0 || (strcmp(s_phase, "rest") != 0 && strcmp(s_phase, "exposure") != 0))
         return;                        /* only the release of a layer: not the start-up moves (probe, level, homing) */
     last = gp_last_us;

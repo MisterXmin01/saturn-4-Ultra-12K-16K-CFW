@@ -22,9 +22,9 @@
 #define FIN_TIMEOUT_US 3000000ull
 
 static int ui_ok = -1;                 /* -1 = not checked yet */
-static int ui_pend;                    /* we set the flag */
-static uint64_t ui_pend_t0;
-static char ui_note[64];
+static int ui_pend __attribute__((unused));                  /* we set the flag */
+static uint64_t ui_pend_t0 __attribute__((unused));
+static char ui_note[64] __attribute__((unused));   /* unused on 12K (no popup addresses) */
 
 static int sgui_check(void)
 {
@@ -45,7 +45,7 @@ static int sgui_check(void)
 #endif
 }
 
-static int sgui_fin_possible(void)
+__attribute__((unused)) static int sgui_fin_possible(void)
 {
 #ifdef SG_FIN_FLAG
     int st = HI(SG_RTM_ST);

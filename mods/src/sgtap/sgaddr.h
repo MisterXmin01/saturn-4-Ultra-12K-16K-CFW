@@ -311,6 +311,9 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_U_BACK       0x188b8u
 #define SG_U_STUB       0x2c164cu
 #define SG_U_PLT        0x18598u
+#define SG_GR_PART      0x7ea68u        /* gauge poll: usleep(10 ms) after a partial frame (return address) */
+#define SG_GR_FRAME     0x7eb54u        /* gauge poll: usleep(10 ms) after a valid frame */
+#define SG_GR_POLL      0x80e88u        /* gauge poll thread: usleep(10 ms) before the next request */
 #define SG_TILT_PORTED  1
 #define SG_T_OBJS       0x2fed30u
 #define SG_T_OPS_ROM    0x210238u
@@ -388,6 +391,11 @@ static const struct { uint32_t a, w; } lt_sig_target[] = {   /* sgui.c light: th
     {0xb2498, 0xebff580e}, {0xb249c, 0xe3a00001}, {0xb24a0, 0xebff35e6}, {0x7fc40, 0xe3500001}, {0x7fc44, 0x8a000013},
     {0x7fc48, 0xe52de004}, {0x7fc4c, 0xe24ddf43}, {0x7fc50, 0xe3a0c009}, {0x884d8, 0xe3510000}, {0x884e0, 0xe30136b0},
     {0x884e4, 0xe340302e}, {0x884e8, 0xe7930180},
+};
+static const struct { uint32_t a, w; } gr_sig_target[] = {   /* sgsys.c gauge rate: movw r0, #10000; bl usleep@plt at each call site */
+    {0x7ea60, 0xe3020710}, {0x7ea64, 0xebfe66cb},
+    {0x7eb4c, 0xe3020710}, {0x7eb50, 0xebfe6690},
+    {0x80e80, 0xe3020710}, {0x80e84, 0xebfe5dc3},
 };
 static const struct { uint32_t a, w; } ui_sig_target[] = {   /* sgui.c: flag setter / clearer, finished and stopped popups (same words on 16K A and B) */
     {0x457cc, 0xe30b31c0}, {0x457d0, 0xe340302e}, {0x457d4, 0xe3a02001}, {0x457d8, 0xe5c3286f}, {0x457dc, 0xe12fff1e},
@@ -483,6 +491,9 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_U_BACK       0x188b4u
 #define SG_U_STUB       0x2c14b4u
 #define SG_U_PLT        0x18598u
+#define SG_GR_PART      0x7e938u        /* gauge poll: usleep(10 ms) after a partial frame (return address) */
+#define SG_GR_FRAME     0x7ea24u        /* gauge poll: usleep(10 ms) after a valid frame */
+#define SG_GR_POLL      0x80d58u        /* gauge poll thread: usleep(10 ms) before the next request */
 #define SG_TILT_PORTED  1
 #define SG_T_OBJS       0x2fed30u
 #define SG_T_OPS_ROM    0x210108u
@@ -561,6 +572,11 @@ static const struct { uint32_t a, w; } lt_sig_target[] = {   /* sgui.c light: th
     {0xb2368, 0xebff580e}, {0xb236c, 0xe3a00001}, {0xb2370, 0xebff35e6}, {0x7fb10, 0xe3500001}, {0x7fb14, 0x8a000013},
     {0x7fb18, 0xe52de004}, {0x7fb1c, 0xe24ddf43}, {0x7fb20, 0xe3a0c009}, {0x883a8, 0xe3510000}, {0x883b0, 0xe30136b0},
     {0x883b4, 0xe340302e}, {0x883b8, 0xe7930180},
+};
+static const struct { uint32_t a, w; } gr_sig_target[] = {   /* sgsys.c gauge rate: movw r0, #10000; bl usleep@plt at each call site */
+    {0x7e930, 0xe3020710}, {0x7e934, 0xebfe6717},
+    {0x7ea1c, 0xe3020710}, {0x7ea20, 0xebfe66dc},
+    {0x80d50, 0xe3020710}, {0x80d54, 0xebfe5e0f},
 };
 static const struct { uint32_t a, w; } ui_sig_target[] = {   /* sgui.c: flag setter / clearer, finished and stopped popups (same words on 16K A and B) */
     {0x457cc, 0xe30b31c0}, {0x457d0, 0xe340302e}, {0x457d4, 0xe3a02001}, {0x457d8, 0xe5c3286f}, {0x457dc, 0xe12fff1e},

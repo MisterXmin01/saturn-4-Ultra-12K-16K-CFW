@@ -26,7 +26,9 @@
 #define AUTO_IDLE_US  10000000u
 #define AUTO_SD_G     1.0
 #define AUTO_MAX_G    25.0
-#define LIVE_N        20              /* readings per live.json, ~4 s at 5 Hz */
+#define LIVE_N        20              /* entries per live.json: the readings since the last write, or (more of them, fast gauge)
+                                         LIVE_N slices [seq_last, t_last, mean, min, max, n] of them, so peaks are never lost */
+#define LIVE_MAX      600             /* readings looked at per write (0.5 s): 1200/s at most */
 
 /* sgwait.c, #included after this file */
 static void sgwait_init(void);
@@ -88,6 +90,7 @@ static int sl_apply_set(const double v[6], char *res, size_t len);
 static const double sl_def[6];
 /* sgsys.c */
 static void sgsys_tick(void);
+static void sggr_cmd(const char *c, char *res, size_t len);
 /* sgui.c */
 static void sgui_cmd(const char *c, char *res, size_t len);
 static void sgui_tick(void);
@@ -439,6 +442,8 @@ static void run_cmd(const char *id, char *c)
         sgdisp_seq(c + 7, cmd_res, sizeof cmd_res);
     } else if (strncmp(c, "mx ", 3) == 0) {
         sgmx_cmd(c + 3, cmd_res, sizeof cmd_res);
+    } else if (strncmp(c, "gaugerate ", 10) == 0) {
+        sggr_cmd(c + 10, cmd_res, sizeof cmd_res);
     } else if (strncmp(c, "heatmode ", 9) == 0) {
         sgheat_mode_cmd(c + 9, cmd_res, sizeof cmd_res);
     } else if (strcmp(c, "finok") == 0 || strncmp(c, "light ", 6) == 0 || strncmp(c, "sound ", 6) == 0) {
@@ -509,11 +514,25 @@ static int sgalerts_json(char *buf, size_t len)
     return n;
 }
 
+/* no libm in this library: Newton's square root (x >= 0) */
+static double gs_sqrt(double x)
+{
+    double r = x > 1 ? x : 1;
+    for (int i = 0; i < 40 && x > 0; i++)
+        r = 0.5 * (r + x / r);
+    return x > 0 ? r : 0;
+}
+
 static void write_live(void)
 {
     static char buf[12288];
     char path[160], tmp[168], csv[128], file[160];
-    struct { unsigned seq; uint64_t ts; int32_t raw; } r[LIVE_N];
+    struct { unsigned seq; uint64_t ts; double mean; int32_t raw, mn, mx; int n; } r[LIVE_N];
+    static unsigned live_seq;                     /* last reading sent (writer thread only) */
+    double sd = 0, rps = 0;
+    static unsigned rps_seq;
+    static uint64_t rps_t;
+    uint64_t age = 0;
     unsigned seq, frames, bad;
     int n = 0, len, have, fd;
     uint64_t now = now_us();
@@ -525,12 +544,64 @@ static void write_live(void)
     frames = g_frames;
     bad = g_crc_bad;
     have = g_have;
-    for (unsigned i = 0; i < LIVE_N && i < hpos && i < HIST; i++) {
-        unsigned k = hpos - 1 - i;
-        r[n].seq = k + 1;
-        r[n].ts = hist[k % HIST].ts;
-        r[n].raw = hist[k % HIST].raw;
-        n++;
+    {
+        unsigned newn = hpos - live_seq, avail = hpos < HIST ? hpos : HIST, take;
+        if (newn > LIVE_MAX || live_seq > hpos)
+            newn = LIVE_MAX;
+        take = newn < LIVE_N ? LIVE_N : newn;      /* at least the last LIVE_N readings (a fresh page sees history) */
+        if (take > avail)
+            take = avail;
+        if (take <= LIVE_N) {                     /* slow gauge: every reading as it is (newest first) */
+            for (unsigned i = 0; i < take; i++) {
+                unsigned k = hpos - 1 - i;
+                r[n].seq = k + 1;
+                r[n].ts = hist[k % HIST].ts;
+                r[n].raw = r[n].mn = r[n].mx = hist[k % HIST].raw;
+                r[n].mean = r[n].raw;
+                r[n].n = 1;
+                n++;
+            }
+        } else {                                  /* fast gauge: LIVE_N slices, newest first */
+            for (unsigned b = 0; b < LIVE_N; b++) {
+                unsigned hi = take * (LIVE_N - b) / LIVE_N, lo = take * (LIVE_N - 1 - b) / LIVE_N;   /* readings [lo, hi) back from hpos */
+                double s = 0;
+                if (hi <= lo)
+                    continue;
+                r[n].seq = hpos - lo;
+                r[n].ts = hist[(hpos - 1 - lo) % HIST].ts;
+                r[n].mn = r[n].mx = r[n].raw = hist[(hpos - 1 - lo) % HIST].raw;
+                for (unsigned i = lo; i < hi; i++) {
+                    int32_t v = hist[(hpos - 1 - i) % HIST].raw;
+                    s += v;
+                    if (v < r[n].mn)
+                        r[n].mn = v;
+                    if (v > r[n].mx)
+                        r[n].mx = v;
+                }
+                r[n].n = (int)(hi - lo);
+                r[n].mean = s / r[n].n;
+                n++;
+            }
+        }
+        if (hpos) {                               /* noise of the last 0.5 s (raw counts), age of the last reading */
+            unsigned m = newn < 2 ? 0 : newn > avail ? avail : newn;
+            double s = 0, q = 0;
+            for (unsigned i = 0; i < m; i++) {
+                double v = hist[(hpos - 1 - i) % HIST].raw;
+                s += v;
+                q += v * v;
+            }
+            if (m >= 2 && q / m - (s / m) * (s / m) > 0)
+                sd = gs_sqrt(q / m - (s / m) * (s / m));
+            age = now - hist[(hpos - 1) % HIST].ts;
+        }
+        live_seq = hpos;
+    }
+    if (rps_t && now > rps_t + 400000u)
+        rps = (double)(hpos - rps_seq) * 1e6 / (double)(now - rps_t);
+    if (!rps_t || now > rps_t + 400000u) {
+        rps_t = now;
+        rps_seq = hpos;
     }
     snprintf(file, sizeof file, "%s", print_file);
     pthread_mutex_unlock(&glock);
@@ -544,10 +615,16 @@ static void write_live(void)
     }
     len = snprintf(buf, sizeof buf, "{\"v\":1,\"now\":%.3f,\"seq\":%u,\"have\":%d,\"frames\":%u,"
                    "\"crc_bad\":%u,\"k\":%.3f,\"r\":[", wall, seq, have, frames, bad, w_k);
-    for (int i = n - 1; i >= 0; i--)              /* oldest first */
-        len += snprintf(buf + len, sizeof buf - (size_t)len, "[%u,%.3f,%d]%s", r[i].seq,
-                        wall - (now - r[i].ts) / 1e6, (int)r[i].raw, i ? "," : "");
-    len += snprintf(buf + len, sizeof buf - (size_t)len, "],\"ref\":");
+    for (int i = n - 1; i >= 0; i--) {            /* oldest first */
+        if (r[i].n > 1)
+            len += snprintf(buf + len, sizeof buf - (size_t)len, "[%u,%.3f,%.0f,%d,%d,%d]%s", r[i].seq,
+                            wall - (now - r[i].ts) / 1e6, r[i].mean, (int)r[i].mn, (int)r[i].mx, r[i].n, i ? "," : "");
+        else
+            len += snprintf(buf + len, sizeof buf - (size_t)len, "[%u,%.3f,%d]%s", r[i].seq,
+                            wall - (now - r[i].ts) / 1e6, (int)r[i].raw, i ? "," : "");
+    }
+    len += snprintf(buf + len, sizeof buf - (size_t)len, "],\"gs\":{\"rps\":%.1f,\"sd\":%.0f,\"age\":%u,\"set\":%d,\"ok\":%d},\"ref\":",
+                    rps, sd, (unsigned)(age / 1000u), gr_rate, gr_ok);
     if (cur_ref(&ref, &src))
         len += snprintf(buf + len, sizeof buf - (size_t)len,
                         "{\"raw\":%.1f,\"src\":\"%s\",\"t\":%ld,\"layer\":%d}", ref, src,
