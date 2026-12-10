@@ -9,15 +9,26 @@
  *    (Settings: 1); a swipe over 20 px moves the page, the page tick scrolls to (480 - 16) * page, the dots are drawn from
  *    page / last page. We add a third page: an object at x 928 (480 x 700, so the container can scroll to 928) with two
  *    tiles like the app's (16,25 / 250,25, 214 x 300, the app's icons 2159 / 2596), "Resin profiles" and "Motion profiles"
- *    with the profile in use, and set the last page to 2 while Settings is shown. Our objects pass their touches on to the
+ *    with the profile in use, and set the last page to 2 while Settings is shown. A third tile, "CFW settings", fills the
+ *    free slot of page 2 (714,345; only the app's empty object 710,125 234 x 234 reaches into it), else page 3 (16,345).
+ *    While one of our menus is open over Settings the last page is 0 (the app draws no dots then) and the page stays. Our objects pass their touches on to the
  *    container (EVENT_BUBBLE), so the app's swipe works on them too; a tap counts only when the app's own press / release
  *    points (0x2ea30c / 0x2ea310) are at most 20 px apart, as for its tiles. Added only while Settings is on the screen,
  *    when widgets 3 / 20 / 33 / 44 are where widget2.bin puts them and nothing shown covers the new tiles (pick.set why).
  *  - the file details popup: its RESIN / MOTION button (sgpick.c).
  *  - the print page (UI page 10, window 10): a "Profiles" button on the preview's top right; live adjustments (a saved
  *    resin profile in use is reloaded: its times apply from the next layer; a motion profile in use is re-sent).
- * One overlay at a time (pm.root): a child of the Settings container, of the popup's panel or of the print page's background
- * (widget 0), so LVGL deletes it with them; its DELETE event clears our pointers. Event callbacks only queue codes; pm_tick
+ *  - the Print mode page (UI page 34, window 34: box 0, mode name 1, arrows 2 / 3; the app flips its byte SG_UI + 0x75c
+ *    0 low / 1 high speed on either arrow and saves it): a third state "Custom" = custom tilt speeds on (tiltmode 1, the
+ *    motion profile in use); Low / High speed switch them off (stock speeds of that mode). Our callbacks on the arrows run
+ *    after the app's; pm_tick then sets the byte (+ save_ui_params) and the tilt mode for the state after the one shown,
+ *    and shows "Custom" with the app's icon 2596 and a "Resin & motion profiles" button under the box.
+ * The header's back arrow (window 0 widget 9, it sends the page the app's "back" event: Settings -> home) is covered by a
+ * clear button of ours while a menu of ours is open: it goes back one step in our menu (editor -> list -> closed).
+ * CFW settings (tab 2): version, dashboard address, switches kept as files in /customer/mod: stockbg (the stock dotted
+ * wallpaper, window 0 widgets 0 / 4 = image 2041; default: their image hidden, black), prbtn_off, pickbtn_off, pmode_off.
+ * One overlay at a time (pm.root): a child of the Settings container, of the popup's panel, of the print page's background
+ * (widget 0) or of the Print mode page, so LVGL deletes it with them; its DELETE event clears our pointers. Event callbacks only queue codes; pm_tick
  * (UI thread, from sgpick_tick, outside LVGL's event processing) does the work.
  * Files as the dashboard writes them: <csvdir>/resins/<name>.txt (bottom / transition / preheat / printtemp lines, then rows
  * "um bottom_ms normal_ms wait_b_ms wait_n_ms") and <csvdir>/tiltprofiles/<name>.txt ("n N" + four "stage move first angle
@@ -25,6 +36,11 @@
  * whose values equal the printer's custom tilt values (custom speeds on). Kill switch for the Settings tiles:
  * /customer/mod/sgprof_disable (sgpick_disable switches all of it off).
  */
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <net/if.h>
+#include <sys/ioctl.h>
+
 #define PM_MAX     24                  /* profiles listed per kind */
 #define PM_RROWS   RP_ROWS             /* resin rows edited */
 #define PM_FMAX    (4 + 2 * PM_RROWS)
@@ -33,11 +49,25 @@
 #define PM_SETPAGE 3u
 #define EV_LONGREP 6                   /* LV_EVENT_LONG_PRESSED_REPEAT */
 #define PM_PRPAGE  10u                 /* the print page */
+#ifndef PM_WIN0
 #define PM_MENU    0x2ea2b8u           /* menus of page 3: shown menu (3 = Settings), its page, its last page */
 #define PM_MPAGE   0x2ea2bcu
 #define PM_MLAST   0x2ea2c0u
 #define PM_PRESS   0x2ea30cu           /* lv_point_t of the last press / click on page 3 (the app's tap test) */
 #define PM_RELEASE 0x2ea310u
+#define PM_WIN0    0x302c20u           /* window 0 (background, header with the back arrow): widget structs by index */
+#define PM_PMODE   (SG_UI + 0x75cu)    /* print mode byte: 0 low speed, 1 high speed */
+#define PM_TRTEXT  0xbd680u            /* const char *tr_text(int id) */
+#define PM_SAVEUI  SG_SAVE_UI          /* int save_ui_params(void) */
+#define PM_CFGDIR  "/customer/mod"
+#define PM_TILT_OK() (tp_ok && h_ok && w_ok)
+#endif
+#define PM_MODEPAGE 34u
+#define CF_STOCKBG 1                   /* CFW settings: switch files in PM_CFGDIR */
+#define CF_NOPRBTN 2
+#define CF_NOPICK  4
+#define CF_NOMODE  8
+#define PM_NCFG    4
 #define F_BUBBLE   0x4000u             /* LV_OBJ_FLAG_EVENT_BUBBLE */
 #define F_CLICK    0x2u                /* LV_OBJ_FLAG_CLICKABLE */
 #define C_TILE     0xff111111u
@@ -53,13 +83,18 @@
 #define lv_img_set_src_(o, s)      ((void (*)(lvo, const void *))(uintptr_t)SG_LV_IMG_SRC)(o, s)
 #endif
 
-enum { PM_CLOSE = 1, PM_TAB0, PM_TAB1, PM_NEW, PM_BACK, PM_SAVE, PM_USE, PM_DUP, PM_DEL, PM_TILE0, PM_TILE1, PM_PRINT };
+enum { PM_CLOSE = 1, PM_TAB0, PM_TAB1, PM_NEW, PM_BACK, PM_SAVE, PM_USE, PM_DUP, PM_DEL, PM_TILE0, PM_TILE1, PM_TILE2, PM_PRINT,
+       PM_HBACK, PM_MLEFT, PM_MRIGHT, PM_MPROF };
+#define PM_CFG   400                   /* + CFW settings row */
 #define PM_NAME  100                   /* + row: use it (PM_NAME + PM_MAX: none / stock) */
 #define PM_EDIT  200                   /* + row */
 #define PM_STEP  300                   /* + field * 2 + (plus) */
 #define PM_KILL  1000                  /* DELETE of the overlay */
 #define PM_TKILL 1001                  /* DELETE of our Settings page */
 #define PM_PKILL 1002                  /* DELETE of the print page button */
+#define PM_BKILL 1003                  /* ... of the back arrow cover */
+#define PM_CKILL 1004                  /* ... of the CFW settings tile */
+#define PM_MKILL 1005                  /* ... of the Print mode page's box */
 
 enum { FK_TEMP = 1, FK_LAY, FK_MS, FK_NUM, FK_SPD, FK_ANG };
 struct pm_f { int v, lo, hi, step, kind; char grp[24], lab[28]; };
@@ -71,15 +106,22 @@ static struct {
     int why;                           /* last Settings check: 0 tiles there, 1 other page, 2 container, 3 hidden, 4 tiles,
                                           5 place taken, 6 not the Settings menu */
     unsigned tiles_n, tick, pbtn_n;
-    lvo tpage, tile[2], tname[2], tcont;   /* our Settings page, its tiles, their name labels, the container */
-    char tshown[2][40];
+    lvo tpage, tile[3], tname[3], tcont;   /* our Settings page, the tiles, their name labels, the container */
+    char tshown[3][40];
+    int cslot, blk[4];                 /* CFW tile on page 2's free slot; what took a place (container coordinates) */
+    int opage;                         /* Settings page under our open menu */
     lvo pbtn;                          /* the print page's Profiles button */
+    lvo bcatch;                        /* over the header's back arrow while a menu of ours is open */
+    int cfg, cfg_read;                 /* CF_ bits */
+    lvo bgo[2], bghid[2];              /* window 0 backgrounds made black, images we hid */
+    lvo mbox, mimg, mlab, mpbtn, mplab;    /* Print mode page: box, its image, the mode name, our profiles button + text */
+    int mshown;                        /* state shown there: -1 unknown, 0 low, 1 high, 2 custom */
     lvo banner[2], gbar[4][2];         /* motion editor: stage banners, speed graph bars */
     lvo root, body, list, msgl, stl;   /* overlay, its content, scroll list, message / status lines */
     lvo vlab[PM_FMAX];
     lvo cont;                          /* the Settings container the overlay is in (scrolling off while open) */
-    int cont_scroll, ctx;              /* ctx 1 Settings, 2 file details popup */
-    int w, h, tab, view;               /* tab 0 resin 1 motion; view 0 list 1 editor */
+    int cont_scroll, ctx;              /* ctx 1 Settings, 2 file details popup, 3 print page, 4 Print mode page */
+    int w, h, tab, view;               /* tab 0 resin 1 motion 2 CFW settings; view 0 list 1 editor */
     int q[16];
     unsigned qh, qt;
     char names[PM_MAX][40];
@@ -111,12 +153,51 @@ static void pm_ev(void *e)
             pm.tpage = pm.tile[0] = pm.tile[1] = pm.tname[0] = pm.tname[1] = pm.tcont = NULL;
         else if (u == PM_PKILL)
             pm.pbtn = NULL;
+        else if (u == PM_BKILL)
+            pm.bcatch = NULL;
+        else if (u == PM_CKILL)
+            pm.tile[2] = pm.tname[2] = NULL;
+        else if (u == PM_MKILL)
+            pm.mbox = pm.mimg = pm.mlab = pm.mpbtn = pm.mplab = NULL;
         return;
     }
     if (code == EV_LONGREP && !(u >= PM_STEP && u < PM_STEP + 2 * PM_FMAX))
         return;
     if ((code == EV_CLICKED || code == EV_LONGREP) && pm.qt - pm.qh < 16)
         pm.q[pm.qt++ & 15] = u;
+}
+
+/* ---- CFW settings: switch files ---- */
+static const char *const pm_cff[PM_NCFG] = {"stockbg", "prbtn_off", "pickbtn_off", "pmode_off"};
+
+static void pm_cfg_load(void)
+{
+    char path[200];
+    pm.cfg = 0;
+    for (int i = 0; i < PM_NCFG; i++) {
+        snprintf(path, sizeof path, "%s/%s", PM_CFGDIR, pm_cff[i]);
+        if (access(path, F_OK) == 0)
+            pm.cfg |= 1 << i;
+    }
+    pm.cfg_read = 1;
+}
+
+static int pm_cfg_set(int i, int on)                  /* on = the file is there */
+{
+    char path[200];
+    int fd;
+    snprintf(path, sizeof path, "%s/%s", PM_CFGDIR, pm_cff[i]);
+    if (on) {
+        if ((fd = real_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0)
+            return 0;
+        real_close(fd);
+        pm.cfg |= 1 << i;
+    } else {
+        if (unlink(path) != 0 && access(path, F_OK) == 0)
+            return 0;
+        pm.cfg &= ~(1 << i);
+    }
+    return 1;
 }
 
 static void pm_msg(const char *t)
@@ -691,6 +772,71 @@ static void pm_edit_view(void)
     pm_btn(pm.body, P + 2 * (b3 + 12), pm.h - 64, b3, 54, 0, PM_BACK, 0x18, "Back");
 }
 
+/* "saturn4-fw mod V1.19 (...)" -> "V1.19" */
+static void pm_version(char *out, size_t len)
+{
+    char b[200], *v, *e;
+    int fd, n;
+    snprintf(out, len, "?");
+    snprintf(b, sizeof b, "%s/VERSION", PM_CFGDIR);
+    if ((fd = real_open(b, O_RDONLY, 0)) < 0)
+        return;
+    n = (int)read(fd, b, sizeof b - 1);
+    real_close(fd);
+    b[n > 0 ? n : 0] = 0;
+    if (!(v = strstr(b, " V")))
+        return;
+    v++;
+    for (e = v; *e && *e != ' ' && *e != '\n' && *e != '\r'; e++)
+        ;
+    *e = 0;
+    snprintf(out, len, "%s", v);
+}
+
+/* the printer's address (WiFi, else wired) */
+static void pm_ip(char *out, size_t len)
+{
+    static const char *const ifs[2] = {"wlan0", "eth0"};
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    out[0] = 0;
+    for (int k = 0; s >= 0 && k < 2 && !out[0]; k++) {
+        struct ifreq r;
+        memset(&r, 0, sizeof r);
+        snprintf(r.ifr_name, sizeof r.ifr_name, "%s", ifs[k]);
+        if (ioctl(s, SIOCGIFADDR, &r) == 0) {
+            const unsigned char *a = (const unsigned char *)&((struct sockaddr_in *)(void *)&r.ifr_addr)->sin_addr;
+            snprintf(out, len, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+        }
+    }
+    if (s >= 0)
+        real_close(s);
+}
+
+static void pm_cfg_view(void)
+{
+    static const char *const nm[PM_NCFG] = {"Plain background", "Profiles button while printing", "RESIN / MOTION on files",
+                                            "Custom print mode"};
+    static const char *const ds[PM_NCFG] = {"hides the stock dotted wallpaper", "print screen: live resin / motion changes",
+                                            "button in the file details window", "Print mode: third choice, your motion profile"};
+    const int P = 16, W = pm.w - 2 * P;
+    char v[24], ip[24], t[80];
+    pm_version(v, sizeof v);
+    pm_ip(ip, sizeof ip);
+    pm_text(pm.body, P, 14, 0x1c, C_WHITE, "CFW settings");
+    snprintf(t, sizeof t, "saturn4-fw mod %s", v);
+    pm_text(pm.body, P, 58, 0x16, C_GREY, t);
+    snprintf(t, sizeof t, ip[0] ? "Dashboard: http://%s:3030" : "Dashboard: no network%s", ip);
+    pm_text(pm.body, P, 88, 0x16, C_GREY, t);
+    for (int i = 0; i < PM_NCFG; i++) {
+        int y = 136 + 92 * i, on = !(pm.cfg & 1 << i);
+        pm_text(pm.body, P, y + 6, 0x18, C_WHITE, nm[i]);
+        pm_text(pm.body, P, y + 40, 0x12, C_GREY, ds[i]);
+        pm_btn(pm.body, P + W - 112, y + 4, 112, 60, on, PM_CFG + i, 0x18, on ? "On" : "Off");
+    }
+    pm.msgl = pm_text(pm.body, P, pm.h - 100, 0x12, C_ERR, pm.err);
+    pm_btn(pm.body, P, pm.h - 72, W, 56, 0, PM_CLOSE, 0x18, "Close");
+}
+
 static void pm_render(void)
 {
     if (!pm.root)
@@ -704,6 +850,8 @@ static void pm_render(void)
     lv_obj_clear_flag_(pm.body, F_SCROLL);
     if (pm.view)
         pm_edit_view();
+    else if (pm.tab == 2)
+        pm_cfg_view();
     else
         pm_list_view();
 }
@@ -730,6 +878,8 @@ static void pm_open(lvo parent, int x, int y, int w, int h, int tab, int ctx, lv
     lv_obj_clear_flag_(pm.root, F_SCROLL);
     lv_obj_add_event_cb_(pm.root, pm_ev, EV_DELETE, (void *)(uintptr_t)PM_KILL);
     pm.cont = cont;
+    if (ctx == 1)
+        pm.opage = (int)HW(PM_MPAGE);
     pm.cont_scroll = cont && (HW((uintptr_t)cont + 0x1c) & F_SCROLL);
     if (pm.cont_scroll)
         lv_obj_clear_flag_(cont, F_SCROLL);
@@ -812,6 +962,174 @@ static void pm_new(void)
     if (!pm_save())
         return;
     pm_edit(name);
+}
+
+/* the stock wallpaper (window 0 widgets 0 and 4: a button with image 2041): hidden on a black button, or shown again */
+static void pm_bg(void)
+{
+    static const unsigned wi[2] = {0, 4};
+    uintptr_t a = HW(PM_WIN0), w;
+    int plain = !(pm.cfg & CF_STOCKBG);
+    if (!a)
+        return;
+    for (int k = 0; k < 2; k++) {
+        lvo o, img;
+        w = HW(a + 4u * wi[k]);
+        if (!pk_geom(w, wi[k], 0, 0, 480, 800) || !(o = pk_obj(w)) || !(img = (lvo)(uintptr_t)HW(HW(w + 4) + 4)) ||
+            HW((uintptr_t)img + 4) != (uintptr_t)o)
+            continue;
+        if (plain) {
+            if (pm.bgo[k] != o) {
+                lv_obj_set_style_(o, S_BG, 0xff000000u);
+                lv_obj_set_style_(o, S_BG_OPA, 255);
+                pm.bgo[k] = o;
+            }
+            if (!(HW((uintptr_t)img + 0x1c) & F_HIDDEN)) {
+                lv_obj_add_flag_(img, F_HIDDEN);
+                pm.bghid[k] = img;
+            }
+        } else if (pm.bghid[k] == img) {
+            lv_obj_clear_flag_(img, F_HIDDEN);
+            pm.bghid[k] = NULL;
+        }
+    }
+}
+
+/* Print mode: 0 low, 1 high speed (stock speeds), 2 custom (custom tilt speeds on) */
+static int pm_mode_cur(void)
+{
+    int on;
+    pthread_mutex_lock(&t_lock);
+    on = tc_on;
+    pthread_mutex_unlock(&t_lock);
+    return on ? 2 : HB(PM_PMODE) ? 1 : 0;
+}
+
+static int pm_mode_next(int s, int dir) { return (s + (dir > 0 ? 1 : 2)) % 3; }
+
+static void pm_mode_set(int s)
+{
+    char res[160] = "ok";
+    uint8_t b = s == 1;
+    if (HB(PM_PMODE) != b) {
+        HB(PM_PMODE) = b;
+        ((int (*)(void))(uintptr_t)PM_SAVEUI)();
+    }
+    if ((pm_mode_cur() == 2) != (s == 2))
+        sgtilt_mode_cmd(s == 2 ? "1" : "0", res, sizeof res);
+    if (strncmp(res, "error", 5) == 0)
+        pm_msg(res);
+    pm.mshown = -1;                                   /* the app showed its own byte: show ours */
+}
+
+static void pm_mode_text(void)
+{
+    char t[2][40], b[112];
+    if (!pm.mplab)
+        return;
+    pk_cur(t[0], sizeof t[0]);
+    pm_mname(t[1], sizeof t[1]);
+    snprintf(b, sizeof b, "Resin: %s    Motion: %s", t[0][0] ? t[0] : "none", t[1]);
+    lv_label_set_text_(pm.mplab, b);
+}
+
+static void pm_mode_show(void)
+{
+    static const char *const img[3] = {"/customer/resources/image/2479.png", "/customer/resources/image/2478.png",
+                                       "/customer/resources/image/2596.png"};
+    int s = pm_mode_cur();
+    if (s == pm.mshown) {
+        if (s == 2 && !(++pm.tick & 63))
+            pm_mode_text();
+        return;
+    }
+    pm.mshown = s;
+    lv_img_set_src_(pm.mimg, img[s]);
+    lv_label_set_text_(pm.mlab, s == 2 ? "Custom" : ((const char *(*)(int))(uintptr_t)PM_TRTEXT)(s ? 0x15c : 0x15d));
+    if (pm.mpbtn) {
+        if (s == 2)
+            lv_obj_clear_flag_(pm.mpbtn, F_HIDDEN);
+        else
+            lv_obj_add_flag_(pm.mpbtn, F_HIDDEN);
+    }
+    pm_mode_text();
+}
+
+/* the Print mode page: our arrow callbacks, the profiles button, the state shown */
+static void pm_mode(void)
+{
+    uintptr_t arr;
+    lvo box, a2, a3, w1, img, lab, par, l;
+    if (HW(PM_PAGE) != PM_MODEPAGE || (pm.cfg & CF_NOMODE) || !PM_TILT_OK() || !(arr = HW(PM_WIDGETS)))
+        return;
+    if (!pk_geom(HW(arr), 0, 16, 125, 448, 300) || !pk_geom(HW(arr + 4), 1, 85, 185, 280, 100) ||
+        !pk_geom(HW(arr + 8), 2, 12, 185, 100, 100) || !pk_geom(HW(arr + 12), 3, 336, 185, 100, 100) || !(box = pk_obj(HW(arr))))
+        return;
+    if (box != pm.mbox) {
+        a2 = pk_obj(HW(arr + 8));
+        a3 = pk_obj(HW(arr + 12));
+        w1 = pk_obj(HW(arr + 4));
+        img = (lvo)(uintptr_t)HW(HW(HW(arr) + 4) + 4);
+        lab = (lvo)(uintptr_t)HW(HW(HW(arr + 4) + 4) + 8);
+        par = (lvo)(uintptr_t)HW((uintptr_t)box + 4);
+        if (!a2 || !a3 || !w1 || !img || !lab || !par || HW((uintptr_t)img + 4) != (uintptr_t)box ||
+            HW((uintptr_t)lab + 4) != (uintptr_t)w1)
+            return;
+        pm.mbox = box;
+        pm.mimg = img;
+        pm.mlab = lab;
+        pm.mshown = -1;
+        lv_obj_add_event_cb_(a2, pm_ev, EV_CLICKED, (void *)(uintptr_t)PM_MLEFT);
+        lv_obj_add_event_cb_(a3, pm_ev, EV_CLICKED, (void *)(uintptr_t)PM_MRIGHT);
+        lv_obj_add_event_cb_(box, pm_ev, EV_DELETE, (void *)(uintptr_t)PM_MKILL);
+        if ((pm.mpbtn = lv_btn_create_(par))) {
+            int c[5], b[5];
+            pk_where(par, c);
+            pk_where(box, b);
+            lv_obj_set_pos_(pm.mpbtn, b[0] - c[0], b[3] - c[1] + 25);
+            lv_obj_set_size_(pm.mpbtn, 448, 104);
+            pk_box(pm.mpbtn, C_BOX, C_SELLINE, 16);
+            lv_obj_set_style_(pm.mpbtn, S_BORDER_W, 2);
+            lv_obj_add_flag_(pm.mpbtn, F_HIDDEN);
+            lv_obj_add_event_cb_(pm.mpbtn, pm_ev, EV_CLICKED, (void *)(uintptr_t)PM_MPROF);
+            if ((l = pk_label(pm.mpbtn, 0x1a, C_WHITE, 0, "Resin & motion profiles  >")))
+                lv_obj_set_pos_(l, 20, 16);
+            if ((pm.mplab = pk_label(pm.mpbtn, 0x16, C_SELLINE, 0, "")))
+                lv_obj_set_pos_(pm.mplab, 20, 60);
+        }
+    }
+    pm_mode_show();
+}
+
+/* a clear button over the header's back arrow while a menu of ours is open */
+static void pm_backcatch(void)
+{
+    uintptr_t a, w;
+    lvo o9, par;
+    int c[5], p[5];
+    if (!pm.root) {
+        if (pm.bcatch) {
+            lvo b = pm.bcatch;
+            pm.bcatch = NULL;
+            lv_obj_del_(b);
+        }
+        return;
+    }
+    if (pm.bcatch || !(a = HW(PM_WIN0)))
+        return;
+    w = HW(a + 4u * 9);
+    if (!pk_geom(w, 9, 0, 0, 100, 100) || !(o9 = pk_obj(w)) || !(par = (lvo)(uintptr_t)HW((uintptr_t)o9 + 4)))
+        return;
+    if (!(pm.bcatch = lv_btn_create_(par)))
+        return;
+    pk_where(o9, c);
+    pk_where(par, p);
+    lv_obj_set_pos_(pm.bcatch, c[0] - p[0], c[1] - p[1]);
+    lv_obj_set_size_(pm.bcatch, 100, 100);
+    pk_box(pm.bcatch, C_PANEL, 0, 0);
+    lv_obj_set_style_(pm.bcatch, S_BG_OPA, 0);
+    lv_obj_add_event_cb_(pm.bcatch, pm_ev, EV_CLICKED, (void *)(uintptr_t)PM_HBACK);
+    lv_obj_add_event_cb_(pm.bcatch, pm_ev, EV_DELETE, (void *)(uintptr_t)PM_BKILL);
 }
 
 static void pm_do(int u)
@@ -910,7 +1228,33 @@ static void pm_do(int u)
         pm.view = 0;
         pm.err[0] = 0;
         pm_render();
-    } else if ((u == PM_TILE0 || u == PM_TILE1) && pm.tcont) {
+    } else if (u == PM_HBACK && pm.root) {             /* the header's back arrow: one step back in our menu */
+        if (pm.view) {
+            pm.view = pm.del_arm = 0;
+            pm.err[0] = 0;
+            pm_render();
+        } else {
+            pm_close();
+        }
+    } else if (u >= PM_CFG && u < PM_CFG + PM_NCFG && pm.root && pm.tab == 2) {
+        int i = u - PM_CFG;
+        if (!pm_cfg_set(i, !(pm.cfg & 1 << i)))
+            pm_msg("cannot write /customer/mod");
+        else
+            pm.err[0] = 0;
+        if (i == 0)
+            pm_bg();
+        pm_render();
+    } else if ((u == PM_MLEFT || u == PM_MRIGHT) && pm.mbox && HW(PM_PAGE) == PM_MODEPAGE && pm.mshown >= 0) {
+        pm_mode_set(pm_mode_next(pm.mshown, u == PM_MRIGHT ? 1 : -1));
+    } else if (u == PM_MPROF && pm.mbox && HW(PM_PAGE) == PM_MODEPAGE) {
+        lvo par = (lvo)(uintptr_t)HW((uintptr_t)pm.mbox + 4);
+        int c[5];
+        if (par) {
+            pk_where(par, c);
+            pm_open(par, -c[0], 100 - c[1], 480, 700, 1, 4, NULL);
+        }
+    } else if ((u == PM_TILE0 || u == PM_TILE1 || u == PM_TILE2) && pm.tcont) {
         uintptr_t arr = HW(PM_WIDGETS);
         lvo o44 = arr ? pk_obj(HW(arr + 4u * 44)) : NULL;
         int c[5], dx = (int)(int16_t)HW(PM_RELEASE) - (int)(int16_t)HW(PM_PRESS);
@@ -929,12 +1273,13 @@ static void pm_do(int u)
 /* ---- Settings tiles ---- */
 static void pm_tile_text(void)
 {
-    char t[2][40];
+    char t[3][40];
     pk_cur(t[0], sizeof t[0]);
     if (!t[0][0])
         snprintf(t[0], sizeof t[0], "none");
     pm_mname(t[1], sizeof t[1]);
-    for (int k = 0; k < 2; k++)
+    pm_version(t[2], sizeof t[2]);
+    for (int k = 0; k < 3; k++)
         if (pm.tname[k] && strcmp(t[k], pm.tshown[k]) != 0) {
             snprintf(pm.tshown[k], sizeof pm.tshown[k], "%s", t[k]);
             lv_label_set_text_(pm.tname[k], t[k]);
@@ -974,6 +1319,7 @@ static int pm_settings_check(lvo *cp)
         return 4;
     spec = HW((uintptr_t)cont + 8);                   /* LVGL spec_attr {children, child_cnt}: nothing shown where our tiles go */
     cnt = spec ? HW(spec + 4) : 0;
+    pm.cslot = 1;
     for (unsigned i = 0; spec && i < cnt && i < 96; i++) {
         lvo ch = (lvo)(uintptr_t)HW(HW(spec) + 4u * i);
         int x1, y1, x2, y2;
@@ -984,26 +1330,45 @@ static int pm_settings_check(lvo *cp)
         y1 = c[1] - a[1] + 25;
         x2 = c[2] - a[0] + 480;
         y2 = c[3] - a[1] + 25;
-        if (x2 > x1 && y2 > y1 && x1 < 944 + 448 && x2 >= 944 && y1 < 25 + 300 && y2 >= 25)
+        if (x2 <= x1 || y2 <= y1)
+            continue;
+        if (x1 < 944 + 448 && x2 >= 944 && y1 < 25 + 620 && y2 >= 25) {
+            pm.blk[0] = x1, pm.blk[1] = y1, pm.blk[2] = x2, pm.blk[3] = y2;
             return 5;
+        }
+        if (x1 < 714 + 214 && x2 >= 714 && y1 < 345 + 300 && y2 >= 345 && !(x1 == 710 && y1 == 125 && y2 < 400)) {
+            pm.blk[0] = x1, pm.blk[1] = y1, pm.blk[2] = x2, pm.blk[3] = y2;
+            pm.cslot = 0;                             /* the app's empty object 710,125 234 x 234 does not count */
+        }
     }
     return 0;
 }
 
 /* Settings shown with our page: its last page is 2 (the app sets 1 each time Settings opens); a style write redraws the dots */
-static void pm_settings_last(lvo cont)
+/* Settings with our page: its last page is 2 (the app sets 1 each time Settings opens), 0 while a menu of ours is open
+   (no dots; the page it was opened on stays); a style write redraws the dots */
+static void pm_dots(void)
 {
-    if (!(HW((uintptr_t)cont + 0x1c) & F_HIDDEN) && HW(PM_MENU) == 3u && HW(PM_MLAST) == 1u) {
-        HW(PM_MLAST) = 2u;
+    lvo cont = pm.tcont;
+    uint32_t want, cur;
+    if (!cont || HW(PM_PAGE) != PM_SETPAGE || HW(PM_MENU) != 3u || (HW((uintptr_t)cont + 0x1c) & F_HIDDEN))
+        return;
+    want = pm.root && pm.ctx == 1 ? 0u : 2u;
+    if (want == 0 && HW(PM_MPAGE) != (uint32_t)pm.opage)
+        HW(PM_MPAGE) = (uint32_t)pm.opage;
+    cur = HW(PM_MLAST);
+    if (cur <= 2u && cur != want) {
+        HW(PM_MLAST) = want;
         lv_obj_set_style_(cont, S_PAD_R, 0);          /* the page creation set 0 already */
     }
 }
 
 static void pm_settings(void)
 {
-    static const char *const tt[2] = {"Resin profiles", "Motion profiles"};
-    static const char *const img[2] = {"/customer/resources/image/2159.png", "/customer/resources/image/2596.png"};
-    static const int isz[2] = {80, 140};
+    static const char *const tt[3] = {"Resin profiles", "Motion profiles", "CFW settings"};
+    static const char *const img[3] = {"/customer/resources/image/2159.png", "/customer/resources/image/2596.png",
+                                       "/customer/resources/image/2911.png"};
+    static const int isz[3] = {80, 140, 140};
     lvo cont = NULL;
     if (!pm.off)
         pm.off = access("/customer/mod/sgprof_disable", F_OK) == 0 ? -1 : 1;
@@ -1015,7 +1380,7 @@ static void pm_settings(void)
     if (pm.why)
         return;
     if (pm.tpage && pm.tcont == cont) {
-        pm_settings_last(cont);
+        pm_dots();
         if (!(++pm.tick & 127) && !(HW((uintptr_t)cont + 0x1c) & F_HIDDEN))
             pm_tile_text();
         return;
@@ -1030,17 +1395,24 @@ static void pm_settings(void)
     lv_obj_clear_flag_(pm.tpage, F_SCROLL);
     lv_obj_add_flag_(pm.tpage, F_BUBBLE);
     lv_obj_add_event_cb_(pm.tpage, pm_ev, EV_DELETE, (void *)(uintptr_t)PM_TKILL);
-    pm.tshown[0][0] = pm.tshown[1][0] = 0;
-    for (int k = 0; k < 2; k++) {
-        lvo b = lv_btn_create_(pm.tpage), l;
+    pm.tshown[0][0] = pm.tshown[1][0] = pm.tshown[2][0] = 0;
+    for (int k = 0; k < 3; k++) {
+        lvo b = lv_btn_create_(k < 2 || !pm.cslot ? pm.tpage : cont), l;
         if (!b)
             return;
         pm.tile[k] = b;
-        lv_obj_set_pos_(b, 16 + 234 * k, 25);
+        if (k < 2)
+            lv_obj_set_pos_(b, 16 + 234 * k, 25);
+        else if (pm.cslot)
+            lv_obj_set_pos_(b, 714, 345);             /* page 2's free slot */
+        else
+            lv_obj_set_pos_(b, 16, 345);
         lv_obj_set_size_(b, 214, 300);
         pk_box(b, C_TILE, C_TILELINE, 16);
         lv_obj_add_flag_(b, F_BUBBLE);
         lv_obj_add_event_cb_(b, pm_ev, EV_CLICKED, (void *)(uintptr_t)(PM_TILE0 + k));
+        if (k == 2)
+            lv_obj_add_event_cb_(b, pm_ev, EV_DELETE, (void *)(uintptr_t)PM_CKILL);
         if ((l = lv_img_create_(b))) {
             lv_img_set_src_(l, img[k]);
             lv_obj_set_pos_(l, (214 - isz[k]) / 2, 40 + (140 - isz[k]) / 2);
@@ -1051,7 +1423,7 @@ static void pm_settings(void)
             lv_obj_set_pos_(pm.tname[k], 0, 100);
     }
     pm_tile_text();
-    pm_settings_last(cont);
+    pm_dots();
     pm.tiles_n++;
 }
 
@@ -1061,6 +1433,14 @@ static void pm_print(void)
     uintptr_t arr;
     lvo o0, o37;
     int x;
+    if (pm.cfg & CF_NOPRBTN) {
+        if (pm.pbtn) {
+            lvo b = pm.pbtn;
+            pm.pbtn = NULL;
+            lv_obj_del_(b);
+        }
+        return;
+    }
     if (pm.pbtn || HW(PM_PAGE) != PM_PRPAGE || !(arr = HW(PM_WIDGETS)))
         return;
     if (!pk_geom(HW(arr), 0, 0, 0, 480, 800) || !pk_geom(HW(arr + 4), 1, 16, 709, 448, 80) ||
@@ -1081,12 +1461,21 @@ static void pm_print(void)
 }
 
 /* UI thread, every UI loop tick (sgpick_tick) */
+/* UI thread, every UI loop tick (sgpick_tick) */
 static void pm_tick(void)
 {
+    static unsigned n;
+    if (!pm.cfg_read)
+        pm_cfg_load();
+    if (!(n++ & 63))
+        pm_bg();
     pm_settings();
     pm_print();
     while (pm.qh != pm.qt) {
         int u = pm.q[pm.qh++ & 15];
         pm_do(u);
     }
+    pm_mode();
+    pm_backcatch();
+    pm_dots();
 }

@@ -25,6 +25,22 @@ static uint32_t fake_page = 4;          /* UI page: neither Settings nor the pri
 #define S_PAD_T 0x1810u
 #define S_PAD_L 0x1812u
 #define S_PAD_R 0x1813u
+#define S_BG 0x20u
+#define HB(a) (*(volatile uint8_t *)(uintptr_t)(a))
+static uint32_t fake_zero[16];          /* window 0 / menu words: nothing there */
+static uint8_t fake_pmode;
+static char cfgdir[160];
+#define PM_WIN0 ((uintptr_t)&fake_zero[0])
+#define PM_MENU ((uintptr_t)&fake_zero[1])
+#define PM_MPAGE ((uintptr_t)&fake_zero[2])
+#define PM_MLAST ((uintptr_t)&fake_zero[3])
+#define PM_PRESS ((uintptr_t)&fake_zero[4])
+#define PM_RELEASE ((uintptr_t)&fake_zero[5])
+#define PM_PMODE ((uintptr_t)&fake_pmode)
+#define PM_TRTEXT 0u
+#define PM_SAVEUI 0u
+#define PM_CFGDIR cfgdir
+#define PM_TILT_OK() 1
 #define RP_ROWS 16
 #define RP_LAYMAX 200
 #define T_NMAX 999
@@ -205,10 +221,16 @@ int main(void)
     snprintf(p, sizeof p, "%s/resins", sg_csvdir);
     mkdir(p, 0755);
     snprintf(p, sizeof p, "%s/resins/Grey.txt", sg_csvdir);
-    FILE *f = fopen(p, "w");
+    FILE *f;
+    f = fopen(p, "w");
     fputs("bottom 6\ntransition 4\npreheat 32\n20 25000 1500 0 0\n50 30000 2500 5000 3000\n", f);
     fclose(f);
     pm.off = -1;                                       /* no Settings page here */
+    snprintf(cfgdir, sizeof cfgdir, "%s", sg_csvdir);
+    snprintf(p, sizeof p, "%s/VERSION", cfgdir);
+    f = fopen(p, "w");
+    fputs("saturn4-fw mod V9.87 (test)\n", f);
+    fclose(f);
     panel = mk(NULL);
     int base = live();
 
@@ -307,6 +329,46 @@ int main(void)
     CHECK(!tc_on, "stock");
     tap("Close");
     CHECK(pm.root == NULL && live() == base, "objects left %d (base %d)", live(), base);
+
+    /* the header's back arrow: editor -> list -> closed */
+    pm_open(panel, 0, 0, 448, 664, 1, 2, NULL);
+    tap("+ New");
+    CHECK(pm.view == 1, "editor for back");
+    ev_send(NULL, EV_CLICKED, PM_HBACK, pm_ev); pm_tick();
+    CHECK(pm.root && pm.view == 0, "back to the list");
+    ev_send(NULL, EV_CLICKED, PM_HBACK, pm_ev); pm_tick();
+    CHECK(pm.root == NULL && live() == base, "back closes, objects left %d", live());
+
+    /* CFW settings: version, switches as files */
+    pm_open(panel, 0, 0, 480, 700, 2, 1, NULL);
+    CHECK(find("Close") && pm.tab == 2, "cfw settings");
+    {
+        int ok = 0;
+        for (int i = 0; i < nobj; i++)
+            if (objs[i].alive && strcmp(objs[i].text, "saturn4-fw mod V9.87") == 0) ok = 1;
+        CHECK(ok, "version line");
+        struct obj *b = NULL;
+        for (int i = 0; i < nobj; i++)
+            if (objs[i].alive && objs[i].click == PM_CFG + 0) b = &objs[i];
+        CHECK(b && strcmp(objs[b - objs + 1].text, "On") == 0, "plain background on by default");
+        ev_send(b, EV_CLICKED, PM_CFG + 0, pm_ev); pm_tick();
+        snprintf(p, sizeof p, "%s/stockbg", cfgdir);
+        CHECK(access(p, F_OK) == 0 && (pm.cfg & CF_STOCKBG), "stockbg written");
+        ev_send(b, EV_CLICKED, PM_CFG + 0, pm_ev); pm_tick();
+        CHECK(access(p, F_OK) != 0 && !(pm.cfg & CF_STOCKBG), "stockbg removed");
+        ev_send(b, EV_CLICKED, PM_CFG + 2, pm_ev); pm_tick();
+        snprintf(p, sizeof p, "%s/pickbtn_off", cfgdir);
+        CHECK(access(p, F_OK) == 0 && (pm.cfg & CF_NOPICK), "pickbtn_off written");
+    }
+    tap("Close");
+    CHECK(pm.root == NULL && live() == base, "cfw closed, objects left %d", live());
+    CHECK(pm_mode_next(0, 1) == 1 && pm_mode_next(1, 1) == 2 && pm_mode_next(2, 1) == 0 && pm_mode_next(0, -1) == 2 &&
+          pm_mode_next(2, -1) == 1 && pm_mode_next(1, -1) == 0, "print mode order");
+    tc_on = 1;
+    CHECK(pm_mode_cur() == 2, "custom when custom speeds are on");
+    tc_on = 0;
+    fake_pmode = 1;
+    CHECK(pm_mode_cur() == 1, "high speed");
 
     /* the overlay goes with its parent (popup closed) */
     pm_open(panel, 0, 0, 448, 664, 1, 2, NULL);

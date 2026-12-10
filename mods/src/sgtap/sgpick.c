@@ -239,6 +239,10 @@ static void sgpick_tick(void)
     pk.req_open = 0;
     pk.shown[0][0] = pk.shown[1][0] = 0;
     pk.seen++;
+    if (pm.cfg & CF_NOPICK) {                         /* switched off in CFW settings */
+        pk.why = 7;
+        return;
+    }
     if ((pk.why = pk_fits(win, msg)) != 0 || !(panel = pk_obj(pk_wid(win, 1))))
         return;
     if (!(pk.btn = lv_btn_create_(panel)))
@@ -268,10 +272,11 @@ static int sgpick_json(char *buf, size_t len)
             e[j++] = pm.err[i];
     e[j] = 0;
     return snprintf(buf, len, ",\"pick\":{\"ok\":1,\"shown\":%u,\"seen\":%u,\"why\":%d,\"btn\":[%d,%d,%d,%d,%d],"
-                    "\"panel\":[%d,%d,%d,%d,%d],\"err\":\"%s\",\"set\":{\"page\":%u,\"why\":%d,\"tiles\":%u,\"off\":%d},"
-                    "\"pm\":%d}", pk.shown_n, pk.seen, pk.why, pk.bc[0], pk.bc[1], pk.bc[2],
-                    pk.bc[3], pk.bc[4], pk.pc[0], pk.pc[1], pk.pc[2], pk.pc[3], pk.pc[4], e, HW(PM_PAGE), pm.why, pm.tiles_n,
-                    pm.off < 0, pm.root ? pm.ctx : 0);
+                    "\"panel\":[%d,%d,%d,%d,%d],\"err\":\"%s\",\"set\":{\"page\":%u,\"why\":%d,\"tiles\":%u,\"off\":%d,"
+                    "\"slot\":%d,\"blk\":[%d,%d,%d,%d]},\"pm\":%d,\"cfg\":%d,\"mode\":%d,\"back\":%d}", pk.shown_n, pk.seen, pk.why,
+                    pk.bc[0], pk.bc[1], pk.bc[2], pk.bc[3], pk.bc[4], pk.pc[0], pk.pc[1], pk.pc[2], pk.pc[3], pk.pc[4], e,
+                    HW(PM_PAGE), pm.why, pm.tiles_n, pm.off < 0, pm.cslot, pm.blk[0], pm.blk[1], pm.blk[2], pm.blk[3],
+                    pm.root ? pm.ctx : 0, pm.cfg, pm.mbox ? pm.mshown : -2, pm.bcatch != NULL);
 }
 #else
 static void sgpick_tick(void) {}
