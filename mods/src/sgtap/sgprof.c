@@ -1,0 +1,904 @@
+/*
+ * sgprof.c - resin and motion (tilt speed) profiles on the touch screen: list, use, edit, duplicate, delete, new.
+ * #included by sgpick.c (uses its LVGL helpers); 16K Rev B V1.5.7B only (SG_PK_POP).
+ *
+ * Two ways in:
+ *  - Settings: UI page 3 shows its menus as containers of widget2.bin window 3; container widget 3 (0,100 480 x 700) is
+ *    Settings, two pages of 214 x 300 tiles side by side (page 2 at x 480: Print mode 480,25, Version upgrade 714,25,
+ *    Service 480,345). Its empty fourth slot (714,345) gets two half tiles, "Resin profiles" and "Motion profiles", each with
+ *    the profile in use. They are added only while Settings is on the screen, when widgets 3 / 20 / 33 / 44 are where
+ *    widget2.bin puts them and no shown object of the container covers the slot (live.json pick.set why).
+ *  - the file details popup: its Profiles button (sgpick.c).
+ * One overlay at a time (pm.root): a child of the Settings container (its scrolling is off while it is open) or of the popup's
+ * panel, so LVGL deletes it with them; its DELETE event clears our pointers. Event callbacks only queue codes; pm_tick (UI
+ * thread, from sgpick_tick, outside LVGL's event processing) does the work.
+ * Files as the dashboard writes them: <csvdir>/resins/<name>.txt (bottom / transition / preheat / printtemp lines, then rows
+ * "um bottom_ms normal_ms wait_b_ms wait_n_ms") and <csvdir>/tiltprofiles/<name>.txt ("n N" + four "stage move first angle
+ * then" lines). Use = "resin NAME" (sgexpo_resin_cmd) / "tilt N A..Y" + "tiltmode 1"; the motion profile in use is the one
+ * whose values equal the printer's custom tilt values (custom speeds on). Kill switch for the Settings tiles:
+ * /customer/mod/sgprof_disable (sgpick_disable switches all of it off).
+ */
+#define PM_MAX     24                  /* profiles listed per kind */
+#define PM_RROWS   RP_ROWS             /* resin rows edited */
+#define PM_FMAX    (4 + 2 * PM_RROWS)
+#define PM_PAGE    SG_PSTATE           /* ui_page_cur */
+#define PM_WIDGETS 0x302c24u           /* ui_widgets_page: the current page's widget structs by widget index */
+#define PM_SETPAGE 3u
+#define EV_LONGREP 6                   /* LV_EVENT_LONG_PRESSED_REPEAT */
+#define C_TILE     0xff121212u
+#define C_TILELINE 0xff2c2c2cu
+
+enum { PM_CLOSE = 1, PM_TAB0, PM_TAB1, PM_NEW, PM_BACK, PM_SAVE, PM_USE, PM_DUP, PM_DEL, PM_TILE0, PM_TILE1 };
+#define PM_NAME  100                   /* + row: use it (PM_NAME + PM_MAX: none / stock) */
+#define PM_EDIT  200                   /* + row */
+#define PM_STEP  300                   /* + field * 2 + (plus) */
+#define PM_KILL  1000                  /* DELETE of the overlay */
+#define PM_TKILL 1001                  /* DELETE of a tile */
+
+enum { FK_TEMP = 1, FK_LAY, FK_MS, FK_NUM, FK_SPD, FK_ANG };
+struct pm_f { int v, lo, hi, step, kind; char grp[24], lab[24]; };
+
+static const unsigned char pm_mi[13] = {0, 3, 6, 4, 1, 5, 2, 9, 12, 10, 7, 11, 8};   /* field -> tilt value index (N, A..Y) */
+
+static struct {
+    int off;                           /* Settings tiles: 0 unchecked, 1 on, -1 off */
+    int why;                           /* last Settings check: 0 tiles there, 1 other page, 2 container, 3 hidden, 4 tiles, 5 slot taken */
+    unsigned tiles_n, tick;
+    lvo tile[2], tname[2], tcont;      /* the half tiles, their name labels, the container they are in */
+    char tshown[2][40];
+    lvo root, body, list, msgl, stl;   /* overlay, its content, scroll list, message / status lines */
+    lvo vlab[PM_FMAX];
+    lvo cont;                          /* the Settings container the overlay is in (scrolling off while open) */
+    int cont_scroll, ctx;              /* ctx 1 Settings, 2 file details popup */
+    int w, h, tab, view;               /* tab 0 resin 1 motion; view 0 list 1 editor */
+    int q[16];
+    unsigned qh, qt;
+    char names[PM_MAX][40];
+    int n, sel[PM_MAX + 1];
+    char ename[40];                    /* editor */
+    int nf, dirty, eact, del_arm;
+    struct pm_f f[PM_FMAX];
+    int nrow, um[PM_RROWS], wb[PM_RROWS], wn[PM_RROWS];
+    char err[96];
+} pm;
+
+static void pm_forget(void)
+{
+    pm.root = pm.body = pm.list = pm.msgl = pm.stl = pm.cont = NULL;
+    memset(pm.vlab, 0, sizeof pm.vlab);
+    pm.qh = pm.qt = 0;
+}
+
+static void pm_ev(void *e)
+{
+    int code = (int)(HW((uintptr_t)e + 8) & ~0x80u);
+    int u = (int)HW((uintptr_t)e + 12);
+    if (code == EV_DELETE) {
+        if (u == PM_KILL)
+            pm_forget();
+        else if (u == PM_TKILL)
+            pm.tile[0] = pm.tile[1] = pm.tname[0] = pm.tname[1] = pm.tcont = NULL;
+        return;
+    }
+    if (code == EV_LONGREP && !(u >= PM_STEP && u < PM_STEP + 2 * PM_FMAX))
+        return;
+    if ((code == EV_CLICKED || code == EV_LONGREP) && pm.qt - pm.qh < 16)
+        pm.q[pm.qt++ & 15] = u;
+}
+
+static void pm_msg(const char *t)
+{
+    snprintf(pm.err, sizeof pm.err, "%s", t);
+    if (pm.msgl)
+        lv_label_set_text_(pm.msgl, pm.err);
+}
+
+/* ---- files ---- */
+static const char *pm_dir(int kind) { return kind ? "tiltprofiles" : "resins"; }
+
+static int pm_read(int kind, const char *name, char *buf, size_t len)
+{
+    char path[200];
+    int fd;
+    ssize_t r;
+    snprintf(path, sizeof path, "%s/%s/%s.txt", sg_csvdir, pm_dir(kind), name);
+    fd = real_open(path, O_RDONLY | O_CLOEXEC);
+    r = fd >= 0 ? read(fd, buf, len - 1) : -1;
+    if (fd >= 0)
+        real_close(fd);
+    buf[r > 0 ? r : 0] = 0;
+    return r > 0;
+}
+
+static int pm_write(int kind, const char *name, const char *text)
+{
+    char path[200], tmp[200];
+    int fd, ok;
+    size_t l = strlen(text);
+    snprintf(path, sizeof path, "%s/%s", sg_csvdir, pm_dir(kind));
+    mkdir(path, 0755);
+    snprintf(tmp, sizeof tmp, "%s/%s/.touch.tmp", sg_csvdir, pm_dir(kind));
+    snprintf(path, sizeof path, "%s/%s/%s.txt", sg_csvdir, pm_dir(kind), name);
+    if ((fd = real_open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)) < 0)
+        return 0;
+    ok = write(fd, text, l) == (ssize_t)l;
+    real_close(fd);
+    if (!ok || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return 0;
+    }
+    return 1;
+}
+
+static int pm_exists(int kind, const char *name)
+{
+    char path[200];
+    snprintf(path, sizeof path, "%s/%s/%s.txt", sg_csvdir, pm_dir(kind), name);
+    return access(path, F_OK) == 0;
+}
+
+static int pm_cmp(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
+
+static void pm_scan(int kind)
+{
+    char path[200];
+    DIR *d;
+    struct dirent *e;
+    pm.n = 0;
+    snprintf(path, sizeof path, "%s/%s", sg_csvdir, pm_dir(kind));
+    if (!(d = opendir(path)))
+        return;
+    while ((e = readdir(d)) && pm.n < PM_MAX) {
+        size_t l = strlen(e->d_name);
+        if (l > 4 && l - 4 < sizeof pm.names[0] && strcmp(e->d_name + l - 4, ".txt") == 0) {
+            memcpy(pm.names[pm.n], e->d_name, l - 4);
+            pm.names[pm.n][l - 4] = 0;
+            if (rp_name_ok(pm.names[pm.n]))
+                pm.n++;
+        }
+    }
+    closedir(d);
+    qsort(pm.names, (size_t)pm.n, sizeof pm.names[0], pm_cmp);
+}
+
+/* the next line of b: copied to ln (cut at len - 1), returns the rest */
+static const char *pm_line(const char *b, char *ln, size_t len)
+{
+    size_t i = 0;
+    while (*b && *b != '\n') {
+        if (i + 1 < len)
+            ln[i++] = *b;
+        b++;
+    }
+    ln[i] = 0;
+    return *b ? b + 1 : b;
+}
+
+/* the numbers of a line (up to max): count */
+static int pm_nums(const char *s, int *v, int max)
+{
+    int k = 0;
+    while (*s) {
+        if (*s >= '0' && *s <= '9') {
+            long x = 0;
+            while (*s >= '0' && *s <= '9' && x < 100000000)
+                x = x * 10 + (*s++ - '0');
+            if (k < max)
+                v[k] = (int)x;
+            k++;
+        } else {
+            s++;
+        }
+    }
+    return k;
+}
+
+/* tilt profile text -> N, A..Y; 1 = complete and in range */
+static int pm_tparse(const char *b, int D[13])
+{
+    char ln[96];
+    int seen = 0;
+    double dv[13];
+    memset(D, 0, 13 * sizeof D[0]);
+    while (*b) {
+        int v[3], st, mv;
+        b = pm_line(b, ln, sizeof ln);
+        if (ln[0] == 'n' && ln[1] == ' ') {
+            if (pm_nums(ln, v, 1) == 1) {
+                D[0] = v[0];
+                seen |= 1;
+            }
+            continue;
+        }
+        st = strncmp(ln, "slow ", 5) == 0 ? 0 : strncmp(ln, "fast ", 5) == 0 ? 1 : -1;
+        mv = st < 0 ? -1 : strncmp(ln + 5, "release ", 8) == 0 ? 0 : strncmp(ln + 5, "return ", 7) == 0 ? 1 : -1;
+        if (mv < 0 || pm_nums(ln, v, 3) != 3)
+            continue;
+        for (int k = 0; k < 3; k++)                   /* fields 1 + 6 st + 3 mv + k */
+            D[pm_mi[1 + 6 * st + 3 * mv + k]] = v[k];
+        seen |= 2 << (2 * st + mv);
+    }
+    for (int i = 0; i < 13; i++)
+        dv[i] = D[i];
+    return seen == 31 && tp_valid(dv);
+}
+
+static int pm_tlive(int D[13])                        /* custom tilt speeds on: their values */
+{
+    int ok;
+    pthread_mutex_lock(&t_lock);
+    ok = tc_on && tc_have;
+    for (int i = 0; i < 13; i++)
+        D[i] = (int)tc_v[i];
+    pthread_mutex_unlock(&t_lock);
+    return ok;
+}
+
+/* the motion profile in use: its name, "stock" (custom speeds off) or "custom" (values of no saved profile) */
+static void pm_mname(char *out, size_t len)
+{
+    int L[13], D[13];
+    char buf[1024];
+    if (!pm_tlive(L)) {
+        snprintf(out, len, "stock");
+        return;
+    }
+    pm_scan(1);
+    for (int i = 0; i < pm.n; i++)
+        if (pm_read(1, pm.names[i], buf, sizeof buf) && pm_tparse(buf, D) && memcmp(D, L, sizeof D) == 0) {
+            snprintf(out, len, "%s", pm.names[i]);
+            return;
+        }
+    snprintf(out, len, "custom");
+}
+
+/* ---- editor fields ---- */
+static void pm_fset(int i, int v, int lo, int hi, int step, int kind, const char *grp, const char *lab)
+{
+    struct pm_f *f = &pm.f[i];
+    f->v = v < lo ? lo : v > hi ? hi : v;
+    f->lo = lo;
+    f->hi = hi;
+    f->step = step;
+    f->kind = kind;
+    snprintf(f->grp, sizeof f->grp, "%s", grp);
+    snprintf(f->lab, sizeof f->lab, "%s", lab);
+}
+
+static void pm_resin_fields(int tpre, int tprint, int nb, int nt)
+{
+    char g[24];
+    pm_fset(0, tpre, 19, 50, 1, FK_TEMP, "HEATER", "pre-heat");
+    pm_fset(1, tprint, 19, 50, 1, FK_TEMP, "HEATER", "print temperature");
+    pm_fset(2, nb, -1, RP_LAYMAX, 1, FK_LAY, "LAYER COUNT", "bottom layers");
+    pm_fset(3, nt, -1, RP_LAYMAX, 1, FK_LAY, "LAYER COUNT", "transition layers");
+    for (int r = 0; r < pm.nrow; r++) {
+        snprintf(g, sizeof g, "%d.%03d MM LAYERS", pm.um[r] / 1000, pm.um[r] % 1000);
+        pm_fset(4 + 2 * r, pm.f[4 + 2 * r].v, 0, 60000, 500, FK_MS, g, "bottom time");
+        pm_fset(5 + 2 * r, pm.f[5 + 2 * r].v, 0, 60000, 100, FK_MS, g, "normal time");
+    }
+    pm.nf = 4 + 2 * pm.nrow;
+}
+
+static void pm_rparse(const char *b)
+{
+    char ln[128];
+    int tpre = 0, tprint = 0, nb = -1, nt = -1;
+    pm.nrow = 0;
+    while (*b) {
+        int v[5], k;
+        b = pm_line(b, ln, sizeof ln);
+        if (strncmp(ln, "preheat ", 8) == 0 || strncmp(ln, "printtemp ", 10) == 0 ||
+            strncmp(ln, "bottom ", 7) == 0 || strncmp(ln, "transition ", 11) == 0) {
+            if (pm_nums(ln, v, 1) != 1)
+                continue;
+            if (ln[0] == 'b')
+                nb = v[0];
+            else if (ln[0] == 't')
+                nt = v[0];
+            else if (ln[1] == 'r' && ln[2] == 'e')
+                tpre = v[0];
+            else
+                tprint = v[0];
+            continue;
+        }
+        k = pm_nums(ln, v, 5);
+        if ((k == 3 || k == 5) && v[0] >= 1 && v[0] <= 2000 && pm.nrow < PM_RROWS) {
+            pm.um[pm.nrow] = v[0];
+            pm.f[4 + 2 * pm.nrow].v = v[1];
+            pm.f[5 + 2 * pm.nrow].v = v[2];
+            pm.wb[pm.nrow] = k == 5 ? v[3] : 0;
+            pm.wn[pm.nrow] = k == 5 ? v[4] : 0;
+            pm.nrow++;
+        }
+    }
+    pm_resin_fields(tpre >= 20 ? tpre : 19, tprint >= 20 ? tprint : 19, nb, nt);
+}
+
+static void pm_motion_fields(const int D[13])
+{
+    static const char *const grp[4] = {"SLOW STAGE · RELEASE", "SLOW STAGE · RETURN", "FAST STAGE · RELEASE", "FAST STAGE · RETURN"};
+    pm_fset(0, D[0], 0, T_NMAX, 1, FK_NUM, "STAGES", "fast stage from layer");
+    for (int m = 0; m < 4; m++) {
+        pm_fset(1 + 3 * m, D[pm_mi[1 + 3 * m]], 10, 144, 2, FK_SPD, grp[m], "speed");
+        pm_fset(2 + 3 * m, D[pm_mi[2 + 3 * m]], 0, 120, 2, FK_ANG, grp[m], "speed change at");
+        pm_fset(3 + 3 * m, D[pm_mi[3 + 3 * m]], 10, 144, 2, FK_SPD, grp[m], "speed after");
+    }
+    pm.nf = 13;
+}
+
+static void pm_mvals(int D[13])
+{
+    for (int i = 0; i < 13; i++)
+        D[pm_mi[i]] = pm.f[i].v;
+}
+
+static void pm_ftext(int i, char *t, size_t len)
+{
+    const struct pm_f *f = &pm.f[i];
+    switch (f->kind) {
+    case FK_TEMP: if (f->v <= f->lo) snprintf(t, len, "card"); else snprintf(t, len, "%d °C", f->v); break;
+    case FK_LAY:  if (f->v < 0) snprintf(t, len, "file"); else snprintf(t, len, "%d", f->v); break;
+    case FK_MS:   snprintf(t, len, "%.1f s", f->v / 1000.0); break;
+    case FK_SPD:
+        if (pm.tab == 1 && i % 3 == 0 && pm.f[i - 1].v == 0)
+            snprintf(t, len, "same");
+        else
+            snprintf(t, len, "%d °/s", f->v);
+        break;
+    case FK_ANG:  if (f->v == 0) snprintf(t, len, "off"); else snprintf(t, len, "%d°", f->v); break;
+    default:      snprintf(t, len, "%d", f->v); break;
+    }
+}
+
+static void pm_fshow(int i)
+{
+    char t[24];
+    if (i >= 0 && i < pm.nf && pm.vlab[i]) {
+        pm_ftext(i, t, sizeof t);
+        lv_label_set_text_(pm.vlab[i], t);
+    }
+}
+
+static void pm_status(void)
+{
+    char t[80];
+    snprintf(t, sizeof t, "%s%s", pm.eact ? "In use" : "Not in use", pm.dirty ? " · changed: Save keeps it" : "");
+    if (pm.stl)
+        lv_label_set_text_(pm.stl, t);
+}
+
+static void pm_step(int i, int dir)
+{
+    struct pm_f *f = &pm.f[i];
+    int v = f->v;
+    if (i < 0 || i >= pm.nf)
+        return;
+    if (f->kind == FK_ANG) {
+        v = dir < 0 && v <= 10 ? 0 : dir > 0 && v < 10 ? 10 : v + 2 * dir;
+        if (v > 120)
+            v = 120;
+        if (v == 0)                                   /* one speed: the speed after = the speed */
+            pm.f[i + 1].v = pm.f[i - 1].v;
+    } else {
+        if (f->kind == FK_SPD && i % 3 == 0 && pm.f[i - 1].v == 0)
+            return;                                   /* "same" */
+        v += dir * f->step;
+        v = v < f->lo ? f->lo : v > f->hi ? f->hi : v;
+        if (f->kind == FK_SPD && i % 3 == 1 && pm.f[i + 1].v == 0)
+            pm.f[i + 2].v = v;
+    }
+    if (v == f->v)
+        return;
+    f->v = v;
+    pm.dirty = 1;
+    pm_fshow(i);
+    if (pm.tab == 1 && i > 0) {
+        pm_fshow(i + 1);
+        pm_fshow(i + 2);
+    }
+    pm_status();
+}
+
+static int pm_save(void)
+{
+    char t[1200];
+    int n = 0;
+    if (pm.tab == 0) {
+        if (pm.f[2].v >= 0)
+            n += snprintf(t + n, sizeof t - (size_t)n, "bottom %d\n", pm.f[2].v);
+        if (pm.f[3].v >= 0)
+            n += snprintf(t + n, sizeof t - (size_t)n, "transition %d\n", pm.f[3].v);
+        if (pm.f[0].v >= 20)
+            n += snprintf(t + n, sizeof t - (size_t)n, "preheat %d\n", pm.f[0].v);
+        if (pm.f[1].v >= 20)
+            n += snprintf(t + n, sizeof t - (size_t)n, "printtemp %d\n", pm.f[1].v);
+        for (int r = 0; r < pm.nrow && n < (int)sizeof t - 64; r++)
+            n += snprintf(t + n, sizeof t - (size_t)n, "%d %d %d %d %d\n", pm.um[r], pm.f[4 + 2 * r].v, pm.f[5 + 2 * r].v,
+                          pm.wb[r], pm.wn[r]);
+    } else {
+        int D[13];
+        pm_mvals(D);
+        n = snprintf(t, sizeof t, "# saturn4-fw tilt profile: stage move first angle then (deg/s, deg, deg/s)\nn %d\n"
+                     "slow release %d %d %d\nslow return %d %d %d\nfast release %d %d %d\nfast return %d %d %d\n", D[0],
+                     D[3], D[6], D[4], D[1], D[5], D[2], D[9], D[12], D[10], D[7], D[11], D[8]);
+    }
+    if (n <= 0 || !pm_write(pm.tab, pm.ename, t)) {
+        pm_msg("saving failed (data partition?)");
+        return 0;
+    }
+    pm.dirty = 0;
+    return 1;
+}
+
+/* use a profile: resin by name ("off" = none), motion by values (NULL = stock speeds). 1 = done, else the message is set */
+static int pm_use_resin(const char *name)
+{
+    char res[160] = "ok";
+    sgexpo_resin_cmd(name, res, sizeof res);
+    if (strncmp(res, "error", 5) == 0) {
+        pm_msg(res + (res[5] == ':' ? 7 : 5));
+        return 0;
+    }
+    return 1;
+}
+
+static int pm_use_motion(const int *D)
+{
+    char c[160], res[160] = "ok";
+    if (!D) {
+        sgtilt_mode_cmd("0", res, sizeof res);
+    } else {
+        int n = 0;
+        for (int i = 0; i < 13; i++)
+            n += snprintf(c + n, sizeof c - (size_t)n, "%s%d", i ? " " : "", D[i]);
+        sgtilt_cmd(c, res, sizeof res);
+        if (strncmp(res, "error", 5) != 0)
+            sgtilt_mode_cmd("1", res, sizeof res);
+    }
+    if (strncmp(res, "error", 5) == 0) {
+        pm_msg(res + (res[5] == ':' ? 7 : 5));
+        return 0;
+    }
+    return 1;
+}
+
+/* ---- drawing ---- */
+static lvo pm_btn(lvo parent, int x, int y, int w, int h, int sel, int code, int size, const char *t)
+{
+    lvo b = lv_btn_create_(parent);
+    if (!b)
+        return NULL;
+    lv_obj_set_pos_(b, x, y);
+    lv_obj_set_size_(b, w, h);
+    pk_box(b, sel ? C_SEL : C_BOX, sel ? C_SELLINE : C_BOXLINE, 8);
+    lv_obj_add_event_cb_(b, pm_ev, EV_CLICKED, (void *)(uintptr_t)code);
+    if (code >= PM_STEP && code < PM_STEP + 2 * PM_FMAX)
+        lv_obj_add_event_cb_(b, pm_ev, EV_LONGREP, (void *)(uintptr_t)code);
+    pk_label(b, size, C_WHITE, 1, t);
+    return b;
+}
+
+static lvo pm_text(lvo parent, int x, int y, int size, uint32_t color, const char *t)
+{
+    lvo l = pk_label(parent, size, color, 0, t);
+    if (l)
+        lv_obj_set_pos_(l, x, y);
+    return l;
+}
+
+static lvo pm_area(lvo parent, int x, int y, int w, int h)
+{
+    lvo o = lv_obj_create_(parent);
+    if (!o)
+        return NULL;
+    lv_obj_set_pos_(o, x, y);
+    lv_obj_set_size_(o, w, h);
+    pk_box(o, C_PANEL, 0, 0);
+    lv_obj_set_style_(o, S_BG_OPA, 0);
+    return o;
+}
+
+static void pm_list_view(void)
+{
+    const int P = 16, W = pm.w - 2 * P, bw = (W - 12) / 2;
+    char cur[40] = "", buf[1024];
+    int L[13], D[13], live = 0, any = 0;
+    pm_scan(pm.tab);
+    if (pm.tab == 0)
+        pk_cur(cur, sizeof cur);
+    else
+        live = pm_tlive(L);
+    for (int i = 0; i < pm.n; i++) {
+        pm.sel[i] = pm.tab == 0 ? strcmp(cur, pm.names[i]) == 0 :
+                    live && pm_read(1, pm.names[i], buf, sizeof buf) && pm_tparse(buf, D) && memcmp(D, L, sizeof D) == 0;
+        any |= pm.sel[i];
+    }
+    pm_btn(pm.body, P, 12, bw, 56, pm.tab == 0, PM_TAB0, 0x18, "Resin profiles");
+    pm_btn(pm.body, P + bw + 12, 12, bw, 56, pm.tab == 1, PM_TAB1, 0x18, "Motion profiles");
+    pm_text(pm.body, P, 78, 0x12, C_GREY, pm.tab == 1 && live && !any ? "In use: custom values (no saved profile). Tap a name to use it." :
+            "Tap a name to use it, Edit to change it.");
+    if (!(pm.list = pm_area(pm.body, P, 106, W, pm.h - 106 - 112)))
+        return;
+    for (int i = 0; i <= pm.n; i++) {
+        int none = i == pm.n;
+        pm_btn(pm.list, 0, i * 68, none ? W : W - 108, 60, none ? (pm.tab == 0 ? !cur[0] : !live) : pm.sel[i],
+               none ? PM_NAME + PM_MAX : PM_NAME + i, 0x18,
+               none ? (pm.tab == 0 ? "No profile (file settings)" : "Stock speeds (custom off)") : pm.names[i]);
+        if (!none)
+            pm_btn(pm.list, W - 100, i * 68, 100, 60, 0, PM_EDIT + i, 0x18, "Edit");
+    }
+    pm.msgl = pm_text(pm.body, P, pm.h - 100, 0x12, C_ERR, pm.err);
+    pm_btn(pm.body, P, pm.h - 72, bw, 56, 0, PM_NEW, 0x18, "+ New");
+    pm_btn(pm.body, P + bw + 12, pm.h - 72, bw, 56, 0, PM_CLOSE, 0x18, "Close");
+}
+
+static void pm_edit_view(void)
+{
+    const int P = 16, W = pm.w - 2 * P, b2 = (W - 12) / 2, b3 = (W - 24) / 3;
+    char t[24];
+    pm_text(pm.body, P, 12, 0x1c, C_WHITE, pm.ename);
+    pm.stl = pm_text(pm.body, P, 50, 0x12, C_GREY, "");
+    pm_status();
+    if (!(pm.list = pm_area(pm.body, P, 80, W, pm.h - 80 - 150)))
+        return;
+    for (int i = 0; i < pm.nf; i++) {
+        lvo v;
+        int y = i * 66;
+        pm_text(pm.list, 0, y + 6, 0x12, C_GREY, pm.f[i].grp);
+        pm_text(pm.list, 0, y + 28, 0x16, C_WHITE, pm.f[i].lab);
+        pm_btn(pm.list, W - 196, y + 6, 60, 54, 0, PM_STEP + 2 * i, 0x1c, "-");
+        if ((v = pm_area(pm.list, W - 134, y + 6, 72, 54))) {
+            pm_ftext(i, t, sizeof t);
+            pm.vlab[i] = pk_label(v, 0x18, C_WHITE, 1, t);
+        }
+        pm_btn(pm.list, W - 60, y + 6, 60, 54, 0, PM_STEP + 2 * i + 1, 0x1c, "+");
+    }
+    pm.msgl = pm_text(pm.body, P, pm.h - 146, 0x12, C_ERR, pm.err);
+    pm_btn(pm.body, P, pm.h - 124, b2, 54, 0, PM_SAVE, 0x18, "Save");
+    pm_btn(pm.body, P + b2 + 12, pm.h - 124, b2, 54, pm.eact, PM_USE, 0x18, pm.eact ? "In use" : "Use this");
+    pm_btn(pm.body, P, pm.h - 64, b3, 54, 0, PM_DUP, 0x18, "Duplicate");
+    pm_btn(pm.body, P + b3 + 12, pm.h - 64, b3, 54, 0, PM_DEL, 0x18, pm.del_arm ? "Sure?" : "Delete");
+    pm_btn(pm.body, P + 2 * (b3 + 12), pm.h - 64, b3, 54, 0, PM_BACK, 0x18, "Back");
+}
+
+static void pm_render(void)
+{
+    if (!pm.root)
+        return;
+    if (pm.body)
+        lv_obj_del_(pm.body);
+    pm.body = pm.list = pm.msgl = pm.stl = NULL;
+    memset(pm.vlab, 0, sizeof pm.vlab);
+    if (!(pm.body = pm_area(pm.root, 0, 0, pm.w, pm.h)))
+        return;
+    lv_obj_clear_flag_(pm.body, F_SCROLL);
+    if (pm.view)
+        pm_edit_view();
+    else
+        pm_list_view();
+}
+
+static void pm_close(void)
+{
+    lvo r = pm.root;
+    if (!r)
+        return;
+    if (pm.cont && pm.cont_scroll)
+        lv_obj_add_flag_(pm.cont, F_SCROLL);
+    pm_forget();
+    lv_obj_del_(r);
+}
+
+static void pm_open(lvo parent, int x, int y, int w, int h, int tab, int ctx, lvo cont)
+{
+    pm_close();
+    if (!(pm.root = lv_obj_create_(parent)))
+        return;
+    lv_obj_set_pos_(pm.root, x, y);
+    lv_obj_set_size_(pm.root, w, h);
+    pk_box(pm.root, C_PANEL, 0, ctx == 2 ? 12 : 0);
+    lv_obj_clear_flag_(pm.root, F_SCROLL);
+    lv_obj_add_event_cb_(pm.root, pm_ev, EV_DELETE, (void *)(uintptr_t)PM_KILL);
+    pm.cont = cont;
+    pm.cont_scroll = cont && (HW((uintptr_t)cont + 0x1c) & F_SCROLL);
+    if (pm.cont_scroll)
+        lv_obj_clear_flag_(cont, F_SCROLL);
+    pm.ctx = ctx;
+    pm.w = w;
+    pm.h = h;
+    pm.tab = tab;
+    pm.view = pm.del_arm = 0;
+    pm.err[0] = 0;
+    pm_render();
+}
+
+/* a free name: base + " 2", " 3", ... (base cut so that it fits) */
+static int pm_free_name(int kind, const char *base, char *out, size_t len)
+{
+    for (int k = 1; k < 100; k++) {
+        if (k == 1)
+            snprintf(out, len, "%.28s", base);
+        else
+            snprintf(out, len, "%.28s %d", base, k);
+        if (rp_name_ok(out) && !pm_exists(kind, out))
+            return 1;
+    }
+    return 0;
+}
+
+static void pm_edit(const char *name)
+{
+    char buf[1200], cur[40];
+    int D[13], L[13];
+    snprintf(pm.ename, sizeof pm.ename, "%s", name);
+    if (!pm_read(pm.tab, name, buf, sizeof buf)) {
+        pm_msg("cannot read that profile");
+        return;
+    }
+    if (pm.tab == 0) {
+        pm_rparse(buf);
+        pk_cur(cur, sizeof cur);
+        pm.eact = strcmp(cur, name) == 0;
+    } else {
+        if (!pm_tparse(buf, D)) {
+            pm_msg("that profile is incomplete: fix it on the dashboard");
+            return;
+        }
+        pm_motion_fields(D);
+        pm.eact = pm_tlive(L) && memcmp(D, L, sizeof D) == 0;
+    }
+    pm.view = 1;
+    pm.dirty = pm.del_arm = 0;
+    pm.err[0] = 0;
+    pm_render();
+}
+
+static void pm_new(void)
+{
+    char name[40];
+    if (!pm_free_name(pm.tab, pm.tab ? "Motion" : "Resin", name, sizeof name)) {
+        pm_msg("no free name");
+        return;
+    }
+    snprintf(pm.ename, sizeof pm.ename, "%s", name);
+    if (pm.tab == 0) {
+        pm.nrow = 1;
+        pm.um[0] = 50;
+        pm.f[4].v = 30000;
+        pm.f[5].v = 2500;
+        pm.wb[0] = pm.wn[0] = 0;
+        pm_resin_fields(19, 19, -1, -1);
+    } else {
+        int D[13];
+        double v[13];
+        if (!pm_tlive(D)) {
+            if (!sgtilt_read(v))
+                memcpy(v, tp_stock, sizeof v);
+            for (int i = 0; i < 13; i++)
+                D[i] = (int)v[i];
+        }
+        pm_motion_fields(D);
+    }
+    if (!pm_save())
+        return;
+    pm_edit(name);
+}
+
+static void pm_do(int u)
+{
+    char nm[40], path[200];
+    if (u != PM_DEL && pm.del_arm) {
+        pm.del_arm = 0;
+        if (pm.view)
+            pm_render();
+    }
+    if (u == PM_CLOSE) {
+        pm_close();
+    } else if (u == PM_TAB0 || u == PM_TAB1) {
+        pm.tab = u - PM_TAB0;
+        pm.view = 0;
+        pm.err[0] = 0;
+        pm_render();
+    } else if (u >= PM_NAME && u <= PM_NAME + PM_MAX && !pm.view) {
+        int i = u - PM_NAME, ok;
+        char buf[1024];
+        int D[13];
+        if (i < pm.n || i == PM_MAX) {
+            if (pm.tab == 0)
+                ok = pm_use_resin(i < pm.n ? pm.names[i] : "off");
+            else if (i == PM_MAX)
+                ok = pm_use_motion(NULL);
+            else if (!pm_read(1, pm.names[i], buf, sizeof buf) || !pm_tparse(buf, D))
+                ok = 0, pm_msg("that profile is incomplete: fix it on the dashboard");
+            else
+                ok = pm_use_motion(D);
+            if (ok)
+                pm.err[0] = 0;
+            pm_render();
+        }
+    } else if (u >= PM_EDIT && u < PM_EDIT + PM_MAX && !pm.view) {
+        if (u - PM_EDIT < pm.n) {
+            snprintf(nm, sizeof nm, "%s", pm.names[u - PM_EDIT]);
+            pm_edit(nm);
+        }
+    } else if (u == PM_NEW && !pm.view) {
+        pm_new();
+    } else if (u >= PM_STEP && u < PM_STEP + 2 * PM_FMAX && pm.view) {
+        pm_step((u - PM_STEP) / 2, (u - PM_STEP) & 1 ? 1 : -1);
+    } else if (u == PM_BACK && pm.view) {
+        pm.view = 0;
+        pm.err[0] = 0;
+        pm_render();
+    } else if (u == PM_SAVE && pm.view) {
+        if (pm_save()) {
+            int D[13];
+            pm.err[0] = 0;
+            if (pm.eact && pm.tab == 0)               /* in use: the printer takes the new values */
+                pm_use_resin(pm.ename);
+            else if (pm.eact) {
+                pm_mvals(D);
+                pm_use_motion(D);
+            }
+            pm_render();
+        }
+    } else if (u == PM_USE && pm.view) {
+        int D[13];
+        if ((!pm.dirty || pm_save()) && (pm.tab == 0 ? pm_use_resin(pm.ename) : (pm_mvals(D), pm_use_motion(D)))) {
+            pm.eact = 1;
+            pm.err[0] = 0;
+        }
+        pm_render();
+    } else if (u == PM_DUP && pm.view) {
+        char was[40];
+        snprintf(was, sizeof was, "%s", pm.ename);
+        if (!pm_free_name(pm.tab, was, nm, sizeof nm)) {
+            pm_msg("no free name");
+            return;
+        }
+        snprintf(pm.ename, sizeof pm.ename, "%s", nm);
+        if (!pm_save()) {
+            snprintf(pm.ename, sizeof pm.ename, "%s", was);
+            return;
+        }
+        pm.eact = 0;
+        pm.err[0] = 0;
+        pm_render();
+    } else if (u == PM_DEL && pm.view) {
+        if (!pm.del_arm) {
+            pm.del_arm = 1;
+            pm_render();
+            return;
+        }
+        pm.del_arm = 0;
+        snprintf(path, sizeof path, "%s/%s/%s.txt", sg_csvdir, pm_dir(pm.tab), pm.ename);
+        if (unlink(path) != 0) {
+            pm_msg("deleting failed");
+            return;
+        }
+        if (pm.tab == 0 && pm.eact)
+            pm_use_resin("off");
+        pm.view = 0;
+        pm.err[0] = 0;
+        pm_render();
+    } else if ((u == PM_TILE0 || u == PM_TILE1) && pm.tcont) {
+        uintptr_t arr = HW(PM_WIDGETS);
+        lvo o44 = arr ? pk_obj(HW(arr + 4u * 44)) : NULL;
+        int c[5];
+        if (!o44)
+            return;
+        pk_where(o44, c);                             /* the overlay covers the visible page: x 0 y 100 on the screen; */
+        pm_open(pm.tcont, 480 - c[0], 125 - c[1], 480, 700, u - PM_TILE0, 1, pm.tcont);   /* widget 44 sits at 480,25 in it */
+    }
+}
+
+/* ---- Settings tiles ---- */
+static void pm_tile_text(void)
+{
+    char t[2][40];
+    pk_cur(t[0], sizeof t[0]);
+    if (!t[0][0])
+        snprintf(t[0], sizeof t[0], "none");
+    pm_mname(t[1], sizeof t[1]);
+    for (int k = 0; k < 2; k++)
+        if (pm.tname[k] && strcmp(t[k], pm.tshown[k]) != 0) {
+            snprintf(pm.tshown[k], sizeof pm.tshown[k], "%s", t[k]);
+            lv_label_set_text_(pm.tname[k], t[k]);
+        }
+}
+
+static int pm_settings_check(lvo *cp)
+{
+    uintptr_t arr;
+    lvo cont, o44, o33, o20;
+    int a[5], c[5];
+    uintptr_t spec;
+    unsigned cnt;
+    if (HW(PM_PAGE) != PM_SETPAGE || !(arr = HW(PM_WIDGETS)))
+        return 1;
+    if (!pk_geom(HW(arr + 12), 3, 0, 100, 480, 700) || !(cont = pk_obj(HW(arr + 12))))
+        return 2;
+    *cp = cont;
+    if (pm.tile[0] && pm.tcont == cont)
+        return 0;
+    if (HW((uintptr_t)cont + 0x1c) & F_HIDDEN)        /* not on the screen: LVGL has not placed the tiles */
+        return 3;
+    if (!pk_geom(HW(arr + 4u * 44), 44, 480, 25, 214, 300) || !pk_geom(HW(arr + 4u * 33), 33, 480, 345, 214, 300) ||
+        !pk_geom(HW(arr + 4u * 20), 20, 714, 25, 214, 300) || !(o44 = pk_obj(HW(arr + 4u * 44))) ||
+        !(o33 = pk_obj(HW(arr + 4u * 33))) || !(o20 = pk_obj(HW(arr + 4u * 20))) ||
+        HW((uintptr_t)o44 + 4) != (uintptr_t)cont || HW((uintptr_t)o33 + 4) != (uintptr_t)cont ||
+        HW((uintptr_t)o20 + 4) != (uintptr_t)cont)
+        return 4;
+    pk_where(o44, a);
+    pk_where(o33, c);
+    if (c[0] != a[0] || c[1] - a[1] != 320)
+        return 4;
+    pk_where(o20, c);
+    if (c[0] - a[0] != 234 || c[1] != a[1])
+        return 4;
+    spec = HW((uintptr_t)cont + 8);                   /* LVGL spec_attr {children, child_cnt}: no shown child in the slot */
+    cnt = spec ? HW(spec + 4) : 0;
+    for (unsigned i = 0; spec && i < cnt && i < 96; i++) {
+        lvo ch = (lvo)(uintptr_t)HW(HW(spec) + 4u * i);
+        int x1, y1, x2, y2;
+        if (!ch || (HW((uintptr_t)ch + 0x1c) & F_HIDDEN))
+            continue;
+        pk_where(ch, c);
+        x1 = c[0] - a[0] + 480;
+        y1 = c[1] - a[1] + 25;
+        x2 = c[2] - a[0] + 480;
+        y2 = c[3] - a[1] + 25;
+        if (x2 > x1 && y2 > y1 && x1 < 714 + 214 && x2 >= 714 && y1 < 345 + 300 && y2 >= 345)
+            return 5;
+    }
+    return 0;
+}
+
+static void pm_settings(void)
+{
+    static const char *const tt[2] = {"Resin profiles", "Motion profiles"};
+    lvo cont = NULL;
+    if (!pm.off)
+        pm.off = access("/customer/mod/sgprof_disable", F_OK) == 0 ? -1 : 1;
+    if (pm.off < 0)
+        return;
+    pm.why = pm_settings_check(&cont);
+    if (pm.root && pm.ctx == 1 && (pm.why == 1 || pm.why == 2 || pm.cont != cont || (HW((uintptr_t)cont + 0x1c) & F_HIDDEN)))
+        pm_close();                                   /* Settings left (back to the home menu) */
+    if (pm.why)
+        return;
+    if (pm.tile[0] && pm.tcont == cont) {
+        if (!(++pm.tick & 127) && !(HW((uintptr_t)cont + 0x1c) & F_HIDDEN))
+            pm_tile_text();
+        return;
+    }
+    pm.tcont = cont;
+    pm.tshown[0][0] = pm.tshown[1][0] = 0;
+    for (int k = 0; k < 2; k++) {
+        lvo b = lv_btn_create_(cont), l;
+        if (!b)
+            return;
+        pm.tile[k] = b;
+        lv_obj_set_pos_(b, 714, 345 + 154 * k);
+        lv_obj_set_size_(b, 214, 146);
+        pk_box(b, C_TILE, C_TILELINE, 16);
+        lv_obj_add_event_cb_(b, pm_ev, EV_CLICKED, (void *)(uintptr_t)(PM_TILE0 + k));
+        lv_obj_add_event_cb_(b, pm_ev, EV_DELETE, (void *)(uintptr_t)PM_TKILL);
+        if ((l = pk_label(b, 0x1a, C_WHITE, 1, tt[k])))
+            lv_obj_set_pos_(l, 0, -20);
+        if ((pm.tname[k] = pk_label(b, 0x16, C_SELLINE, 1, "")))
+            lv_obj_set_pos_(pm.tname[k], 0, 24);
+    }
+    pm_tile_text();
+    pm.tiles_n++;
+}
+
+/* UI thread, every UI loop tick (sgpick_tick) */
+static void pm_tick(void)
+{
+    pm_settings();
+    while (pm.qh != pm.qt) {
+        int u = pm.q[pm.qh++ & 15];
+        pm_do(u);
+    }
+}

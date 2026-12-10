@@ -56,7 +56,7 @@ board-report/        read-only report script for other board / firmware revision
   → `out/<n>_<name>_normal/ChituUpgrade.bin` + `MD5SUMS` (the script re-unpacks the result and diffs it).
   Number builds consecutively and say in the notes which files an image contains.
 * Host tests (plain gcc): `gcc -o /tmp/sgdltest mods/src/sgtap/sgdltest.c && /tmp/sgdltest`,
-  `sgmxtest.c` (see its header; `tools/analysis/mx_mask_check.py` checks its output).
+  `sgmxtest.c` (see its header; `tools/analysis/mx_mask_check.py` checks its output), `sgproftest.c` (touch screen profile manager).
   `sgtest.c` / `sglogtest.c` run on the printer from `/tmp` with a pty pair (headers explain).
 * Dashboard page: no build step. Test it with headless Chrome against a copy of the page
   (the page redirects any port other than 3030: strip that `location.replace` line in the copy),

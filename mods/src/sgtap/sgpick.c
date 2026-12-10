@@ -4,10 +4,9 @@
  * Where: the file details popup of the file list (the one with the thumbnail and the Print button). The app's popups run through
  * one queue (SG_PK_POP = {queue, window, open u8, message}); a message is {u8, u16 window number, callback, item}; the details
  * popup is window 21 of widget2.bin with callback SG_PK_CB. Its panel (widget 1, 448 x 664) holds a "print mode" box (widget 10,
- * x 24 y 400, 247 x 46) and, for prints, an empty slot right of it (widget 14, x 271 y 386, hidden). Our button goes into that
- * slot (x 271 y 400, 153 x 46, the box's colours): "Profile: NAME" / "Profile: none". A tap opens a list over the whole panel
- * (the profiles of <csvdir>/resins + "No profile (file settings)" + Cancel); a tap on a name selects it exactly like the
- * dashboard (sgexpo_resin_cmd, "resin NAME|off"); an error (e.g. Multi Exposure on) stays on the list in red.
+ * x 24 y 400, 247 x 46) and, for prints, an empty slot right of it (widget 14, x 271 y 386, hidden). Our button fills the free
+ * right column (x 271 y 382, 153 x 96, above Delete / Copy at y 486): RESIN name / MOTION name. A tap opens the profile
+ * manager (sgprof.c) over the whole panel: resin and motion profiles, use / edit / new; errors stay on it in red.
  * Not shown for the print history (source 3) and the resin calibration test (its own exposure sections).
  *
  * How (LVGL 8.3 inside the app, functions found by the app's own calls, see the private notes): everything runs in the UI thread,
@@ -17,7 +16,9 @@
  * added the popup's layout is compared with widget2.bin (sizes of widgets 1, 10, 14, 16; 14 hidden). Signatures pk_sig_target
  * (each called function's first words, the popup manager's code); kill switch /customer/mod/sgpick_disable.
  * live.json "pick": null (not available) or {"ok":1,"shown":N popups with the button,"seen":N popups looked at,"why":pk_fits of the
- * last one,"btn"/"panel":[x1,y1,x2,y2,flags] as LVGL has placed them,"err":"last error"}.
+ * last one,"btn"/"panel":[x1,y1,x2,y2,flags] as LVGL has placed them,"err":"last error of the profile manager",
+ * "set":{"page":UI page,"why":Settings tiles check (sgprof.c),"tiles":times added,"off":kill switch},"pm":0 closed / 1 open in
+ * Settings / 2 open in the popup}.
  */
 #ifdef SG_PK_POP
 #include <dirent.h>
@@ -70,16 +71,13 @@ typedef void *lvo;
 static struct {
     int ok;                            /* 0 = not checked, 1 = ok, -1 = off */
     uintptr_t win, msg;                /* popup handled last (ours or skipped) */
-    lvo btn, btnl, ov, msgl;           /* our button + its label, the list, its status line */
-    volatile int req_open, req_close, req_pick;   /* from the event callbacks; req_pick = row + 1 */
-    char names[PK_MAX][40];
-    int n;                             /* rows: names[0..n-1], then "No profile" */
-    char shown[48];                    /* button text */
+    lvo btn, rl, ml;                   /* our button, its resin / motion name labels */
+    volatile int req_open;             /* from the event callback */
+    char shown[2][40];                 /* names shown */
     unsigned shown_n;                  /* popups that got the button */
     unsigned tick, seen;               /* UI loop calls with the popup up, popups looked at */
     int why;                           /* pk_fits result of the last popup */
     int bc[5], pc[5];                  /* button / panel: x1 y1 x2 y2 on the screen, flags */
-    char err[96];
 } pk;
 
 static int pk_check(void)
@@ -145,45 +143,12 @@ static void pk_ev(void *e)
     int code = (int)(HW((uintptr_t)e + 8) & ~0x80u);
     int u = (int)HW((uintptr_t)e + 12);
     if (code == EV_DELETE && u == 1) {                 /* our button goes with the popup: forget everything */
-        pk.btn = pk.btnl = pk.ov = pk.msgl = NULL;
-        pk.req_open = pk.req_close = pk.req_pick = 0;
+        pk.btn = pk.rl = pk.ml = NULL;
+        pk.req_open = 0;
         return;
     }
-    if (code != EV_CLICKED)
-        return;
-    if (u == 1)
+    if (code == EV_CLICKED && u == 1)
         pk.req_open = 1;
-    else if (u == 2)
-        pk.req_close = 1;
-    else if (u >= 100 && u <= 100 + PK_MAX)
-        pk.req_pick = u - 99;
-}
-
-static int pk_cmp(const void *a, const void *b)
-{
-    return strcmp((const char *)a, (const char *)b);
-}
-
-static void pk_scan(void)
-{
-    char path[200];
-    DIR *d;
-    struct dirent *e;
-    pk.n = 0;
-    snprintf(path, sizeof path, "%s/resins", sg_csvdir);
-    if (!(d = opendir(path)))
-        return;
-    while ((e = readdir(d)) && pk.n < PK_MAX) {
-        size_t l = strlen(e->d_name);
-        if (l > 4 && l - 4 < sizeof pk.names[0] && strcmp(e->d_name + l - 4, ".txt") == 0) {
-            memcpy(pk.names[pk.n], e->d_name, l - 4);
-            pk.names[pk.n][l - 4] = 0;
-            if (rp_name_ok(pk.names[pk.n]))
-                pk.n++;
-        }
-    }
-    closedir(d);
-    qsort(pk.names, (size_t)pk.n, sizeof pk.names[0], pk_cmp);
 }
 
 static void pk_cur(char *out, size_t len)
@@ -193,74 +158,32 @@ static void pk_cur(char *out, size_t len)
     pthread_mutex_unlock(&elock);
 }
 
+/* where LVGL has put an object (lv_obj_t coords +0x14: int16 x1 y1 x2 y2) and its flags (+0x1c) */
+static void pk_where(lvo o, int *c)
+{
+    for (int i = 0; i < 4; i++)
+        c[i] = o ? (int)*(volatile int16_t *)((uintptr_t)o + 0x14u + 2u * (unsigned)i) : 0;
+    c[4] = o ? (int)HW((uintptr_t)o + 0x1c) : 0;
+}
+
+#include "sgprof.c"
+
 static void pk_btn_text(void)
 {
-    char cur[40], t[48];
-    pk_cur(cur, sizeof cur);
-    if (!cur[0])
-        snprintf(t, sizeof t, "Profile: none");
-    else if (strlen(cur) > 12)
-        snprintf(t, sizeof t, "Profile: %.11s..", cur);
-    else
-        snprintf(t, sizeof t, "Profile: %s", cur);
-    if (strcmp(t, pk.shown) != 0 && pk.btnl) {
-        snprintf(pk.shown, sizeof pk.shown, "%s", t);
-        lv_label_set_text_(pk.btnl, t);
+    char t[2][40];
+    pk_cur(t[0], sizeof t[0]);
+    if (!t[0][0])
+        snprintf(t[0], sizeof t[0], "none");
+    pm_mname(t[1], sizeof t[1]);
+    for (int k = 0; k < 2; k++) {
+        lvo l = k ? pk.ml : pk.rl;
+        if (strlen(t[k]) > 13)
+            memcpy(t[k] + 11, "..", 3);
+        if (l && strcmp(t[k], pk.shown[k]) != 0) {
+            snprintf(pk.shown[k], sizeof pk.shown[k], "%s", t[k]);
+            lv_label_set_text_(l, t[k]);
+        }
     }
-}
-
-static void pk_list_open(lvo panel)
-{
-    char cur[40];
-    lvo list, b;
-    pk_scan();
-    pk_cur(cur, sizeof cur);
-    if (!(pk.ov = lv_obj_create_(panel)))
-        return;
-    lv_obj_set_pos_(pk.ov, 0, 0);
-    lv_obj_set_size_(pk.ov, 448, 664);
-    pk_box(pk.ov, C_PANEL, 0, 12);
-    lv_obj_clear_flag_(pk.ov, F_SCROLL);
-    b = pk_label(pk.ov, 0x1c, C_WHITE, 0, "Resin profile");
-    if (b)
-        lv_obj_set_pos_(b, 24, 20);
-    b = pk_label(pk.ov, 0x12, C_GREY, 0, "Used for every print until changed (also from the web)");
-    if (b)
-        lv_obj_set_pos_(b, 24, 58);
-    if (!(list = lv_obj_create_(pk.ov)))
-        return;
-    lv_obj_set_pos_(list, 24, 92);
-    lv_obj_set_size_(list, 400, 464);
-    pk_box(list, C_PANEL, 0, 0);
-    lv_obj_set_style_(list, S_BG_OPA, 0);
-    for (int i = 0; i <= pk.n; i++) {                 /* the profiles, then "No profile" */
-        const char *nm = i < pk.n ? pk.names[i] : "No profile (file settings)";
-        int sel = i < pk.n ? strcmp(cur, pk.names[i]) == 0 : !cur[0];
-        if (!(b = lv_btn_create_(list)))
-            break;
-        lv_obj_set_pos_(b, 0, i * 64);
-        lv_obj_set_size_(b, 400, 56);
-        pk_box(b, sel ? C_SEL : C_BOX, sel ? C_SELLINE : C_BOXLINE, 8);
-        lv_obj_add_event_cb_(b, pk_ev, EV_CLICKED, (void *)(uintptr_t)(100 + i));
-        pk_label(b, 0x18, C_WHITE, 1, nm);
-    }
-    pk.msgl = pk_label(pk.ov, 0x12, C_ERR, 0, pk.err);
-    if (pk.msgl)
-        lv_obj_set_pos_(pk.msgl, 24, 566);
-    if ((b = lv_btn_create_(pk.ov))) {
-        lv_obj_set_pos_(b, 24, 596);
-        lv_obj_set_size_(b, 400, 52);
-        pk_box(b, C_BOX, C_BOXLINE, 8);
-        lv_obj_add_event_cb_(b, pk_ev, EV_CLICKED, (void *)(uintptr_t)2);
-        pk_label(b, 0x18, C_WHITE, 1, "Cancel");
-    }
-}
-
-static void pk_list_close(void)
-{
-    if (pk.ov)
-        lv_obj_del_(pk.ov);
-    pk.ov = pk.msgl = NULL;
 }
 
 /* the popup is the file details popup for a print, laid out as widget2.bin says, and the slot is free: 0 = yes, else why not
@@ -285,14 +208,6 @@ static int pk_fits(uintptr_t win, uintptr_t msg)
     return HW((uintptr_t)o14 + 0x1c) & F_HIDDEN ? 0 : 6;   /* lv_obj_t flags: widget 14 hidden (prints) */
 }
 
-/* where LVGL has put an object (lv_obj_t coords +0x14: int16 x1 y1 x2 y2) and its flags (+0x1c) */
-static void pk_where(lvo o, int *c)
-{
-    for (int i = 0; i < 4; i++)
-        c[i] = o ? (int)*(volatile int16_t *)((uintptr_t)o + 0x14u + 2u * (unsigned)i) : 0;
-    c[4] = o ? (int)HW((uintptr_t)o + 0x1c) : 0;
-}
-
 /* UI thread, from the UI loop's sleep */
 static void sgpick_tick(void)
 {
@@ -300,35 +215,18 @@ static void sgpick_tick(void)
     lvo panel;
     if (!pk_check())
         return;
+    pm_tick();                                         /* the profile manager + the Settings tiles */
     if (!HB(PK_OPEN) || !(win = HW(PK_W1)) || !(msg = HW(PK_MSG)))
         return;
     if (win == pk.win && msg == pk.msg) {
         if (!pk.btn)
             return;
-        if (pk.req_pick) {
-            int i = pk.req_pick - 1;
-            char res[160] = "ok";
-            pk.req_pick = 0;
-            sgexpo_resin_cmd(i < pk.n ? pk.names[i] : "off", res, sizeof res);
-            if (strncmp(res, "error", 5) == 0) {
-                snprintf(pk.err, sizeof pk.err, "%s", res + (res[5] == ':' ? 7 : 5));
-                if (pk.msgl)
-                    lv_label_set_text_(pk.msgl, pk.err);
-            } else {
-                pk.err[0] = 0;
-                pk_list_close();
-            }
-        }
-        if (pk.req_close) {
-            pk.req_close = 0;
-            pk_list_close();
-        }
         if (pk.req_open) {
             pk.req_open = 0;
-            if (!pk.ov && (panel = pk_obj(pk_wid(win, 1))))
-                pk_list_open(panel);
+            if ((panel = pk_obj(pk_wid(win, 1))))
+                pm_open(panel, 0, 0, 448, 664, 0, 2, NULL);
         }
-        if (!(++pk.tick & 15)) {                       /* the dashboard may change it too */
+        if (!(++pk.tick & 63)) {                       /* the dashboard may change them too */
             pk_btn_text();
             pk_where(pk.btn, pk.bc);                   /* for live.json: where the button really is */
             pk_where(pk_obj(pk_wid(win, 1)), pk.pc);
@@ -337,21 +235,24 @@ static void sgpick_tick(void)
     }
     pk.win = win;                                      /* a new popup: ours or not, look at it once */
     pk.msg = msg;
-    pk.btn = pk.btnl = pk.ov = pk.msgl = NULL;
-    pk.req_open = pk.req_close = pk.req_pick = 0;
-    pk.shown[0] = pk.err[0] = 0;
+    pk.btn = pk.rl = pk.ml = NULL;
+    pk.req_open = 0;
+    pk.shown[0][0] = pk.shown[1][0] = 0;
     pk.seen++;
     if ((pk.why = pk_fits(win, msg)) != 0 || !(panel = pk_obj(pk_wid(win, 1))))
         return;
     if (!(pk.btn = lv_btn_create_(panel)))
         return;
-    lv_obj_set_pos_(pk.btn, 271, 400);
-    lv_obj_set_size_(pk.btn, 153, 46);
-    pk_box(pk.btn, C_BOX, C_SELLINE, 8);
+    lv_obj_set_pos_(pk.btn, 271, 382);
+    lv_obj_set_size_(pk.btn, 153, 96);
+    pk_box(pk.btn, C_BOX, C_SELLINE, 10);
     lv_obj_set_style_(pk.btn, S_BORDER_W, 2);
     lv_obj_add_event_cb_(pk.btn, pk_ev, EV_CLICKED, (void *)(uintptr_t)1);
     lv_obj_add_event_cb_(pk.btn, pk_ev, EV_DELETE, (void *)(uintptr_t)1);
-    pk.btnl = pk_label(pk.btn, 0x12, C_WHITE, 1, "Profile");
+    pm_text(pk.btn, 12, 6, 0x12, C_GREY, "RESIN");
+    pk.rl = pm_text(pk.btn, 12, 24, 0x16, C_WHITE, "");
+    pm_text(pk.btn, 12, 50, 0x12, C_GREY, "MOTION");
+    pk.ml = pm_text(pk.btn, 12, 68, 0x16, C_WHITE, "");
     pk_btn_text();
     pk.shown_n++;
 }
@@ -362,13 +263,15 @@ static int sgpick_json(char *buf, size_t len)
     size_t j = 0;
     if (pk.ok < 0 || (!pk.ok && !pk_check()))
         return snprintf(buf, len, ",\"pick\":null");
-    for (size_t i = 0; pk.err[i] && j < sizeof e - 2; i++)
-        if (pk.err[i] != '"' && pk.err[i] != '\\' && (unsigned char)pk.err[i] >= 32)
-            e[j++] = pk.err[i];
+    for (size_t i = 0; pm.err[i] && j < sizeof e - 2; i++)
+        if (pm.err[i] != '"' && pm.err[i] != '\\' && (unsigned char)pm.err[i] >= 32)
+            e[j++] = pm.err[i];
     e[j] = 0;
     return snprintf(buf, len, ",\"pick\":{\"ok\":1,\"shown\":%u,\"seen\":%u,\"why\":%d,\"btn\":[%d,%d,%d,%d,%d],"
-                    "\"panel\":[%d,%d,%d,%d,%d],\"err\":\"%s\"}", pk.shown_n, pk.seen, pk.why, pk.bc[0], pk.bc[1], pk.bc[2],
-                    pk.bc[3], pk.bc[4], pk.pc[0], pk.pc[1], pk.pc[2], pk.pc[3], pk.pc[4], e);
+                    "\"panel\":[%d,%d,%d,%d,%d],\"err\":\"%s\",\"set\":{\"page\":%u,\"why\":%d,\"tiles\":%u,\"off\":%d},"
+                    "\"pm\":%d}", pk.shown_n, pk.seen, pk.why, pk.bc[0], pk.bc[1], pk.bc[2],
+                    pk.bc[3], pk.bc[4], pk.pc[0], pk.pc[1], pk.pc[2], pk.pc[3], pk.pc[4], e, HW(PM_PAGE), pm.why, pm.tiles_n,
+                    pm.off < 0, pm.root ? pm.ctx : 0);
 }
 #else
 static void sgpick_tick(void) {}

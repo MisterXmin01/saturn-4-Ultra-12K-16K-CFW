@@ -1,0 +1,296 @@
+/*
+ * sgproftest.c - host test of the touch screen profile manager (sgprof.c) with stand-in LVGL objects:
+ *   gcc -Wall -Wextra -o /tmp/sgproftest mods/src/sgtap/sgproftest.c && /tmp/sgproftest
+ * Taps buttons by their text, checks the files written (resin + tilt profile formats as the dashboard writes them), the
+ * commands sent ("resin NAME", "tilt N A..Y", "tiltmode 1/0") and that the overlay's objects are all gone after Close.
+ */
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+typedef void *lvo;
+#define HW(a) (*(volatile uint32_t *)(uintptr_t)(a))
+#define real_open open
+#define real_close close
+#define SG_PSTATE 0u
+#define RP_ROWS 16
+#define RP_LAYMAX 200
+#define T_NMAX 999
+#define EV_CLICKED 7
+#define EV_DELETE 0x21
+#define F_HIDDEN 0x1u
+#define F_SCROLL 0x10u
+#define S_BG_OPA 0x21u
+#define C_BOX 1u
+#define C_BOXLINE 2u
+#define C_PANEL 3u
+#define C_SEL 4u
+#define C_SELLINE 5u
+#define C_WHITE 6u
+#define C_GREY 7u
+#define C_ERR 8u
+
+static char sg_csvdir[128];
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+/* ---- stand-in LVGL ---- */
+struct obj { struct obj *parent; int alive, click, del, longrep; char text[128]; uint32_t flags; };
+#define NOBJ 4000
+static struct obj objs[NOBJ];
+static int nobj;
+static void (*del_cb)(void *);
+static lvo mk(lvo p)
+{
+    struct obj *o = &objs[nobj++];
+    if (nobj >= NOBJ) { printf("too many objects\n"); exit(1); }
+    memset(o, 0, sizeof *o);
+    o->parent = p;
+    o->alive = 1;
+    o->click = -1;
+    return o;
+}
+static void ev_send(struct obj *o, int code, int u, void (*cb)(void *))
+{
+    uint32_t e[4] = {0, 0, (uint32_t)code, (uint32_t)u};
+    (void)o;
+    cb(e);
+}
+static void obj_del(lvo x)
+{
+    struct obj *o = x;
+    if (!o->alive) { printf("double delete\n"); fails++; return; }
+    for (int i = 0; i < nobj; i++)
+        if (objs[i].alive && objs[i].parent == o)
+            obj_del(&objs[i]);
+    o->alive = 0;
+    if (o->del && del_cb)
+        ev_send(o, EV_DELETE, o->del, del_cb);
+}
+static void add_cb(lvo x, void (*cb)(void *), int f, void *u)
+{
+    struct obj *o = x;
+    if (f == EV_CLICKED) o->click = (int)(uintptr_t)u;
+    else if (f == EV_DELETE) { o->del = (int)(uintptr_t)u; del_cb = cb; }
+    else o->longrep = 1;
+}
+#define lv_obj_create_(p) mk(p)
+#define lv_btn_create_(p) mk(p)
+#define lv_obj_set_pos_(o, x, y) ((void)(o), (void)(x), (void)(y))
+#define lv_obj_set_size_(o, w, h) ((void)(o), (void)(w), (void)(h))
+#define lv_obj_add_event_cb_(o, cb, f, u) add_cb(o, cb, f, u)
+#define lv_obj_add_flag_(o, f) (((struct obj *)(o))->flags |= (f))
+#define lv_obj_clear_flag_(o, f) (((struct obj *)(o))->flags &= ~(uint32_t)(f))
+#define lv_label_set_text_(o, t) snprintf(((struct obj *)(o))->text, 128, "%s", t)
+#define lv_obj_set_style_(o, p, v) ((void)(o), (void)(p), (void)(v))
+#define lv_obj_del_(o) obj_del(o)
+static void pk_box(lvo o, uint32_t bg, uint32_t line, int r) { (void)o; (void)bg; (void)line; (void)r; }
+static lvo pk_label(lvo p, int size, uint32_t c, int center, const char *t)
+{
+    lvo l = mk(p);
+    (void)size; (void)c; (void)center;
+    lv_label_set_text_(l, t);
+    return l;
+}
+static lvo pk_obj(uintptr_t wd) { (void)wd; return NULL; }
+static int pk_geom(uintptr_t wd, unsigned i, int x, int y, int w, int h) { (void)wd; (void)i; (void)x; (void)y; (void)w; (void)h; return 0; }
+static void pk_where(lvo o, int *c) { (void)o; memset(c, 0, 5 * sizeof *c); }
+
+/* ---- stand-in app state ---- */
+static char cur_resin[40], last_cmd[200];
+static pthread_mutex_t t_lock = PTHREAD_MUTEX_INITIALIZER;
+static double tc_v[13];
+static int tc_have, tc_on;
+static const double tp_stock[13] = {50, 36, 36, 36, 36, 0, 0, 72, 72, 72, 72, 0, 0};
+static int rp_name_ok(const char *n)
+{
+    size_t l = strlen(n);
+    if (l < 1 || l > 32 || n[0] == '.')
+        return 0;
+    for (size_t i = 0; i < l; i++)
+        if (!((n[i] >= 'A' && n[i] <= 'Z') || (n[i] >= 'a' && n[i] <= 'z') || (n[i] >= '0' && n[i] <= '9') ||
+              n[i] == '_' || n[i] == '.' || n[i] == '-' || n[i] == ' '))
+            return 0;
+    return 1;
+}
+static int tp_valid(const double v[13])
+{
+    static const char ang[13] = {0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1};
+    if (v[0] != (int)v[0] || v[0] < 0 || v[0] > T_NMAX)
+        return 0;
+    for (int i = 1; i < 13; i++) {
+        int x = (int)v[i];
+        if (v[i] != x || (x & 1))
+            return 0;
+        if (ang[i] ? x != 0 && (x < 10 || x > 120) : x < 10 || x > 144)
+            return 0;
+    }
+    return 1;
+}
+static int sgtilt_read(double v[13]) { (void)v; return 0; }
+static void sgexpo_resin_cmd(const char *c, char *res, size_t len)
+{
+    snprintf(last_cmd, sizeof last_cmd, "resin %s", c);
+    snprintf(cur_resin, sizeof cur_resin, "%s", strcmp(c, "off") ? c : "");
+    snprintf(res, len, "ok");
+}
+static void sgtilt_cmd(const char *c, char *res, size_t len)
+{
+    double v[13];
+    char *e;
+    snprintf(last_cmd, sizeof last_cmd, "tilt %s", c);
+    for (int i = 0; i < 13; i++) { v[i] = strtod(c, &e); c = e; }
+    if (!tp_valid(v)) { snprintf(res, len, "error: tilt values out of range"); return; }
+    memcpy(tc_v, v, sizeof v);
+    tc_have = 1;
+}
+static void sgtilt_mode_cmd(const char *c, char *res, size_t len)
+{
+    tc_on = c[0] == '1';
+    snprintf(last_cmd, sizeof last_cmd, "tiltmode %c", c[0]);
+    (void)res; (void)len;
+}
+static void pk_cur(char *out, size_t len) { snprintf(out, len, "%s", cur_resin); }
+
+#include "sgprof.c"
+
+/* ---- helpers ---- */
+static struct obj *find(const char *t)                /* a live clickable button whose label is t */
+{
+    for (int i = 0; i < nobj; i++)
+        if (objs[i].alive && objs[i].parent && objs[i].parent->alive && objs[i].parent->click > 0 && strcmp(objs[i].text, t) == 0)
+            return objs[i].parent;
+    return NULL;
+}
+static int tap(const char *t)
+{
+    struct obj *b = find(t);
+    if (!b) { printf("FAIL: no button \"%s\"\n", t); fails++; return 0; }
+    ev_send(b, EV_CLICKED, b->click, pm_ev);
+    pm_tick();
+    return 1;
+}
+static void slurp(const char *rel, char *buf, size_t len)
+{
+    char p[300];
+    FILE *f;
+    size_t r = 0;
+    snprintf(p, sizeof p, "%s/%s", sg_csvdir, rel);
+    if ((f = fopen(p, "r"))) { r = fread(buf, 1, len - 1, f); fclose(f); }
+    buf[r] = 0;
+}
+static int live(void) { int n = 0; for (int i = 0; i < nobj; i++) n += objs[i].alive; return n; }
+static const char *vtext(int f) { return pm.vlab[f] ? ((struct obj *)pm.vlab[f])->text : "?"; }
+
+int main(void)
+{
+    char buf[2000], p[300];
+    lvo panel;
+    snprintf(sg_csvdir, sizeof sg_csvdir, "/tmp/sgproftest.%d", (int)getpid());
+    mkdir(sg_csvdir, 0755);
+    snprintf(p, sizeof p, "%s/resins", sg_csvdir);
+    mkdir(p, 0755);
+    snprintf(p, sizeof p, "%s/resins/Grey.txt", sg_csvdir);
+    FILE *f = fopen(p, "w");
+    fputs("bottom 6\ntransition 4\npreheat 32\n20 25000 1500 0 0\n50 30000 2500 5000 3000\n", f);
+    fclose(f);
+    pm.off = -1;                                       /* no Settings page here */
+    panel = mk(NULL);
+    int base = live();
+
+    /* resin list: Grey + none; use Grey */
+    pm_open(panel, 0, 0, 448, 664, 0, 2, NULL);
+    CHECK(find("Grey") && find("No profile (file settings)") && find("+ New"), "resin list");
+    tap("Grey");
+    CHECK(strcmp(last_cmd, "resin Grey") == 0, "use Grey: %s", last_cmd);
+    /* edit: printtemp card -> 20 -> 22, bottom time 0.050 +0.5 s, save (in use: reloaded) */
+    {
+        struct obj *e = NULL;
+        for (int i = 0; i < nobj; i++)
+            if (objs[i].alive && strcmp(objs[i].text, "Edit") == 0) e = objs[i].parent;
+        CHECK(e != NULL, "edit button");
+        if (e) { ev_send(e, EV_CLICKED, e->click, pm_ev); pm_tick(); }
+    }
+    CHECK(pm.view == 1 && pm.nf == 8, "editor fields %d", pm.nf);
+    CHECK(strcmp(vtext(0), "32 °C") == 0 && strcmp(vtext(1), "card") == 0 && strcmp(vtext(6), "30.0 s") == 0, "values %s %s %s",
+          vtext(0), vtext(1), vtext(6));
+    {   /* + of field 1 three times, + of field 6 once */
+        lvo plus1 = NULL, plus6 = NULL;
+        for (int i = 0; i < nobj; i++)
+            if (objs[i].alive && objs[i].click == PM_STEP + 3) plus1 = &objs[i];
+            else if (objs[i].alive && objs[i].click == PM_STEP + 13) plus6 = &objs[i];
+        CHECK(plus1 && plus6 && ((struct obj *)plus1)->longrep, "steppers");
+        for (int k = 0; k < 3; k++) { ev_send(plus1, EV_CLICKED, PM_STEP + 3, pm_ev); pm_tick(); }
+        ev_send(plus6, EV_LONGREP, PM_STEP + 13, pm_ev);
+        pm_tick();
+    }
+    CHECK(strcmp(vtext(1), "22 °C") == 0 && strcmp(vtext(6), "30.5 s") == 0, "stepped %s %s", vtext(1), vtext(6));
+    last_cmd[0] = 0;
+    tap("Save");
+    slurp("resins/Grey.txt", buf, sizeof buf);
+    CHECK(strcmp(buf, "bottom 6\ntransition 4\npreheat 32\nprinttemp 22\n20 25000 1500 0 0\n50 30500 2500 5000 3000\n") == 0,
+          "resin file:\n%s", buf);
+    CHECK(strcmp(last_cmd, "resin Grey") == 0, "reload after save: %s", last_cmd);
+    /* duplicate -> "Grey 2", delete it (two taps) */
+    tap("Duplicate");
+    CHECK(strcmp(pm.ename, "Grey 2") == 0 && pm_exists(0, "Grey 2"), "duplicate %s", pm.ename);
+    tap("Delete");
+    tap("Sure?");
+    CHECK(!pm_exists(0, "Grey 2") && pm.view == 0, "delete");
+    /* new resin */
+    tap("+ New");
+    CHECK(strcmp(pm.ename, "Resin") == 0 && pm_exists(0, "Resin"), "new resin %s", pm.ename);
+    tap("Back");
+
+    /* motion tab: new from stock, step the slow release angle 0 -> 10 -> 20, speed after +4, use it */
+    tap("Motion profiles");
+    CHECK(find("Stock speeds (custom off)") != NULL, "motion list");
+    tap("+ New");
+    CHECK(pm.view == 1 && pm.nf == 13 && strcmp(vtext(3), "same") == 0, "motion editor %d %s", pm.nf, vtext(3));
+    {
+        lvo a = NULL, s = NULL;
+        for (int i = 0; i < nobj; i++)
+            if (objs[i].alive && objs[i].click == PM_STEP + 5) a = &objs[i];        /* field 2 + */
+            else if (objs[i].alive && objs[i].click == PM_STEP + 7) s = &objs[i];   /* field 3 + */
+        ev_send(s, EV_CLICKED, PM_STEP + 7, pm_ev); pm_tick();                       /* "same": no change */
+        CHECK(!pm.dirty, "same speed stays");
+        for (int k = 0; k < 2; k++) { ev_send(a, EV_CLICKED, PM_STEP + 5, pm_ev); pm_tick(); }
+        for (int k = 0; k < 2; k++) { ev_send(s, EV_CLICKED, PM_STEP + 7, pm_ev); pm_tick(); }
+    }
+    CHECK(strcmp(vtext(2), "12°") == 0 && strcmp(vtext(3), "40 °/s") == 0, "angle %s after %s", vtext(2), vtext(3));
+    tap("Use this");
+    slurp("tiltprofiles/Motion.txt", buf, sizeof buf);
+    CHECK(strstr(buf, "n 50\nslow release 36 12 40\nslow return 36 0 36\nfast release 72 0 72\nfast return 72 0 72\n") != NULL,
+          "tilt file:\n%s", buf);
+    CHECK(tc_on && tc_v[3] == 36 && tc_v[6] == 12 && tc_v[4] == 40, "tilt applied: %s", last_cmd);
+    CHECK(pm.eact, "in use");
+    tap("Back");
+    CHECK(pm.sel[0] == 1, "motion marked in use");
+    {
+        char nm[40];
+        pm_mname(nm, sizeof nm);
+        CHECK(strcmp(nm, "Motion") == 0, "motion name %s", nm);
+    }
+    tap("Stock speeds (custom off)");
+    CHECK(!tc_on, "stock");
+    tap("Close");
+    CHECK(pm.root == NULL && live() == base, "objects left %d (base %d)", live(), base);
+
+    /* the overlay goes with its parent (popup closed) */
+    pm_open(panel, 0, 0, 448, 664, 1, 2, NULL);
+    obj_del(panel);
+    CHECK(pm.root == NULL && pm.body == NULL, "forgotten with the panel");
+    pm_tick();
+
+    snprintf(buf, sizeof buf, "rm -rf %s", sg_csvdir);
+    if (system(buf) != 0) {}
+    printf(fails ? "%d FAILED\n" : "sgproftest: all passed\n", fails);
+    return fails != 0;
+}
