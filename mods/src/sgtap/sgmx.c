@@ -640,13 +640,17 @@ static void sgmx_cmd(const char *c, char *res, size_t len)
 static void sgmx_tick(void)
 {
     static volatile pid_t mx_pid;
+    static int mx_loaded;              /* the data partition may not be mounted at app start */
     pid_t me = getpid();
     if (!mx_avail)
         return;
-    if (mx_pid != me) {
-        pthread_t th;
+    if (!mx_loaded && access(sg_csvdir, F_OK) == 0) {
+        mx_loaded = 1;
         mx_load();
         mx_from_load();
+    }
+    if (mx_pid != me) {
+        pthread_t th;
         pthread_attr_t at;
         mx_pid = me;
         pthread_attr_init(&at);

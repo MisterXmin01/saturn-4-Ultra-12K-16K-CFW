@@ -186,6 +186,7 @@ static void load_settings(void)
         w_k = parse_sk(buf);
     snprintf(path, sizeof path, "%s/AUTOTARE_OFF", sg_csvdir);
     w_auto = access(path, F_OK) != 0;
+    hm_load();
 }
 
 static void sgweb_init(void)
@@ -642,10 +643,14 @@ static void write_live(void)
     js(file, sizeof file, file);
     len += snprintf(buf + len, sizeof buf - (size_t)len,
                     ",\"auto\":{\"on\":%d,\"note\":\"%s\"},\"job\":{\"active\":%d,\"phase\":\"%s\","
-                    "\"layer\":%d,\"csv\":\"%s\",\"file\":\"%s\",\"start\":%ld,\"log\":%d},"
-                    "\"cmd\":{\"id\":\"%s\",\"res\":\"%s\"}",
+                    "\"layer\":%d,\"csv\":\"%s\",\"file\":\"%s\",\"start\":%ld,\"log\":%d",
                     w_auto, auto_note, s_active, s_active ? s_phase : "", s_active ? s_layer : -1,
-                    csv, file, (long)s_start_wall, joblog_on(), cmd_id, cmd_res);
+                    csv, file, (long)s_start_wall, joblog_on());
+    if (jx.have && len < (int)sizeof buf)          /* the job's extremes (also after it ended, until the next job) */
+        len += snprintf(buf + len, sizeof buf - (size_t)len, ",\"jmax\":[%ld,%d,\"%s\"],\"jmin\":[%ld,%d,\"%s\"]",
+                        (long)jx.mx, jx.lmx, jx.pmx, (long)jx.mn, jx.lmn, jx.pmn);
+    if (len < (int)sizeof buf)
+        len += snprintf(buf + len, sizeof buf - (size_t)len, "},\"cmd\":{\"id\":\"%s\",\"res\":\"%s\"}", cmd_id, cmd_res);
     if (len < (int)sizeof buf)
         len += sgalerts_json(buf + len, sizeof buf - (size_t)len);
     if (len < (int)sizeof buf)

@@ -319,6 +319,9 @@ static uint64_t s_idle_tick;           /* log tick of the first of the consecuti
 static uint64_t s_start_us;
 static int s_layer = -1;
 static char s_phase[16] = "start";
+/* the job's highest / lowest reading (raw, every reading of the session, from the CSV windows) with its layer and phase:
+ * live.json job.jmax / job.jmin = [raw, layer, "phase"] (the page converts with the current zero). Writer thread only. */
+static struct { int have; int32_t mn, mx; int lmn, lmx; char pmn[16], pmx[16]; } jx;
 static int32_t s_zero;
 static double s_ref, s_k = 100.33, cal_sum;   /* grams: (raw - s_ref) / s_k */
 static int cal_n, cal_done;
@@ -440,6 +443,7 @@ static void session_start(uint64_t start_us)
                 s_k = parse_sk(buf);
         }
     }
+    jx.have = 0;
     sgweb_session_start();
 }
 
@@ -616,6 +620,17 @@ static void csv_row(void)
     }
     if (sgsys_cpu(&cp))
         snprintf(cpu, sizeof cpu, "%.1f", cp);
+    if (have) {
+        if (!jx.have || mn < jx.mn) {
+            jx.mn = mn; jx.lmn = s_layer;
+            snprintf(jx.pmn, sizeof jx.pmn, "%s", s_phase);
+        }
+        if (!jx.have || mx > jx.mx) {
+            jx.mx = mx; jx.lmx = s_layer;
+            snprintf(jx.pmx, sizeof jx.pmx, "%s", s_phase);
+        }
+        jx.have = 1;
+    }
     if (have)
         csv_printf("%s.%03ld,%.3f,%s,%s,%.1f,%.1f,%.1f,%s%s,%s%s%s%s%s,%d\n", ts,
                    rt.tv_nsec / 1000000, (now - s_start_us) / 1e6, layer, s_phase,

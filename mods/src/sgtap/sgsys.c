@@ -46,6 +46,9 @@ static uint64_t gr_t;                  /* poll thread: time of the last request 
 #endif
 
 static int gr_valid(int r) { return r == 0 || r == 40 || r == 80 || r == 120; }
+#ifdef SG_GR_POLL
+static int gr_loaded;                  /* GAUGERATE read (or set by the command) */
+#endif
 
 #ifdef SG_GR_POLL
 static void gr_load(void)
@@ -94,6 +97,9 @@ static void sggr_cmd(const char *c, char *res, size_t len)
     }
     real_close(fd);
     gr_rate = r;
+#ifdef SG_GR_POLL
+    gr_loaded = 1;
+#endif
     snprintf(res, len, r ? "ok: gauge polled %d times per second" : "ok: gauge polling stock", r);
 }
 
@@ -260,11 +266,15 @@ static void sgsys_tick(void)
         for (unsigned i = 0; ok && i < sizeof gr_sig_target / sizeof gr_sig_target[0]; i++)
             if (HW(gr_sig_target[i].a) != gr_sig_target[i].w)
                 ok = 0;
-        if (ok)
-            gr_load();
         gr_ok = ok;
 #endif
     }
+#ifdef SG_GR_POLL
+    if (gr_ok && !gr_loaded && ticks % 20 == 0 && access(sg_csvdir, F_OK) == 0) {   /* once the data partition is mounted */
+        gr_loaded = 1;
+        gr_load();
+    }
+#endif
     if (ticks % 20 == 0)
         u_load();
     u_printing = h_ok ? HW(H_PSTATE) == 10 : s_active;

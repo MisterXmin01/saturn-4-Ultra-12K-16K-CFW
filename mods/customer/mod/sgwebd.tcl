@@ -571,7 +571,29 @@ proc gf_install {k} {
     catch {exec sync}
     if {[md5_of $gf_res] ne $want} { return "read back failed" }
     log "gauge firmware: $k installed ($want), takes effect after a power cycle"
+    # remember the choice: a USB update rewrites /customer/resources with the stock file (gf_keep puts the choice back)
+    if {$k eq "stock"} {
+        file delete $csvdir/GAUGEFW
+    } else {
+        set f [open $csvdir/GAUGEFW.new w]; puts $f "$k $want"; close $f
+        file rename -force $csvdir/GAUGEFW.new $csvdir/GAUGEFW
+    }
     return ""
+}
+
+# at start (and every minute until it is done): the gauge image chosen in the dashboard (sglog/GAUGEFW "<key> <md5>") is put back when
+# /customer/resources holds another one (a USB update writes the stock file). Only the file is copied, as the installer does; the
+# board takes it at the next power cycle. Delete sglog/GAUGEFW (or install "stock") to stop it.
+proc gf_keep {} {
+    global gf_res csvdir
+    if {![file exists $csvdir]} { after 60000 gf_keep; return }
+    if {[catch {set f [open $csvdir/GAUGEFW r]; set l [string trim [$f read]]; $f close}]} return
+    if {![regexp {^([a-z0-9]+) ([0-9a-f]{32})$} $l -> k want] || ![file exists $gf_res]} return
+    if {[md5_of $gf_res] eq $want} return
+    set ims [gf_images]
+    if {![dict exists $ims $k] || [lindex [dict get $ims $k] 0] ne $want} { log "gauge firmware: chosen image $k not in this build, not restored"; return }
+    set m [gf_install $k]
+    log "gauge firmware: $k put back after an update[expr {$m eq "" ? ", takes effect after the next power cycle" : ": $m"}]"
 }
 
 # ---------- diagnostics (read only, login) ----------
@@ -1414,4 +1436,5 @@ foreach port $ports {
     $srv readable [list accept $srv]
     log "sgwebd listening on $port"
 }
+after 20000 gf_keep
 vwait forever

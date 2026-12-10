@@ -1,1 +1,1 @@
-saturn4-fw mod V1.15 (16K Rev B test build: tilt speed profiles with a slow and a fast stage, touch screen resin profile picker + diagnostics, touch screen capture, gauge up to 120 readings/s, every machine setting editable live)
+saturn4-fw mod V1.15.1 (16K Rev B test build: job peak / min of the whole job, vat temperature strip, heater mode + gauge rate kept after a reboot, chosen gauge firmware kept after a USB update, tilt speed profiles, touch screen resin profile picker)

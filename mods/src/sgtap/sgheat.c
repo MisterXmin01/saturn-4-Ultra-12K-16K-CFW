@@ -65,6 +65,7 @@ static uint64_t h_cont_off;           /* us: that thermostat switched it off (0 
 #define h_sig h_sig_target
 
 static void z_load(void);
+static void hm_load(void);
 static int parse_int(const char **p, int *v);
 
 static void sgheat_init(void)
@@ -77,18 +78,27 @@ static void sgheat_init(void)
     h_ok = 1;
     h_heat = SG_HAS_HEATER;
     z_load();
-    {
-        char path[160], b[8];
-        int fd;
-        ssize_t r;
-        snprintf(path, sizeof path, "%s/HEATMODE", sg_csvdir);
-        fd = real_open(path, O_RDONLY | O_CLOEXEC);
-        r = fd >= 0 ? read(fd, b, sizeof b - 1) : -1;
-        if (fd >= 0)
-            real_close(fd);
-        if (r > 0 && b[0] >= '0' && b[0] <= '2')
-            h_mode = b[0] - '0';
-    }
+    hm_load();
+}
+
+/* the heater mode from <csvdir>/HEATMODE, once the data partition is mounted (it may not be at app start: then the
+ * mode stayed stock until it was chosen again). Called at init and every 10 s (sgweb.c load_settings) until it worked. */
+static int h_mode_loaded;
+static void hm_load(void)
+{
+    char path[160], b[8];
+    int fd;
+    ssize_t r;
+    if (h_mode_loaded || !h_heat || access(sg_csvdir, F_OK) != 0)
+        return;
+    h_mode_loaded = 1;
+    snprintf(path, sizeof path, "%s/HEATMODE", sg_csvdir);
+    fd = real_open(path, O_RDONLY | O_CLOEXEC);
+    r = fd >= 0 ? read(fd, b, sizeof b - 1) : -1;
+    if (fd >= 0)
+        real_close(fd);
+    if (r > 0 && b[0] >= '0' && b[0] <= '2')
+        h_mode = b[0] - '0';
 }
 
 /* "heatmode 0|1|2" (see the header) */
@@ -107,6 +117,7 @@ static void sgheat_mode_cmd(const char *c, char *res, size_t len)
         return;
     }
     h_mode = c[0] - '0';
+    h_mode_loaded = 1;
     snprintf(path, sizeof path, "%s/HEATMODE", sg_csvdir);
     if ((fd = real_open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644)) >= 0) {
         if (write(fd, c, 1) < 0) {}

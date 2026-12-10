@@ -173,6 +173,8 @@
   .seg button.on { background: var(--grey); color: var(--ink); }
   .chart-head { display: flex; justify-content: space-between; align-items: center; margin: 12px 0 8px; }
   .chart { position: relative; height: 210px; }
+  .tchart { position: relative; height: 64px; margin-top: 2px; }
+  .tchart canvas { display: block; width: 100%; height: 100%; }
   .stgbar { display: flex; justify-content: flex-end; margin-top: 8px; }
   .hsw.stgsw { margin: 0; padding: 0; border: 0; min-height: 0; font-size: 13px; font-weight: 400; color: var(--ink2); gap: 8px; }
   .stglg { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink2); font-size: 12px; margin-top: 8px; }
@@ -1253,7 +1255,7 @@
       <span class="legend">
         <span><i class="lg-f"></i>Force, g</span>
         <span title="Highest and lowest reading of each layer"><i class="lg-mm">▲▼</i>Layer max / min</span>
-        <span id="lg-t"><i class="lg-t"></i>Vat, °C (right)</span>
+        <span id="lg-t"><i class="lg-t"></i>Vat, °C (strip below)</span>
         <span id="lg-tt"><i class="lg-tt"></i>Target</span>
       </span>
       <span class="seg" id="win">
@@ -1264,6 +1266,7 @@
       <canvas id="chart" role="img" aria-label="Force in grams over time"></canvas>
       <div class="tip" id="tip"></div>
     </div>
+    <div class="tchart" id="tchartbox" hidden><canvas id="tchart" role="img" aria-label="Vat temperature over time"></canvas></div>
     <div class="stgbar">
       <label class="hsw stgsw" title="Shade the stage of each layer behind the force line"><span>Show stages</span><input type="checkbox" id="stg" role="switch"></label>
     </div>
@@ -2350,14 +2353,25 @@ function render() {
     $("raw").innerHTML = last ? `raw ${Math.round(last[2]).toLocaleString("en-US")}<br>${clock(last[1])}` + (info ? `<br><span title="Readings per second from the force sensor, their spread (standard deviation over the last 0.5 s) and the poll rate set in the Strain gauge firmware card. Stock board: about 5/s; 40 Hz board: about 30/s, more with a poll rate set; 640 Hz board: up to 120/s">${info}</span>` : "") : ""; }
   const jobCsv = L && L.job.csv;
   const jobR = readings.filter(r => r[5] && r[5] === jobCsv);
-  if (L && L.ref && jobR.length) {
+  const JX = L && L.job && L.job.jmax && L.job.jmin && L.ref ? L.job : null;
+  const jxWhere = a => a[1] >= 0 ? `layer ${a[1]}${a[2] ? " · " + (PHASE[a[2]] || a[2]).toLowerCase() : ""}` : PHASE[a[2]] || a[2] || "";
+  $("peak").title = JX ? "Highest reading of the whole job (" + jxWhere(JX.jmax) + "), from the printer's logger" : "Highest reading in this browser's memory (last 15 min)";
+  $("min").title = JX ? "Lowest reading of the whole job (" + jxWhere(JX.jmin) + "), from the printer's logger" : "Lowest reading in this browser's memory (last 15 min)";
+  if (JX) {
+    $("peak").innerHTML = `${fmtG(grams(JX.jmax[0]))} g <small class="sub" style="display: block; font-weight: 400">${esc(jxWhere(JX.jmax))}</small>`;
+    $("min").innerHTML = `${fmtG(grams(JX.jmin[0]))} g <small class="sub" style="display: block; font-weight: 400">${esc(jxWhere(JX.jmin))}</small>`;
+  } else if (L && L.ref && jobR.length) {
     let mx = -Infinity, mn = Infinity;
     for (const r of jobR) { const a = grams(rMin(r)), b = grams(rMax(r)); if (b > mx) mx = b; if (a < mn) mn = a; }
     $("peak").textContent = fmtG(mx) + " g"; $("min").textContent = fmtG(mn) + " g";
   } else { $("peak").textContent = "–"; $("min").textContent = "–"; }
   { const ext = layerExt(), jb = L && L.job;                // current layer while a job runs, else the last layer of the last job
     let e = null;
-    if (jb && jb.active && jb.layer >= 0) e = ext.get(jb.csv + "|" + jb.layer);
+    if (jb && jb.active && jb.layer >= 0) {
+      const peeled = k => readings.some(r => r[5] + "|" + r[4] === k && (r[3] === "lift" || r[3] === "drop"));
+      const kc = jb.csv + "|" + jb.layer, kp = jb.csv + "|" + (jb.layer - 1);
+      e = peeled(kc) ? ext.get(kc) : ext.get(kp) || ext.get(kc);
+    }
     if (!e && ext.size) e = [...ext.values()].pop();
     const ok = e && L && L.ref;
     $("lmx").textContent = ok ? fmtG(grams(e.mx[2])) + " g" : "–"; $("lmn").textContent = ok ? fmtG(grams(e.mn[2])) + " g" : "–";
@@ -2447,24 +2461,45 @@ function layerTimings() {
   }
   return {expSpan, cycles, last};
 }
+// vat temperature strip under the force chart: same time axis, its own scale around the values and the target
+function drawTempStrip(tp, tgt, t0, tEnd, L_, R) {
+  const bx = $("tchartbox"), cv = $("tchart"), show = tp.length > 0 || tgt != null;
+  bx.hidden = !show;
+  if (!show) return;
+  const dpr = window.devicePixelRatio || 1, W = bx.clientWidth, H = bx.clientHeight;
+  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+  const c = cv.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  const T = 6, ph = H - 12, pw = W - L_ - R, vals = tp.map(p => p[1]).concat(tgt != null ? [tgt] : []);
+  let lo = Math.floor(Math.min(...vals) - 1), hi = Math.ceil(Math.max(...vals) + 1);
+  if (hi - lo < 4) { const m = (hi + lo) / 2; lo = Math.floor(m - 2); hi = Math.ceil(m + 2); }
+  const X = t => L_ + (t - t0) / (tEnd - t0) * pw, Y = d => T + (hi - d) / (hi - lo) * ph;
+  c.font = "11px Roboto, system-ui, sans-serif"; c.textBaseline = "middle"; c.textAlign = "right"; c.fillStyle = TH.cyellow;
+  for (const d of [lo, hi]) { c.fillText(d + "°", L_ - 6, Y(d)); c.strokeStyle = TH.grid; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(L_, Math.round(Y(d)) + .5); c.lineTo(L_ + pw, Math.round(Y(d)) + .5); c.stroke(); }
+  c.save(); c.beginPath(); c.rect(L_, 0, pw, H); c.clip();
+  if (tgt != null) { c.strokeStyle = TH.yline; c.lineWidth = 1.5; c.setLineDash([5, 4]); c.beginPath();
+    c.moveTo(L_, Y(tgt)); c.lineTo(L_ + pw, Y(tgt)); c.stroke(); c.setLineDash([]); }
+  if (tp.length) { c.strokeStyle = TH.cyellow; c.lineWidth = 2; c.lineJoin = "round"; c.beginPath();
+    tp.forEach((p, i) => { const x = X(p[0]), y = Y(p[1]); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); }
+  c.restore();
+  if (tp.length) { c.textAlign = "left"; c.fillStyle = TH.cyellow; c.fillText(tp[tp.length - 1][1].toFixed(1) + "°", L_ + pw + 4, Y(tp[tp.length - 1][1])); }
+}
 function drawChart() {
   const cv = $("chart"), box = $("chartbox"), dpr = window.devicePixelRatio || 1;
   const W = box.clientWidth, H = box.clientHeight;
   if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
   const c = cv.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   const L_ = 46, R = 34, T = 8, B = 22, pw = W - L_ - R, ph = H - T - B;
-  const tEnd = readings.length ? readings[readings.length - 1][1] : Date.now() / 1000, t0 = tEnd - winS;
+  // the time axis ends at the newest reading or the printer's clock, whichever is later (no line can run past "now")
+  const tEnd = Math.max(readings.length ? readings[readings.length - 1][1] : 0, L && typeof L.now === "number" ? L.now : 0) || Date.now() / 1000, t0 = tEnd - winS;
   const pts = L && L.ref ? readings.filter(r => r[1] >= t0).map(r => [r[1], grams(r[2]), r]) : [];
   let lo = 0, hi = 10;
   for (const p of pts) { const a = grams(rMin(p[2])), b = grams(rMax(p[2])); if (a < lo) lo = a; if (b > hi) hi = b; }
   const step = niceStep(hi - lo || 1, 4); lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
   const X = t => L_ + (t - t0) / winS * pw, Y = g => T + (hi - g) / (hi - lo) * ph;
-  const YT = d => T + (TMAX - d) / TMAX * ph;               // vat C, fixed 0..50 on the right
   const tp = temps.filter(p => p[0] >= t0), tgt = heatTarget();
   c.font = "11px Roboto, system-ui, sans-serif"; c.textBaseline = "middle";
-  // right axis: vat temperature, fixed scale, labels only (the grid belongs to the force axis)
-  c.fillStyle = TH.cyellow; c.textAlign = "left";
-  for (let d = 0; d <= TMAX; d += 10) c.fillText(d + "°", W - R + 6, YT(d));
+  drawTempStrip(tp, tgt, t0, tEnd, L_, R);                   // the vat temperature has its own strip under the chart
   // recessive grid + y labels (force green, like its line)
   for (let g = lo; g <= hi + 1e-9; g += step) {
     c.strokeStyle = g === 0 ? TH.axis : TH.grid; c.lineWidth = 1;
@@ -2498,16 +2533,6 @@ function drawChart() {
     });
     c.font = "11px Roboto, system-ui, sans-serif"; c.textBaseline = "middle";
   }
-  // vat temperature: target dashed, measured line in yellow (drawn under the force line)
-  if (tgt != null) {
-    c.strokeStyle = TH.yline; c.lineWidth = 1.5; c.setLineDash([5, 4]); c.beginPath();
-    c.moveTo(L_, YT(tgt)); c.lineTo(W - R, YT(tgt)); c.stroke(); c.setLineDash([]);
-  }
-  if (tp.length) {
-    c.strokeStyle = TH.cyellow; c.lineWidth = 2; c.lineJoin = "round"; c.beginPath();
-    tp.forEach((p, i) => { const x = X(p[0]), y = YT(p[1]); i ? c.lineTo(x, y) : c.moveTo(x, y); });
-    c.stroke();
-  }
   $("lg-t").hidden = !temps.length; $("lg-tt").hidden = tgt == null;
   if (!pts.length) {
     c.fillStyle = TH.muted; c.textBaseline = "middle"; c.textAlign = "center";
@@ -2515,6 +2540,7 @@ function drawChart() {
     $("tip").style.display = "none";
     return;
   }
+  c.save(); c.beginPath(); c.rect(L_, T - 2, pw, ph + 4); c.clip();     // lines and marks stay inside the plot
   // fast gauge: the spread of each slice (min .. max) as a light band behind the line
   if (pts.some(p => p[2].length > 7)) {
     c.fillStyle = TH.cgreen; c.globalAlpha = .22; c.beginPath();
@@ -2536,6 +2562,7 @@ function drawChart() {
       if (top(e.mn)) { const x = X(e.mn[1]), y = Y(grams(e.mn[2])) + 6; c.fillStyle = TH.cblue;
         c.beginPath(); c.moveTo(x, y - 5); c.lineTo(x - 4, y + 3); c.lineTo(x + 4, y + 3); c.closePath(); c.stroke(); c.fill(); }
     } }
+  c.restore();
   // crosshair + tooltip
   const tip = $("tip");
   if (hover != null) {
@@ -2549,10 +2576,6 @@ function drawChart() {
     let tc = null;
     for (const p of tp) if (tc == null || Math.abs(p[0] - best[0]) < Math.abs(tc[0] - best[0])) tc = p;
     if (tc && Math.abs(tc[0] - best[0]) > 2) tc = null;
-    if (tc) {
-      c.fillStyle = TH.cyellow; c.strokeStyle = TH.card; c.lineWidth = 2;
-      c.beginPath(); c.arc(x, YT(tc[1]), 4.5, 0, 7); c.fill(); c.stroke();
-    }
     tip.innerHTML = `<b class="ok-txt">${fmtG(best[1])} g</b>` + (tc ? ` · <b class="warm">${tc[1].toFixed(1)} °C</b>` : "") +
       `<br>${clock(best[0])}` +
       (r[3] ? `<br>${STG_ON && STAGE_OF[r[3]] !== undefined ? STAGES[STAGE_OF[r[3]]][0] : PHASE[r[3]] || r[3]}${r[4] !== "" ? " · layer " + r[4] : ""}` : "") +
