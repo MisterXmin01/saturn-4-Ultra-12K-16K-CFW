@@ -70,8 +70,9 @@
 #define PM_NCFG    4
 #define F_BUBBLE   0x4000u             /* LV_OBJ_FLAG_EVENT_BUBBLE */
 #define F_CLICK    0x2u                /* LV_OBJ_FLAG_CLICKABLE */
-#define C_TILE     0xff111111u
-#define C_TILELINE 0xff2e2e2eu
+#define C_TILE     0xff2e2e2eu         /* the app's tiles (measured on the screen): #2e2e2e at opa 94 (see-through), 1 px #373737 */
+#define C_TILEOPA  94
+#define C_TILELINE 0xff373737u
 #define C_SLOW     0xff4f8fd6u         /* stage colours: slow blue, fast orange */
 #define C_SLOWBG   0xff142536u
 #define C_FAST     0xffe0903au
@@ -95,6 +96,7 @@ enum { PM_CLOSE = 1, PM_TAB0, PM_TAB1, PM_NEW, PM_BACK, PM_SAVE, PM_USE, PM_DUP,
 #define PM_BKILL 1003                  /* ... of the back arrow cover */
 #define PM_CKILL 1004                  /* ... of the CFW settings tile */
 #define PM_MKILL 1005                  /* ... of the Print mode page's box */
+#define PM_MBKILL 1006                 /* ... of our button on the Print mode page */
 
 enum { FK_TEMP = 1, FK_LAY, FK_MS, FK_NUM, FK_SPD, FK_ANG };
 struct pm_f { int v, lo, hi, step, kind; char grp[24], lab[28]; };
@@ -116,6 +118,7 @@ static struct {
     lvo bgo[2], bghid[2];              /* window 0 backgrounds made black, images we hid */
     lvo mbox, mimg, mlab, mpbtn, mplab;    /* Print mode page: box, its image, the mode name, our profiles button + text */
     int mshown;                        /* state shown there: -1 unknown, 0 low, 1 high, 2 custom */
+    int mgone;                         /* the page's box was deleted: our button (a child of the screen) goes too */
     lvo banner[2], gbar[4][2];         /* motion editor: stage banners, speed graph bars */
     lvo root, body, list, msgl, stl;   /* overlay, its content, scroll list, message / status lines */
     lvo vlab[PM_FMAX];
@@ -142,6 +145,9 @@ static void pm_forget(void)
     pm.qh = pm.qt = 0;
 }
 
+static void pm_do(int u);
+static void pm_mode_show(void);
+
 static void pm_ev(void *e)
 {
     int code = (int)(HW((uintptr_t)e + 8) & ~0x80u);
@@ -157,8 +163,16 @@ static void pm_ev(void *e)
             pm.bcatch = NULL;
         else if (u == PM_CKILL)
             pm.tile[2] = pm.tname[2] = NULL;
-        else if (u == PM_MKILL)
-            pm.mbox = pm.mimg = pm.mlab = pm.mpbtn = pm.mplab = NULL;
+        else if (u == PM_MKILL) {
+            pm.mbox = pm.mimg = pm.mlab = NULL;
+            pm.mgone = 1;
+        } else if (u == PM_MBKILL)
+            pm.mpbtn = pm.mplab = NULL;
+        return;
+    }
+    if (code == EV_CLICKED && (u == PM_MLEFT || u == PM_MRIGHT)) {
+        pm_do(u);                                     /* now, after the app's own callback: its icon is never drawn */
+        pm_mode_show();
         return;
     }
     if (code == EV_LONGREP && !(u >= PM_STEP && u < PM_STEP + 2 * PM_FMAX))
@@ -664,8 +678,12 @@ static void pm_list_view(void)
                     live && pm_read(1, pm.names[i], buf, sizeof buf) && pm_tparse(buf, D) && memcmp(D, L, sizeof D) == 0;
         any |= pm.sel[i];
     }
-    pm_btn(pm.body, P, 12, bw, 56, pm.tab == 0, PM_TAB0, 0x18, "Resin profiles");
-    pm_btn(pm.body, P + bw + 12, 12, bw, 56, pm.tab == 1, PM_TAB1, 0x18, "Motion profiles");
+    if (pm.ctx == 1) {                                /* opened by its own Settings tile: a title, no tabs */
+        pm_text(pm.body, P, 22, 0x1c, C_WHITE, pm.tab ? "Motion profiles" : "Resin profiles");
+    } else {
+        pm_btn(pm.body, P, 12, bw, 56, pm.tab == 0, PM_TAB0, 0x18, "Resin profiles");
+        pm_btn(pm.body, P + bw + 12, 12, bw, 56, pm.tab == 1, PM_TAB1, 0x18, "Motion profiles");
+    }
     pm_text(pm.body, P, 78, 0x12, C_GREY, pm.tab == 1 && live && !any ? "In use: custom values (no saved profile). Tap a name to use it." :
             "Tap a name to use it, Edit to change it.");
     if (!(pm.list = pm_area(pm.body, P, 106, W, pm.h - 106 - 112)))
@@ -1037,7 +1055,10 @@ static void pm_mode_show(void)
 {
     static const char *const img[3] = {"/customer/resources/image/2479.png", "/customer/resources/image/2478.png",
                                        "/customer/resources/image/2596.png"};
-    int s = pm_mode_cur();
+    int s;
+    if (!pm.mimg || !pm.mlab)
+        return;
+    s = pm_mode_cur();
     if (s == pm.mshown) {
         if (s == 2 && !(++pm.tick & 63))
             pm_mode_text();
@@ -1060,6 +1081,16 @@ static void pm_mode(void)
 {
     uintptr_t arr;
     lvo box, a2, a3, w1, img, lab, par, l;
+    if (pm.mgone) {                                   /* the Print mode page was left */
+        pm.mgone = 0;
+        if (pm.mpbtn) {
+            lvo b = pm.mpbtn;
+            pm.mpbtn = pm.mplab = NULL;
+            lv_obj_del_(b);
+        }
+        if (pm.root && pm.ctx == 4)
+            pm_close();
+    }
     if (HW(PM_PAGE) != PM_MODEPAGE || (pm.cfg & CF_NOMODE) || !PM_TILT_OK() || !(arr = HW(PM_WIDGETS)))
         return;
     if (!pk_geom(HW(arr), 0, 16, 125, 448, 300) || !pk_geom(HW(arr + 4), 1, 85, 185, 280, 100) ||
@@ -1092,6 +1123,7 @@ static void pm_mode(void)
             lv_obj_set_style_(pm.mpbtn, S_BORDER_W, 2);
             lv_obj_add_flag_(pm.mpbtn, F_HIDDEN);
             lv_obj_add_event_cb_(pm.mpbtn, pm_ev, EV_CLICKED, (void *)(uintptr_t)PM_MPROF);
+            lv_obj_add_event_cb_(pm.mpbtn, pm_ev, EV_DELETE, (void *)(uintptr_t)PM_MBKILL);
             if ((l = pk_label(pm.mpbtn, 0x1a, C_WHITE, 0, "Resin & motion profiles  >")))
                 lv_obj_set_pos_(l, 20, 16);
             if ((pm.mplab = pk_label(pm.mpbtn, 0x16, C_SELLINE, 0, "")))
@@ -1409,6 +1441,7 @@ static void pm_settings(void)
             lv_obj_set_pos_(b, 16, 345);
         lv_obj_set_size_(b, 214, 300);
         pk_box(b, C_TILE, C_TILELINE, 16);
+        lv_obj_set_style_(b, S_BG_OPA, C_TILEOPA);
         lv_obj_add_flag_(b, F_BUBBLE);
         lv_obj_add_event_cb_(b, pm_ev, EV_CLICKED, (void *)(uintptr_t)(PM_TILE0 + k));
         if (k == 2)

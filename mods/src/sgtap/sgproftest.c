@@ -370,6 +370,20 @@ int main(void)
     fake_pmode = 1;
     CHECK(pm_mode_cur() == 1, "high speed");
 
+    /* from a Settings tile: a title instead of the tabs */
+    pm_open(panel, 0, 0, 480, 700, 1, 1, NULL);
+    CHECK(!find("Resin profiles") && !find("Motion profiles") && find("+ New"), "no tabs from the tile");
+    tap("Close");
+    /* the Print mode page was left: our button there goes */
+    {
+        int before = live();
+        pm.mpbtn = mk(panel);
+        pm.mplab = mk(pm.mpbtn);
+        pm.mgone = 1;
+        pm_tick();
+        CHECK(pm.mpbtn == NULL && live() == before, "mode button removed, objects %d / %d", live(), before);
+    }
+
     /* the overlay goes with its parent (popup closed) */
     pm_open(panel, 0, 0, 448, 664, 1, 2, NULL);
     obj_del(panel);
