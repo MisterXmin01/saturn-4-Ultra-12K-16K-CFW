@@ -1,1 +1,1 @@
-saturn4-fw mod V1.17 (16K Rev B test build: touch screen resin + motion profile manager (Settings tiles, file details button), resin profiles set the pre-heat / print temperature, job peak / min, settings + gauge firmware kept after a reboot / USB update, tilt speed profiles)
+saturn4-fw mod V1.18 (16K Rev B test build: touch screen profile manager on a third Settings page, on the print screen (live) and in the file details; motion editor by stage and move with speed graphs; resin profiles set the pre-heat / print temperature; tilt speed profiles)

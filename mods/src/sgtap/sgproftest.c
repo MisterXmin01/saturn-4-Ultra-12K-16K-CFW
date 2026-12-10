@@ -19,7 +19,12 @@ typedef void *lvo;
 #define HW(a) (*(volatile uint32_t *)(uintptr_t)(a))
 #define real_open open
 #define real_close close
-#define SG_PSTATE 0u
+static uint32_t fake_page = 4;          /* UI page: neither Settings nor the print page */
+#define SG_PSTATE ((uintptr_t)&fake_page)
+#define S_BORDER_W 0x1032u
+#define S_PAD_T 0x1810u
+#define S_PAD_L 0x1812u
+#define S_PAD_R 0x1813u
 #define RP_ROWS 16
 #define RP_LAYMAX 200
 #define T_NMAX 999
@@ -42,7 +47,7 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 /* ---- stand-in LVGL ---- */
-struct obj { struct obj *parent; int alive, click, del, longrep; char text[128]; uint32_t flags; };
+struct obj { struct obj *parent; int alive, click, del, longrep, x, y, w, h; char text[128]; uint32_t flags; };
 #define NOBJ 4000
 static struct obj objs[NOBJ];
 static int nobj;
@@ -83,14 +88,16 @@ static void add_cb(lvo x, void (*cb)(void *), int f, void *u)
 }
 #define lv_obj_create_(p) mk(p)
 #define lv_btn_create_(p) mk(p)
-#define lv_obj_set_pos_(o, x, y) ((void)(o), (void)(x), (void)(y))
-#define lv_obj_set_size_(o, w, h) ((void)(o), (void)(w), (void)(h))
+#define lv_obj_set_pos_(o, X, Y) (((struct obj *)(o))->x = (X), ((struct obj *)(o))->y = (Y))
+#define lv_obj_set_size_(o, W, H) (((struct obj *)(o))->w = (W), ((struct obj *)(o))->h = (H))
 #define lv_obj_add_event_cb_(o, cb, f, u) add_cb(o, cb, f, u)
 #define lv_obj_add_flag_(o, f) (((struct obj *)(o))->flags |= (f))
 #define lv_obj_clear_flag_(o, f) (((struct obj *)(o))->flags &= ~(uint32_t)(f))
 #define lv_label_set_text_(o, t) snprintf(((struct obj *)(o))->text, 128, "%s", t)
 #define lv_obj_set_style_(o, p, v) ((void)(o), (void)(p), (void)(v))
 #define lv_obj_del_(o) obj_del(o)
+#define lv_img_create_(p) mk(p)
+#define lv_img_set_src_(o, s) ((void)(o), (void)(s))
 static void pk_box(lvo o, uint32_t bg, uint32_t line, int r) { (void)o; (void)bg; (void)line; (void)r; }
 static lvo pk_label(lvo p, int size, uint32_t c, int center, const char *t)
 {
@@ -265,6 +272,24 @@ int main(void)
         for (int k = 0; k < 2; k++) { ev_send(s, EV_CLICKED, PM_STEP + 7, pm_ev); pm_tick(); }
     }
     CHECK(strcmp(vtext(2), "12°") == 0 && strcmp(vtext(3), "40 °/s") == 0, "angle %s after %s", vtext(2), vtext(3));
+    {   /* slow release graph: 0-12 deg at 36 deg/s, then 40 deg/s; slow return one bar (angle off) */
+        struct obj *b0 = pm.gbar[0][0], *b1 = pm.gbar[0][1], *r1 = pm.gbar[1][1];
+        CHECK(b0 && b1 && b0->w == 12 * PM_GW / 140 && b1->x == b0->w && b1->w == PM_GW - b0->w && !(b1->flags & F_HIDDEN) &&
+              b1->h > b0->h && r1 && (r1->flags & F_HIDDEN), "graph %d %d %d %d", b0 ? b0->w : -1, b1 ? b1->x : -1, b1 ? b1->w : -1,
+              b1 ? (int)b1->flags : -1);
+        lvo n = NULL;
+        for (int i = 0; i < nobj; i++)
+            if (objs[i].alive && objs[i].click == PM_STEP + 1) n = &objs[i];
+        CHECK(strcmp(((struct obj *)pm.banner[1])->text, "FAST STAGE  ·  from layer 51") == 0, "banner %s", ((struct obj *)pm.banner[1])->text);
+        ev_send(n, EV_CLICKED, PM_STEP + 1, pm_ev); pm_tick();
+        CHECK(strcmp(((struct obj *)pm.banner[0])->text, "SLOW STAGE  ·  layers 1 - 51") == 0 &&
+              strcmp(((struct obj *)pm.banner[1])->text, "FAST STAGE  ·  from layer 52") == 0, "banners %s / %s",
+              ((struct obj *)pm.banner[0])->text, ((struct obj *)pm.banner[1])->text);
+        lvo m = NULL;
+        for (int i = 0; i < nobj; i++)
+            if (objs[i].alive && objs[i].click == PM_STEP + 0) m = &objs[i];
+        ev_send(m, EV_CLICKED, PM_STEP + 0, pm_ev); pm_tick();
+    }
     tap("Use this");
     slurp("tiltprofiles/Motion.txt", buf, sizeof buf);
     CHECK(strstr(buf, "n 50\nslow release 36 12 40\nslow return 36 0 36\nfast release 72 0 72\nfast return 72 0 72\n") != NULL,

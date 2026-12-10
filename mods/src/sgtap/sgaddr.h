@@ -334,6 +334,8 @@ static const struct { uint32_t a, w; } tr_sig_target[] = {
 #define SG_LV_LABEL_TEXT 0x15484cu
 #define SG_LV_SET_STYLE 0xf99d0u        /* lv_obj_set_local_style_prop */
 #define SG_LV_OBJ_DEL   0xfacc8u
+#define SG_LV_IMG_CREATE 0x1520a0u
+#define SG_LV_IMG_SRC   0x1520c4u       /* lv_img_set_src (a file path is copied) */
 #define SG_TILT_PORTED  1
 #define SG_T_OBJS       0x2fed30u
 #define SG_T_OPS_ROM    0x210238u
@@ -435,6 +437,14 @@ static const struct { uint32_t a, w; } pk_sig_target[] = {   /* sgpick.c: the LV
     /* sgprof.c Settings tiles: ui_page_create (page widgets at 0x302c20 + 4), the menu page's handler */
     {0xbe4e4, 0xe92d4ff0}, {0xbe4e8, 0xe3025c20}, {0xbe4ec, 0xe3405030}, {0xbe4f0, 0xe24dd04c},
     {0x2b900, 0xe92d40f0}, {0x2b904, 0xe3095d98}, {0x2b908, 0xe340502e}, {0x2b90c, 0xe24ddb01},
+    /* the menu switch (base 0x2e9d98: +0x520 menu, +0x524 page, +0x528 last page), the swipe / dots helper, the tap test's
+       press / release points (+0x574 / +0x578), lv_img_create / lv_img_set_src, the print page's handler */
+    {0x2b3e0, 0xe3096d98}, {0x2b3e4, 0xe340602e}, {0x2b440, 0xe5965520}, {0x2b454, 0x15863524}, {0x2b7b4, 0xe5862528},
+    {0x1974c, 0xe92d40f0}, {0x19750, 0xe1a07000}, {0x19754, 0xe24dd03c}, {0x19758, 0xe1a00002},
+    {0x2bc68, 0xe3003578}, {0x2bc6c, 0xe3002574},
+    {0x1520a0, 0xe92d4010}, {0x1520a4, 0xe1a01000}, {0x1520a8, 0xe30401fc}, {0x1520ac, 0xe3400028},
+    {0x1520c4, 0xe92d41f0}, {0x1520c8, 0xe1a05001}, {0x1520cc, 0xe24dd018}, {0x1520d0, 0xe1a04000},
+    {0x4345c, 0xe92d4ff0}, {0x43460, 0xe30b41c0}, {0x43464, 0xed2d8b02}, {0x43468, 0xe340402e},
 };
 static const struct { uint32_t a, w; } gr_sig_target[] = {   /* sgsys.c gauge rate: movw r0, #10000; bl usleep@plt at each call site */
     {0x7ea60, 0xe3020710}, {0x7ea64, 0xebfe66cb},

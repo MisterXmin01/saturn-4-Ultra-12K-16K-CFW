@@ -2,16 +2,23 @@
  * sgprof.c - resin and motion (tilt speed) profiles on the touch screen: list, use, edit, duplicate, delete, new.
  * #included by sgpick.c (uses its LVGL helpers); 16K Rev B V1.5.7B only (SG_PK_POP).
  *
- * Two ways in:
+ * Three ways in:
  *  - Settings: UI page 3 shows its menus as containers of widget2.bin window 3; container widget 3 (0,100 480 x 700) is
- *    Settings, two pages of 214 x 300 tiles side by side (page 2 at x 480: Print mode 480,25, Version upgrade 714,25,
- *    Service 480,345). Its empty fourth slot (714,345) gets two half tiles, "Resin profiles" and "Motion profiles", each with
- *    the profile in use. They are added only while Settings is on the screen, when widgets 3 / 20 / 33 / 44 are where
- *    widget2.bin puts them and no shown object of the container covers the slot (live.json pick.set why).
- *  - the file details popup: its Profiles button (sgpick.c).
- * One overlay at a time (pm.root): a child of the Settings container (its scrolling is off while it is open) or of the popup's
- * panel, so LVGL deletes it with them; its DELETE event clears our pointers. Event callbacks only queue codes; pm_tick (UI
- * thread, from sgpick_tick, outside LVGL's event processing) does the work.
+ *    Settings: tile pages side by side, 464 px apart (page 2: Print mode 480,25, Version upgrade 714,25, Service 480,345).
+ *    The app pages them itself (LVGL scrolling off): menu 0x2ea2b8 (3 = Settings), page 0x2ea2bc, last page 0x2ea2c0
+ *    (Settings: 1); a swipe over 20 px moves the page, the page tick scrolls to (480 - 16) * page, the dots are drawn from
+ *    page / last page. We add a third page: an object at x 928 (480 x 700, so the container can scroll to 928) with two
+ *    tiles like the app's (16,25 / 250,25, 214 x 300, the app's icons 2159 / 2596), "Resin profiles" and "Motion profiles"
+ *    with the profile in use, and set the last page to 2 while Settings is shown. Our objects pass their touches on to the
+ *    container (EVENT_BUBBLE), so the app's swipe works on them too; a tap counts only when the app's own press / release
+ *    points (0x2ea30c / 0x2ea310) are at most 20 px apart, as for its tiles. Added only while Settings is on the screen,
+ *    when widgets 3 / 20 / 33 / 44 are where widget2.bin puts them and nothing shown covers the new tiles (pick.set why).
+ *  - the file details popup: its RESIN / MOTION button (sgpick.c).
+ *  - the print page (UI page 10, window 10): a "Profiles" button on the preview's top right; live adjustments (a saved
+ *    resin profile in use is reloaded: its times apply from the next layer; a motion profile in use is re-sent).
+ * One overlay at a time (pm.root): a child of the Settings container, of the popup's panel or of the print page's background
+ * (widget 0), so LVGL deletes it with them; its DELETE event clears our pointers. Event callbacks only queue codes; pm_tick
+ * (UI thread, from sgpick_tick, outside LVGL's event processing) does the work.
  * Files as the dashboard writes them: <csvdir>/resins/<name>.txt (bottom / transition / preheat / printtemp lines, then rows
  * "um bottom_ms normal_ms wait_b_ms wait_n_ms") and <csvdir>/tiltprofiles/<name>.txt ("n N" + four "stage move first angle
  * then" lines). Use = "resin NAME" (sgexpo_resin_cmd) / "tilt N A..Y" + "tiltmode 1"; the motion profile in use is the one
@@ -25,27 +32,49 @@
 #define PM_WIDGETS 0x302c24u           /* ui_widgets_page: the current page's widget structs by widget index */
 #define PM_SETPAGE 3u
 #define EV_LONGREP 6                   /* LV_EVENT_LONG_PRESSED_REPEAT */
-#define C_TILE     0xff121212u
-#define C_TILELINE 0xff2c2c2cu
+#define PM_PRPAGE  10u                 /* the print page */
+#define PM_MENU    0x2ea2b8u           /* menus of page 3: shown menu (3 = Settings), its page, its last page */
+#define PM_MPAGE   0x2ea2bcu
+#define PM_MLAST   0x2ea2c0u
+#define PM_PRESS   0x2ea30cu           /* lv_point_t of the last press / click on page 3 (the app's tap test) */
+#define PM_RELEASE 0x2ea310u
+#define F_BUBBLE   0x4000u             /* LV_OBJ_FLAG_EVENT_BUBBLE */
+#define F_CLICK    0x2u                /* LV_OBJ_FLAG_CLICKABLE */
+#define C_TILE     0xff111111u
+#define C_TILELINE 0xff2e2e2eu
+#define C_SLOW     0xff4f8fd6u         /* stage colours: slow blue, fast orange */
+#define C_SLOWBG   0xff142536u
+#define C_FAST     0xffe0903au
+#define C_FASTBG   0xff36250fu
+#define PM_GW      150                 /* speed graph inside */
+#define PM_GH      46
+#ifndef lv_img_create_
+#define lv_img_create_(p)          ((lvo (*)(lvo))(uintptr_t)SG_LV_IMG_CREATE)(p)
+#define lv_img_set_src_(o, s)      ((void (*)(lvo, const void *))(uintptr_t)SG_LV_IMG_SRC)(o, s)
+#endif
 
-enum { PM_CLOSE = 1, PM_TAB0, PM_TAB1, PM_NEW, PM_BACK, PM_SAVE, PM_USE, PM_DUP, PM_DEL, PM_TILE0, PM_TILE1 };
+enum { PM_CLOSE = 1, PM_TAB0, PM_TAB1, PM_NEW, PM_BACK, PM_SAVE, PM_USE, PM_DUP, PM_DEL, PM_TILE0, PM_TILE1, PM_PRINT };
 #define PM_NAME  100                   /* + row: use it (PM_NAME + PM_MAX: none / stock) */
 #define PM_EDIT  200                   /* + row */
 #define PM_STEP  300                   /* + field * 2 + (plus) */
 #define PM_KILL  1000                  /* DELETE of the overlay */
-#define PM_TKILL 1001                  /* DELETE of a tile */
+#define PM_TKILL 1001                  /* DELETE of our Settings page */
+#define PM_PKILL 1002                  /* DELETE of the print page button */
 
 enum { FK_TEMP = 1, FK_LAY, FK_MS, FK_NUM, FK_SPD, FK_ANG };
-struct pm_f { int v, lo, hi, step, kind; char grp[24], lab[24]; };
+struct pm_f { int v, lo, hi, step, kind; char grp[24], lab[28]; };
 
 static const unsigned char pm_mi[13] = {0, 3, 6, 4, 1, 5, 2, 9, 12, 10, 7, 11, 8};   /* field -> tilt value index (N, A..Y) */
 
 static struct {
     int off;                           /* Settings tiles: 0 unchecked, 1 on, -1 off */
-    int why;                           /* last Settings check: 0 tiles there, 1 other page, 2 container, 3 hidden, 4 tiles, 5 slot taken */
-    unsigned tiles_n, tick;
-    lvo tile[2], tname[2], tcont;      /* the half tiles, their name labels, the container they are in */
+    int why;                           /* last Settings check: 0 tiles there, 1 other page, 2 container, 3 hidden, 4 tiles,
+                                          5 place taken, 6 not the Settings menu */
+    unsigned tiles_n, tick, pbtn_n;
+    lvo tpage, tile[2], tname[2], tcont;   /* our Settings page, its tiles, their name labels, the container */
     char tshown[2][40];
+    lvo pbtn;                          /* the print page's Profiles button */
+    lvo banner[2], gbar[4][2];         /* motion editor: stage banners, speed graph bars */
     lvo root, body, list, msgl, stl;   /* overlay, its content, scroll list, message / status lines */
     lvo vlab[PM_FMAX];
     lvo cont;                          /* the Settings container the overlay is in (scrolling off while open) */
@@ -66,6 +95,8 @@ static void pm_forget(void)
 {
     pm.root = pm.body = pm.list = pm.msgl = pm.stl = pm.cont = NULL;
     memset(pm.vlab, 0, sizeof pm.vlab);
+    memset(pm.banner, 0, sizeof pm.banner);
+    memset(pm.gbar, 0, sizeof pm.gbar);
     pm.qh = pm.qt = 0;
 }
 
@@ -77,7 +108,9 @@ static void pm_ev(void *e)
         if (u == PM_KILL)
             pm_forget();
         else if (u == PM_TKILL)
-            pm.tile[0] = pm.tile[1] = pm.tname[0] = pm.tname[1] = pm.tcont = NULL;
+            pm.tpage = pm.tile[0] = pm.tile[1] = pm.tname[0] = pm.tname[1] = pm.tcont = NULL;
+        else if (u == PM_PKILL)
+            pm.pbtn = NULL;
         return;
     }
     if (code == EV_LONGREP && !(u >= PM_STEP && u < PM_STEP + 2 * PM_FMAX))
@@ -268,14 +301,14 @@ static void pm_fset(int i, int v, int lo, int hi, int step, int kind, const char
 static void pm_resin_fields(int tpre, int tprint, int nb, int nt)
 {
     char g[24];
-    pm_fset(0, tpre, 19, 50, 1, FK_TEMP, "HEATER", "pre-heat");
-    pm_fset(1, tprint, 19, 50, 1, FK_TEMP, "HEATER", "print temperature");
-    pm_fset(2, nb, -1, RP_LAYMAX, 1, FK_LAY, "LAYER COUNT", "bottom layers");
-    pm_fset(3, nt, -1, RP_LAYMAX, 1, FK_LAY, "LAYER COUNT", "transition layers");
+    pm_fset(0, tpre, 19, 50, 1, FK_TEMP, "HEATER (blank = heater card)", "Pre-heat");
+    pm_fset(1, tprint, 19, 50, 1, FK_TEMP, "HEATER (blank = heater card)", "Print\ntemp");
+    pm_fset(2, nb, -1, RP_LAYMAX, 1, FK_LAY, "LAYER COUNTS", "Bottom\nlayers");
+    pm_fset(3, nt, -1, RP_LAYMAX, 1, FK_LAY, "LAYER COUNTS", "Transition\nlayers");
     for (int r = 0; r < pm.nrow; r++) {
         snprintf(g, sizeof g, "%d.%03d MM LAYERS", pm.um[r] / 1000, pm.um[r] % 1000);
-        pm_fset(4 + 2 * r, pm.f[4 + 2 * r].v, 0, 60000, 500, FK_MS, g, "bottom time");
-        pm_fset(5 + 2 * r, pm.f[5 + 2 * r].v, 0, 60000, 100, FK_MS, g, "normal time");
+        pm_fset(4 + 2 * r, pm.f[4 + 2 * r].v, 0, 60000, 500, FK_MS, g, "Bottom\ntime");
+        pm_fset(5 + 2 * r, pm.f[5 + 2 * r].v, 0, 60000, 100, FK_MS, g, "Normal\ntime");
     }
     pm.nf = 4 + 2 * pm.nrow;
 }
@@ -317,12 +350,11 @@ static void pm_rparse(const char *b)
 
 static void pm_motion_fields(const int D[13])
 {
-    static const char *const grp[4] = {"SLOW STAGE · RELEASE", "SLOW STAGE · RETURN", "FAST STAGE · RELEASE", "FAST STAGE · RETURN"};
-    pm_fset(0, D[0], 0, T_NMAX, 1, FK_NUM, "STAGES", "fast stage from layer");
+    pm_fset(0, D[0], 0, T_NMAX, 1, FK_NUM, "STAGES", "Slow stage\nlayers");
     for (int m = 0; m < 4; m++) {
-        pm_fset(1 + 3 * m, D[pm_mi[1 + 3 * m]], 10, 144, 2, FK_SPD, grp[m], "speed");
-        pm_fset(2 + 3 * m, D[pm_mi[2 + 3 * m]], 0, 120, 2, FK_ANG, grp[m], "speed change at");
-        pm_fset(3 + 3 * m, D[pm_mi[3 + 3 * m]], 10, 144, 2, FK_SPD, grp[m], "speed after");
+        pm_fset(1 + 3 * m, D[pm_mi[1 + 3 * m]], 10, 144, 2, FK_SPD, "", "Speed");
+        pm_fset(2 + 3 * m, D[pm_mi[2 + 3 * m]], 0, 120, 2, FK_ANG, "", "Change\nat angle");
+        pm_fset(3 + 3 * m, D[pm_mi[3 + 3 * m]], 10, 144, 2, FK_SPD, "", "Then");
     }
     pm.nf = 13;
 }
@@ -360,10 +392,38 @@ static void pm_fshow(int i)
     }
 }
 
+/* the speed graph of motion move m (0 slow release, 1 slow return, 2 fast release, 3 fast return): speed over the angle */
+static void pm_graph(int m)
+{
+    int a = pm.f[2 + 3 * m].v, v1 = pm.f[1 + 3 * m].v, v2 = a ? pm.f[3 + 3 * m].v : v1;
+    int xs = a ? a * PM_GW / 140 : PM_GW, h1 = 4 + v1 * (PM_GH - 4) / 144, h2 = 4 + v2 * (PM_GH - 4) / 144;
+    if (!pm.gbar[m][0] || !pm.gbar[m][1])
+        return;
+    lv_obj_set_pos_(pm.gbar[m][0], 0, PM_GH - h1);
+    lv_obj_set_size_(pm.gbar[m][0], xs, h1);
+    if (a) {
+        lv_obj_clear_flag_(pm.gbar[m][1], F_HIDDEN);
+        lv_obj_set_pos_(pm.gbar[m][1], xs, PM_GH - h2);
+        lv_obj_set_size_(pm.gbar[m][1], PM_GW - xs, h2);
+    } else {
+        lv_obj_add_flag_(pm.gbar[m][1], F_HIDDEN);
+    }
+}
+
+static void pm_banner_text(int k, char *t, size_t len)
+{
+    int n = pm.f[0].v;
+    if (k == 0)
+        snprintf(t, len, n ? "SLOW STAGE  ·  layers 1 - %d" : "SLOW STAGE  ·  not used (0 layers)", n);
+    else
+        snprintf(t, len, "FAST STAGE  ·  from layer %d", n + 1);
+}
+
 static void pm_status(void)
 {
-    char t[80];
-    snprintf(t, sizeof t, "%s%s", pm.eact ? "In use" : "Not in use", pm.dirty ? " · changed: Save keeps it" : "");
+    char t[96];
+    snprintf(t, sizeof t, "%s%s%s", pm.eact ? "In use" : "Not in use", pm.dirty ? " · changed: Save keeps it" : "",
+             pm.ctx == 3 && pm.eact ? (pm.tab ? " · live: next tilt" : " · live: next layer") : "");
     if (pm.stl)
         lv_label_set_text_(pm.stl, t);
 }
@@ -394,8 +454,17 @@ static void pm_step(int i, int dir)
     pm.dirty = 1;
     pm_fshow(i);
     if (pm.tab == 1 && i > 0) {
-        pm_fshow(i + 1);
-        pm_fshow(i + 2);
+        int m = (i - 1) / 3;
+        for (int k = 1; k <= 3; k++)
+            pm_fshow(3 * m + k);
+        pm_graph(m);
+    } else if (pm.tab == 1) {
+        char t[48];
+        for (int k = 0; k < 2; k++)
+            if (pm.banner[k]) {
+                pm_banner_text(k, t, sizeof t);
+                lv_label_set_text_(pm.banner[k], t);
+            }
     }
     pm_status();
 }
@@ -533,26 +602,86 @@ static void pm_list_view(void)
     pm_btn(pm.body, P + bw + 12, pm.h - 72, bw, 56, 0, PM_CLOSE, 0x18, "Close");
 }
 
+/* a heading over a group of rows: h high */
+static void pm_head(lvo list, int y, int W, int h, uint32_t bg, uint32_t line, int size, uint32_t color, const char *t, lvo *lab)
+{
+    lvo o = pm_area(list, 0, y, W, h), l;
+    if (!o)
+        return;
+    if (bg) {
+        pk_box(o, bg, line, 8);
+        lv_obj_set_style_(o, S_BORDER_W, 2);
+    }
+    if ((l = pm_text(o, 12, (h - size - 6) / 2, size, color, t)) && lab)
+        *lab = l;
+}
+
+/* the header of a motion move: name, direction, speed graph */
+static void pm_move_head(lvo list, int y, int W, int m)
+{
+    static const char *const nm[2] = {"RELEASE  (down)", "RETURN  (up)"}, *const dir[2] = {"tilt 0° to 140°", "tilt 140° to 0°"};
+    uint32_t c = m < 2 ? C_SLOW : C_FAST;
+    lvo g;
+    pm_text(list, 12, y + 10, 0x18, C_WHITE, nm[m & 1]);
+    pm_text(list, 12, y + 40, 0x12, C_GREY, dir[m & 1]);
+    if (!(g = pm_area(list, W - PM_GW - 14, y + 6, PM_GW + 4, PM_GH + 4)))
+        return;
+    pk_box(g, C_BOX, C_BOXLINE, 4);
+    lv_obj_set_style_(g, S_PAD_L, 1);
+    lv_obj_set_style_(g, S_PAD_T, 1);
+    lv_obj_clear_flag_(g, F_SCROLL);
+    for (int k = 0; k < 2; k++)
+        if ((pm.gbar[m][k] = lv_obj_create_(g))) {
+            pk_box(pm.gbar[m][k], c, 0, 0);
+            if (k)
+                lv_obj_set_style_(pm.gbar[m][k], S_BG_OPA, 170);
+            lv_obj_clear_flag_(pm.gbar[m][k], F_SCROLL);
+            lv_obj_clear_flag_(pm.gbar[m][k], F_CLICK);
+        }
+    pm_text(list, W - PM_GW - 14, y + PM_GH + 12, 0x12, C_GREY, "0°   speed over angle   140°");
+    pm_graph(m);
+}
+
 static void pm_edit_view(void)
 {
     const int P = 16, W = pm.w - 2 * P, b2 = (W - 12) / 2, b3 = (W - 24) / 3;
-    char t[24];
-    pm_text(pm.body, P, 12, 0x1c, C_WHITE, pm.ename);
-    pm.stl = pm_text(pm.body, P, 50, 0x12, C_GREY, "");
+    const int LW = 112, BW = 58, VW = W - LW - 2 * BW - 12;      /* label | - | value | + : the value as wide as fits */
+    char t[48];
+    int y = 0;
+    pm_text(pm.body, P, 10, 0x1c, C_WHITE, pm.ename);
+    pm.stl = pm_text(pm.body, P, 48, 0x12, C_GREY, "");
     pm_status();
-    if (!(pm.list = pm_area(pm.body, P, 80, W, pm.h - 80 - 150)))
+    if (!(pm.list = pm_area(pm.body, P, 76, W, pm.h - 76 - 150)))
         return;
     for (int i = 0; i < pm.nf; i++) {
         lvo v;
-        int y = i * 66;
-        pm_text(pm.list, 0, y + 6, 0x12, C_GREY, pm.f[i].grp);
-        pm_text(pm.list, 0, y + 28, 0x16, C_WHITE, pm.f[i].lab);
-        pm_btn(pm.list, W - 196, y + 6, 60, 54, 0, PM_STEP + 2 * i, 0x1c, "-");
-        if ((v = pm_area(pm.list, W - 134, y + 6, 72, 54))) {
-            pm_ftext(i, t, sizeof t);
-            pm.vlab[i] = pk_label(v, 0x18, C_WHITE, 1, t);
+        int two = strchr(pm.f[i].lab, '\n') != NULL;
+        if (pm.tab == 1 && (i == 1 || i == 7)) {               /* stage banner */
+            int k = i == 7;
+            y += k ? 14 : 6;
+            pm_banner_text(k, t, sizeof t);
+            pm_head(pm.list, y, W, 46, k ? C_FASTBG : C_SLOWBG, k ? C_FAST : C_SLOW, 0x18, C_WHITE, t, &pm.banner[k]);
+            y += 52;
         }
-        pm_btn(pm.list, W - 60, y + 6, 60, 54, 0, PM_STEP + 2 * i + 1, 0x1c, "+");
+        if (pm.tab == 1 && i > 0 && (i - 1) % 3 == 0) {         /* move header + graph */
+            pm_move_head(pm.list, y, W, (i - 1) / 3);
+            y += PM_GH + 34;
+        } else if (pm.f[i].grp[0] && (i == 0 || strcmp(pm.f[i].grp, pm.f[i - 1].grp) != 0)) {
+            if (i)
+                y += 8;
+            pm_text(pm.list, 0, y + 6, 0x16, pm.tab ? C_GREY : C_SELLINE, pm.f[i].grp);
+            y += 36;
+        }
+        pm_text(pm.list, pm.tab && i ? 12 : 0, y + (two ? 4 : 16), 0x16, C_WHITE, pm.f[i].lab);
+        pm_btn(pm.list, LW, y + 4, BW, 54, 0, PM_STEP + 2 * i, 0x1c, "-");
+        if ((v = pm_area(pm.list, LW + BW + 6, y + 4, VW, 54))) {
+            pk_box(v, C_BOX, C_BOXLINE, 8);
+            lv_obj_clear_flag_(v, F_SCROLL);
+            pm_ftext(i, t, sizeof t);
+            pm.vlab[i] = pk_label(v, 0x1c, C_WHITE, 1, t);
+        }
+        pm_btn(pm.list, W - BW, y + 4, BW, 54, 0, PM_STEP + 2 * i + 1, 0x1c, "+");
+        y += 62;
     }
     pm.msgl = pm_text(pm.body, P, pm.h - 146, 0x12, C_ERR, pm.err);
     pm_btn(pm.body, P, pm.h - 124, b2, 54, 0, PM_SAVE, 0x18, "Save");
@@ -784,11 +913,16 @@ static void pm_do(int u)
     } else if ((u == PM_TILE0 || u == PM_TILE1) && pm.tcont) {
         uintptr_t arr = HW(PM_WIDGETS);
         lvo o44 = arr ? pk_obj(HW(arr + 4u * 44)) : NULL;
-        int c[5];
-        if (!o44)
+        int c[5], dx = (int)(int16_t)HW(PM_RELEASE) - (int)(int16_t)HW(PM_PRESS);
+        if (!o44 || dx > 20 || dx < -20)              /* a swipe, not a tap (the app's own test) */
             return;
         pk_where(o44, c);                             /* the overlay covers the visible page: x 0 y 100 on the screen; */
         pm_open(pm.tcont, 480 - c[0], 125 - c[1], 480, 700, u - PM_TILE0, 1, pm.tcont);   /* widget 44 sits at 480,25 in it */
+    } else if (u == PM_PRINT && pm.pbtn && HW(PM_PAGE) == PM_PRPAGE) {
+        uintptr_t arr = HW(PM_WIDGETS);
+        lvo o0 = arr ? pk_obj(HW(arr)) : NULL;
+        if (o0)
+            pm_open(o0, 0, 72, 480, 728, 0, 3, NULL);
     }
 }
 
@@ -819,10 +953,12 @@ static int pm_settings_check(lvo *cp)
     if (!pk_geom(HW(arr + 12), 3, 0, 100, 480, 700) || !(cont = pk_obj(HW(arr + 12))))
         return 2;
     *cp = cont;
-    if (pm.tile[0] && pm.tcont == cont)
+    if (pm.tpage && pm.tcont == cont)
         return 0;
     if (HW((uintptr_t)cont + 0x1c) & F_HIDDEN)        /* not on the screen: LVGL has not placed the tiles */
         return 3;
+    if (HW(PM_MENU) != 3u || HW(PM_MLAST) != 1u)
+        return 6;
     if (!pk_geom(HW(arr + 4u * 44), 44, 480, 25, 214, 300) || !pk_geom(HW(arr + 4u * 33), 33, 480, 345, 214, 300) ||
         !pk_geom(HW(arr + 4u * 20), 20, 714, 25, 214, 300) || !(o44 = pk_obj(HW(arr + 4u * 44))) ||
         !(o33 = pk_obj(HW(arr + 4u * 33))) || !(o20 = pk_obj(HW(arr + 4u * 20))) ||
@@ -836,7 +972,7 @@ static int pm_settings_check(lvo *cp)
     pk_where(o20, c);
     if (c[0] - a[0] != 234 || c[1] != a[1])
         return 4;
-    spec = HW((uintptr_t)cont + 8);                   /* LVGL spec_attr {children, child_cnt}: no shown child in the slot */
+    spec = HW((uintptr_t)cont + 8);                   /* LVGL spec_attr {children, child_cnt}: nothing shown where our tiles go */
     cnt = spec ? HW(spec + 4) : 0;
     for (unsigned i = 0; spec && i < cnt && i < 96; i++) {
         lvo ch = (lvo)(uintptr_t)HW(HW(spec) + 4u * i);
@@ -848,15 +984,26 @@ static int pm_settings_check(lvo *cp)
         y1 = c[1] - a[1] + 25;
         x2 = c[2] - a[0] + 480;
         y2 = c[3] - a[1] + 25;
-        if (x2 > x1 && y2 > y1 && x1 < 714 + 214 && x2 >= 714 && y1 < 345 + 300 && y2 >= 345)
+        if (x2 > x1 && y2 > y1 && x1 < 944 + 448 && x2 >= 944 && y1 < 25 + 300 && y2 >= 25)
             return 5;
     }
     return 0;
 }
 
+/* Settings shown with our page: its last page is 2 (the app sets 1 each time Settings opens); a style write redraws the dots */
+static void pm_settings_last(lvo cont)
+{
+    if (!(HW((uintptr_t)cont + 0x1c) & F_HIDDEN) && HW(PM_MENU) == 3u && HW(PM_MLAST) == 1u) {
+        HW(PM_MLAST) = 2u;
+        lv_obj_set_style_(cont, S_PAD_R, 0);          /* the page creation set 0 already */
+    }
+}
+
 static void pm_settings(void)
 {
     static const char *const tt[2] = {"Resin profiles", "Motion profiles"};
+    static const char *const img[2] = {"/customer/resources/image/2159.png", "/customer/resources/image/2596.png"};
+    static const int isz[2] = {80, 140};
     lvo cont = NULL;
     if (!pm.off)
         pm.off = access("/customer/mod/sgprof_disable", F_OK) == 0 ? -1 : 1;
@@ -867,36 +1014,77 @@ static void pm_settings(void)
         pm_close();                                   /* Settings left (back to the home menu) */
     if (pm.why)
         return;
-    if (pm.tile[0] && pm.tcont == cont) {
+    if (pm.tpage && pm.tcont == cont) {
+        pm_settings_last(cont);
         if (!(++pm.tick & 127) && !(HW((uintptr_t)cont + 0x1c) & F_HIDDEN))
             pm_tile_text();
         return;
     }
+    if (!(pm.tpage = lv_obj_create_(cont)))
+        return;
     pm.tcont = cont;
+    lv_obj_set_pos_(pm.tpage, 928, 0);                /* page 3: 2 x 464 */
+    lv_obj_set_size_(pm.tpage, 480, 700);
+    pk_box(pm.tpage, C_PANEL, 0, 0);
+    lv_obj_set_style_(pm.tpage, S_BG_OPA, 0);
+    lv_obj_clear_flag_(pm.tpage, F_SCROLL);
+    lv_obj_add_flag_(pm.tpage, F_BUBBLE);
+    lv_obj_add_event_cb_(pm.tpage, pm_ev, EV_DELETE, (void *)(uintptr_t)PM_TKILL);
     pm.tshown[0][0] = pm.tshown[1][0] = 0;
     for (int k = 0; k < 2; k++) {
-        lvo b = lv_btn_create_(cont), l;
+        lvo b = lv_btn_create_(pm.tpage), l;
         if (!b)
             return;
         pm.tile[k] = b;
-        lv_obj_set_pos_(b, 714, 345 + 154 * k);
-        lv_obj_set_size_(b, 214, 146);
+        lv_obj_set_pos_(b, 16 + 234 * k, 25);
+        lv_obj_set_size_(b, 214, 300);
         pk_box(b, C_TILE, C_TILELINE, 16);
+        lv_obj_add_flag_(b, F_BUBBLE);
         lv_obj_add_event_cb_(b, pm_ev, EV_CLICKED, (void *)(uintptr_t)(PM_TILE0 + k));
-        lv_obj_add_event_cb_(b, pm_ev, EV_DELETE, (void *)(uintptr_t)PM_TKILL);
+        if ((l = lv_img_create_(b))) {
+            lv_img_set_src_(l, img[k]);
+            lv_obj_set_pos_(l, (214 - isz[k]) / 2, 40 + (140 - isz[k]) / 2);
+        }
         if ((l = pk_label(b, 0x1a, C_WHITE, 1, tt[k])))
-            lv_obj_set_pos_(l, 0, -20);
+            lv_obj_set_pos_(l, 0, 62);
         if ((pm.tname[k] = pk_label(b, 0x16, C_SELLINE, 1, "")))
-            lv_obj_set_pos_(pm.tname[k], 0, 24);
+            lv_obj_set_pos_(pm.tname[k], 0, 100);
     }
     pm_tile_text();
+    pm_settings_last(cont);
     pm.tiles_n++;
+}
+
+/* the print page: a Profiles button on the preview's top right (left of widget 37 when that one is shown) */
+static void pm_print(void)
+{
+    uintptr_t arr;
+    lvo o0, o37;
+    int x;
+    if (pm.pbtn || HW(PM_PAGE) != PM_PRPAGE || !(arr = HW(PM_WIDGETS)))
+        return;
+    if (!pk_geom(HW(arr), 0, 0, 0, 480, 800) || !pk_geom(HW(arr + 4), 1, 16, 709, 448, 80) ||
+        !pk_geom(HW(arr + 24), 6, 32, 92, 416, 312) || !(o0 = pk_obj(HW(arr))))
+        return;
+    o37 = pk_geom(HW(arr + 4u * 37), 37, 335, 14, 77, 36) ? pk_obj(HW(arr + 4u * 37)) : NULL;
+    x = o37 && !(HW((uintptr_t)o37 + 0x1c) & F_HIDDEN) ? 236 : 316;
+    if (!(pm.pbtn = lv_btn_create_(o0)))
+        return;
+    lv_obj_set_pos_(pm.pbtn, x, 104);
+    lv_obj_set_size_(pm.pbtn, 120, 48);
+    pk_box(pm.pbtn, C_BOX, C_SELLINE, 10);
+    lv_obj_set_style_(pm.pbtn, S_BORDER_W, 2);
+    lv_obj_add_event_cb_(pm.pbtn, pm_ev, EV_CLICKED, (void *)(uintptr_t)PM_PRINT);
+    lv_obj_add_event_cb_(pm.pbtn, pm_ev, EV_DELETE, (void *)(uintptr_t)PM_PKILL);
+    pk_label(pm.pbtn, 0x18, C_WHITE, 1, "Profiles");
+    pm.pbtn_n++;
 }
 
 /* UI thread, every UI loop tick (sgpick_tick) */
 static void pm_tick(void)
 {
     pm_settings();
+    pm_print();
     while (pm.qh != pm.qt) {
         int u = pm.q[pm.qh++ & 15];
         pm_do(u);
