@@ -1066,6 +1066,11 @@
       <div><label class="label" for="rpnb">Bottom layers</label><input id="rpnb" class="dfield" inputmode="numeric" placeholder="file" autocomplete="off"></div>
       <div><label class="label" for="rpnt">Transition layers</label><input id="rpnt" class="dfield" inputmode="numeric" placeholder="file" autocomplete="off"></div>
     </div>
+    <div class="rpcnt">
+      <div><label class="label" for="rptp">Pre-heat °C</label><input id="rptp" class="dfield" inputmode="numeric" placeholder="heater card" autocomplete="off"></div>
+      <div><label class="label" for="rptr">Print temperature °C</label><input id="rptr" class="dfield" inputmode="numeric" placeholder="heater card" autocomplete="off"></div>
+    </div>
+    <div class="sub" style="margin-top: 4px">Temperatures 20–50 °C, blank = the heater card's. While this profile is active they replace the heater card's targets.</div>
     <div class="rpprev"><label class="label" for="rpth">Preview: layer height (mm)</label>
       <div class="rpprow"><input id="rpth" class="dfield" inputmode="decimal" value="0.050" autocomplete="off" aria-describedby="rpout"><span class="sub" id="rpout" role="status"></span></div>
     </div>
@@ -1170,6 +1175,7 @@
       </div>
     </div>
 
+    <div class="sub honly" id="hrpnote" hidden style="margin-top: 8px"></div>
     <label class="hsw honly"><span>Heating during print</span><input type="checkbox" id="hhp" role="switch"></label>
     <button class="cxbar honly" type="button" aria-expanded="false"><span>Settings</span><i>▾</i></button>
     <div class="cxb hrow honly">
@@ -2946,6 +2952,10 @@ function heatRender() {
   $("hwait").parentElement.title = why;
   if (!W || !W.heat_ok) $("hwait").checked = false;
   $("hwneed").hidden = !why; $("hwneed").textContent = why;
+  { const R = L && L.expo && L.expo.rp, t = R && R.name && !R.err && (R.tpre > 0 || R.tprint > 0);      // the active resin profile sets the targets
+    $("hrpnote").hidden = !t;
+    if (t) $("hrpnote").textContent = `Resin profile ${R.name} sets ` + [R.tpre > 0 ? `pre-heat ${R.tpre} °C` : "", R.tprint > 0 ? `print ${R.tprint} °C` : ""].filter(Boolean).join(" and ") +
+      ": changes here go back to the profile's values within 10 s (edit the profile in the Resin card)."; }
   $("hmodebox").hidden = H.hmode === undefined;                // older library: no heater mode
   if (H.hmode !== undefined) {
     if (document.activeElement !== $("hmode") && !HT.busy) $("hmode").value = String(H.hmode);
@@ -4457,7 +4467,7 @@ $("exapply").addEventListener("click", exApply); $("exrevert").addEventListener(
 const RDIR = SGLOG + "resins/";
 const RP = {open: false, list: [], name: "", rows: [], dirty: false, isnew: false, busy: false};
 const rpFmtW = ms => ms > 0 ? +(ms / 1000).toFixed(1) + "" : "";
-const rpCounts = t => { const g = k => { const m = t.match(new RegExp("^" + k + " (\\d+)\\s*$", "m")); return m ? +m[1] : -1; }; return {nb: g("bottom"), nt: g("transition")}; };
+const rpCounts = t => { const g = k => { const m = t.match(new RegExp("^" + k + " (\\d+)\\s*$", "m")); return m ? +m[1] : -1; }; return {nb: g("bottom"), nt: g("transition"), tp: g("preheat"), tr: g("printtemp")}; };
 const rpParse = t => t.split("\n").map(l => l.trim().split(/\s+/).map(Number)).filter(a => (a.length === 3 || a.length === 5) && a.every(isFinite))
   .map(a => ({t: (a[0] / 1000).toFixed(3), b: +(a[1] / 1000).toFixed(2) + "", n: +(a[2] / 1000).toFixed(2) + "", wb: a.length === 5 ? rpFmtW(a[3]) : "", wn: a.length === 5 ? rpFmtW(a[4]) : ""}));
 const rpAct = () => { const R = L && L.expo && L.expo.rp; return R ? R.name : ""; };
@@ -4508,7 +4518,8 @@ async function loadResins() {
 function rpPick(name) {
   const p = RP.list.find(x => x.name === name);
   RP.name = p ? name : ""; RP.rows = p ? p.rows.map(r => ({...r})) : [{t: "0.050", b: "", n: "", wb: "", wn: ""}]; RP.dirty = false; RP.isnew = !p;
-  RP.nb = p && p.nb >= 0 ? String(p.nb) : ""; RP.nt = p && p.nt >= 0 ? String(p.nt) : ""; rpCntShow();
+  RP.nb = p && p.nb >= 0 ? String(p.nb) : ""; RP.nt = p && p.nt >= 0 ? String(p.nt) : "";
+  RP.tp = p && p.tp > 0 ? String(p.tp) : ""; RP.tr = p && p.tr > 0 ? String(p.tr) : ""; rpCntShow();
 }
 function rpOpen(open) {
   if (open && !(L && L.expo && L.expo.rp)) return toast("Resin profiles are not available (an older library)", true);
@@ -4524,7 +4535,7 @@ function rpTable() {
     `<td><input data-k="wn" inputmode="decimal" placeholder="slicer" value="${esc(r.wn || "")}" aria-label="Normal layers max wait before print in s"></td>` +
     `<td class="cn" data-cn></td><td><button class="rx" data-del="${i}" aria-label="Remove this row">×</button></td></tr>`).join("");
 }
-function rpCntShow() { $("rpnb").value = RP.nb || ""; $("rpnt").value = RP.nt || ""; }
+function rpCntShow() { $("rpnb").value = RP.nb || ""; $("rpnt").value = RP.nt || ""; $("rptp").value = RP.tp || ""; $("rptr").value = RP.tr || ""; }
 const rpCntTxt = (nb, nt) => `${nb >= 0 ? nb : "file's"} bottom · ${nt >= 0 ? nt : "file's"} transition layers`;
 function rpCheck() {                                   // -> {err, lines}
   const name = $("rpname").value.trim(), seen = new Set(), lines = [];
@@ -4545,6 +4556,12 @@ function rpCheck() {                                   // -> {err, lines}
     const t = (v || "").trim();
     if (t === "") continue;
     if (!/^\d{1,3}$/.test(t) || +t > 200) return {err: `${k} layers: a whole number 0 to 200 (or blank for the file's)`};
+    cnt.push(`${k} ${+t}`);
+  }
+  for (const [k, v, w] of [["preheat", RP.tp, "pre-heat"], ["printtemp", RP.tr, "print temperature"]]) {
+    const t = (v || "").trim();
+    if (t === "") continue;
+    if (!/^\d{2}$/.test(t) || +t < 20 || +t > 50) return {err: `${w}: 20 to 50 °C (or blank for the heater card's)`};
     cnt.push(`${k} ${+t}`);
   }
   return {err: "", lines: cnt.concat(lines), name};
@@ -4596,8 +4613,8 @@ $("rpsel").addEventListener("change", () => rpDo(async () => {
   const v = $("rpsel").value; if (v === "\u0001new") return;
   rpPick(v); rpTable(); if (rpAct()) await cmd("resin " + v);          // while a profile is in use the picked one takes over at once
 }));
-$("rpnew").addEventListener("click", () => { RP.name = ""; RP.rows = [{t: "0.050", b: "", n: "", wb: "", wn: ""}]; RP.nb = RP.nt = ""; rpCntShow(); RP.dirty = false; RP.isnew = true; rpTable(); rpRender(); $("rpname").focus(); });
-for (const k of ["nb", "nt"]) $("rp" + k).addEventListener("input", e => { RP[k] = e.target.value; RP.dirty = true; rpRender(); });
+$("rpnew").addEventListener("click", () => { RP.name = ""; RP.rows = [{t: "0.050", b: "", n: "", wb: "", wn: ""}]; RP.nb = RP.nt = RP.tp = RP.tr = ""; rpCntShow(); RP.dirty = false; RP.isnew = true; rpTable(); rpRender(); $("rpname").focus(); });
+for (const k of ["nb", "nt", "tp", "tr"]) $("rp" + k).addEventListener("input", e => { RP[k] = e.target.value; RP.dirty = true; rpRender(); });
 $("rpname").addEventListener("input", () => { RP.name = $("rpname").value; RP.dirty = true; RP.isnew = RP.isnew || !RP.list.some(p => p.name === RP.name); rpRender(); });
 $("rptab").addEventListener("input", e => { const tr = e.target.closest("tr[data-i]"); if (!tr || !e.target.dataset.k) return; RP.rows[+tr.dataset.i][e.target.dataset.k] = e.target.value; RP.dirty = true; rpRender(); });
 $("rptab").addEventListener("click", e => { const b = e.target.closest("[data-del]"); if (!b) return; RP.rows.splice(+b.dataset.del, 1); RP.dirty = true; rpTable(); rpRender(); });
@@ -6645,8 +6662,8 @@ const GF_STATE = {stock: "Original (stock 1.1.0)", probe: "Probe 1.1.6 installed
 function gfRateHtml() {
   const G = L && L.gs; if (!G || !G.ok) return "";
   const o = [[0, "Stock (about 30/s with a fast board)"], [40, "40 per second"], [80, "80 per second (640 Hz board)"], [120, "120 per second (640 Hz board)"]];
-  return `<div class="gfrow"><div style="min-width: 0"><div style="font-weight: 500">Poll rate</div><div class="sub">How often the printer asks the board for a value: for the force-based release. The page shows the same data as slices (min / max / mean) and stays light.</div></div>` +
-    `<select id="gfrate" class="dfield" style="width: auto; margin: 0">${o.map(([v, t]) => `<option value="${v}"${G.set === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>`;
+  return `<div class="gfrow" style="display: block"><div style="min-width: 0"><div style="font-weight: 500">Poll rate</div><div class="sub">How often the printer asks the board for a value: for the force-based release. The page shows the same data as slices (min / max / mean) and stays light.</div></div>` +
+    `<select id="gfrate" class="dfield" style="width: 100%; margin: 8px 0 0">${o.map(([v, t]) => `<option value="${v}"${G.set === v ? " selected" : ""}>${t}</option>`).join("")}</select></div>`;
 }
 async function gfLoad() {
   try { const r = await fetch(HELPER + "/api/gaugefw", {cache: "no-store"}); GF.i = r.ok ? await r.json() : null; } catch (e) { GF.i = null; }

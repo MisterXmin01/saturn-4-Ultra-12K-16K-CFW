@@ -78,6 +78,7 @@ static struct {
     char name[40];                                    /* selected profile ("" = none) */
     int n, err;                                       /* rows loaded, 1 = file missing / empty */
     int nb, nt;                                       /* profile's bottom / transition layer counts, -1 = the file's */
+    int tpre, tprint;                                 /* profile's pre-heat / print temperature (C), 0 = the heater card's */
     int ftrans, tz;                                   /* the file's transition count at job start (-1 unknown), 1 = we set the app's to 0 */
     struct rp_row row[RP_ROWS];                       /* sorted by um */
     struct rp_val cur;                                /* the current layer's values (cur.how RP_NONE = none) */
@@ -110,6 +111,7 @@ static void rp_load(void)                             /* elock held or at init *
     rp.n = 0;
     rp.err = 0;
     rp.nb = rp.nt = -1;
+    rp.tpre = rp.tprint = 0;
     if (!rp.name[0])
         return;
     snprintf(path, sizeof path, "%s/resins/%s.txt", sg_csvdir, rp.name);
@@ -125,6 +127,24 @@ static void rp_load(void)                             /* elock held or at init *
     for (const char *q = buf; *q && rp.n < RP_ROWS;) {
         long v[5] = {0, 0, 0, 0, 0};
         int k = 0;
+        if (strncmp(q, "preheat ", 8) == 0 || strncmp(q, "printtemp ", 10) == 0) {   /* temperatures (C, 20-50) */
+            int isp = q[1] == 'r' && q[2] == 'e';
+            long x = 0;
+            q += isp ? 8 : 10;
+            while (*q >= '0' && *q <= '9' && x < 1000)
+                x = x * 10 + (*q++ - '0');
+            if (x >= 20 && x <= 50) {
+                if (isp)
+                    rp.tpre = (int)x;
+                else
+                    rp.tprint = (int)x;
+            }
+            while (*q && *q != '\n')
+                q++;
+            if (*q == '\n')
+                q++;
+            continue;
+        }
         if (strncmp(q, "bottom ", 7) == 0 || strncmp(q, "transition ", 11) == 0) {
             int isb = q[0] == 'b';
             long x = -1;
@@ -531,8 +551,23 @@ static void rp_load_selected(void)
     }
 }
 
+/* the active resin profile's temperatures replace the heater card's targets (checked every 10 s, so a change made elsewhere
+ * goes back to the profile's value while it is active) */
+static void sgexpo_temps(void)
+{
+    int a, b;
+    pthread_mutex_lock(&elock);
+    a = rp.name[0] && !rp.err ? rp.tpre : 0;
+    b = rp.name[0] && !rp.err ? rp.tprint : 0;
+    pthread_mutex_unlock(&elock);
+    if (a > 0 || b > 0)
+        sgheat_set_targets(a, b);
+}
+
 static void sgexpo_reload(void)
 {
+    if (e_ok)
+        sgexpo_temps();
     if (!e_ok || rp_loaded)
         return;
     pthread_mutex_lock(&elock);
@@ -716,9 +751,9 @@ static int sgexpo_json(char *buf, size_t len)
                       estat.runs[i].file, estat.runs[i].set, estat.runs[i].used / estat.runs[i].n);
     if (n < (int)len)
         n += snprintf(buf + n, len - (size_t)n, "],\"rp\":{\"name\":\"%s\",\"n\":%d,\"err\":%d,\"th\":%d,\"row\":%d,"
-                      "\"how\":%d,\"ib\":%.0f,\"in\":%.0f,\"nb\":%d,\"nt\":%d,\"ft\":%d,\"tz\":%d,\"um\":[",
+                      "\"how\":%d,\"ib\":%.0f,\"in\":%.0f,\"nb\":%d,\"nt\":%d,\"ft\":%d,\"tz\":%d,\"tpre\":%d,\"tprint\":%d,\"um\":[",
                       rp.name, rp.n, rp.err, rp.th, rp.rowi, rp.rowi >= 0 ? rp.cur.how : -1, rp.cur.b, rp.cur.n,
-                      rp.nb, rp.nt, rp.ftrans, rp.tz);
+                      rp.nb, rp.nt, rp.ftrans, rp.tz, rp.tpre, rp.tprint);
     for (int i = 0; i < rp.n && n < (int)len; i++)
         n += snprintf(buf + n, len - (size_t)n, "%s%d", i ? "," : "", rp.row[i].um);
     if (n < (int)len)

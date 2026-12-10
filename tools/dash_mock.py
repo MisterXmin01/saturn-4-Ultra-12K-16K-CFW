@@ -135,7 +135,7 @@ class State:
                              "hb": 30000, "hn": 2500, "hok": 1, "bot": 5, "trans": 0, "total": 1200, "layer": 41,
                              "cf": 2500, "cs": 2800 if printing else -1, "inexp": 0, "runs": [],
                              "rp": {"name": self.resin, "n": 3, "err": 0, "th": 60 if printing else 0, "row": 1 if printing else -1,
-                                    "how": 1 if printing else -1, "ib": 32000, "in": 2800, "nb": 6, "nt": 4, "ft": 0, "tz": 0, "um": [20, 50, 100],
+                                    "how": 1 if printing else -1, "ib": 32000, "in": 2800, "nb": 6, "nt": 4, "ft": 0, "tz": 0, "tpre": 0, "tprint": 0, "um": [20, 50, 100],
                                     "cnt": [0, 0, 0], "miss": [[60, 36]] if printing else []}},
                     "wait": None, "tilt": {"n": self.tilt[0], "prof": self.tilt[1:] if self.tcust else [36, 36, 36, 36, 0, 0, 72, 72, 72, 72, 0, 0], "cv": self.tilt, "cust": self.tcust, "eff": self.tcust, "on": 1, "inst": 1, "pend": 0, "res": "applied"}, "zm": None, "wtest": None, "sys": None, "mach": {"ok": 1, "rl": 1, "v": {"i_hold": MACH["i_hold"], "i_run": MACH["i_run"]}}, "fan": None,
                     "flex": None, "spi": None, "mx": None, "layer": None, "disp": None, "ui": self.ui()}

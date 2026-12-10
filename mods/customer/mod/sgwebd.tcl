@@ -983,6 +983,12 @@ proc handle {c method path query host body origin} {
             foreach ln [split [string range $body $i+1 end] \n] {
                 set ln [string trim $ln]
                 if {$ln eq ""} continue
+                if {[regexp {^(preheat|printtemp) ([0-9]{2})$} $ln -> ck cv]} {
+                    set cv [string trimleft $cv 0]
+                    if {$cv eq "" || $cv < 20 || $cv > 50 || [lsearch -glob $cnts "$ck *"] >= 0} { return [err $c 400 "bad line: $ln"] }
+                    lappend cnts "$ck $cv"
+                    continue
+                }
                 if {[regexp {^(bottom|transition) ([0-9]{1,3})$} $ln -> ck cv]} {
                     set cv [string trimleft $cv 0]; if {$cv eq ""} { set cv 0 }
                     if {$cv > 200 || [lsearch -glob $cnts "$ck *"] >= 0} { return [err $c 400 "bad line: $ln"] }

@@ -452,6 +452,29 @@ static int parse_int(const char **p, int *v)
     return 1;
 }
 
+/* resin profile temperatures (sgexpo.c sgexpo_temps, writer thread): the pre-heat / print targets become the profile's
+ * (0 = that one is not set by the profile). Same limits as the "heat" command; saved with the app's own saver only when a
+ * value changes. 1 = changed. */
+static int sgheat_set_targets(int tpre, int tprint)
+{
+    int (*save_mach)(void) = (int (*)(void))(uintptr_t)H_SAVEMACH;
+    int max, ch = 0;
+    if (!h_heat)
+        return 0;
+    max = HI(H_MACH + 0x194);
+    if (tpre > 0 && tpre >= H_TMIN && tpre <= H_TPREMAX && tpre < max && HI(H_MACH + 0x1a0) != tpre) {
+        HI(H_MACH + 0x1a0) = tpre;
+        ch = 1;
+    }
+    if (tprint > 0 && tprint >= H_TMIN && tprint <= H_TPRTMAX && tprint < max && HI(H_MACH + 0x198) != tprint) {
+        HI(H_MACH + 0x198) = tprint;
+        ch = 1;
+    }
+    if (ch)
+        save_mach();
+    return ch;
+}
+
 /* "P TPRE H TPRINT" -> res "ok" or "error: ..." */
 static void sgheat_cmd(const char *c, char *res, size_t len)
 {
