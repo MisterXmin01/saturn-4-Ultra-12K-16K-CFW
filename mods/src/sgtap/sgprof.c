@@ -61,6 +61,8 @@
 #define PM_SAVEUI  SG_SAVE_UI          /* int save_ui_params(void) */
 #define PM_CFGDIR  "/customer/mod"
 #define PM_TILT_OK() (tp_ok && h_ok && w_ok)
+#define PM_HTAB    0x302c28u           /* -> the app's page handler table (heap), one entry per UI page */
+#define PM_H34     0x45aecu            /* its entry for the Print mode page */
 #endif
 #define PM_MODEPAGE 34u
 #define CF_STOCKBG 1                   /* CFW settings: switch files in PM_CFGDIR */
@@ -87,6 +89,9 @@
 enum { PM_CLOSE = 1, PM_TAB0, PM_TAB1, PM_NEW, PM_BACK, PM_SAVE, PM_USE, PM_DUP, PM_DEL, PM_TILE0, PM_TILE1, PM_TILE2, PM_PRINT,
        PM_HBACK, PM_MLEFT, PM_MRIGHT, PM_MPROF };
 #define PM_CFG   400                   /* + CFW settings row */
+#define PM_UM    600                   /* resin editor: + layer row * 2 + (plus): its layer height */
+#define PM_RDEL  640                   /* + layer row: remove it (two taps) */
+#define PM_RADD  660                   /* add a layer height */
 #define PM_NAME  100                   /* + row: use it (PM_NAME + PM_MAX: none / stock) */
 #define PM_EDIT  200                   /* + row */
 #define PM_STEP  300                   /* + field * 2 + (plus) */
@@ -119,6 +124,9 @@ static struct {
     lvo mbox, mimg, mlab, mpbtn, mplab;    /* Print mode page: box, its image, the mode name, our profiles button + text */
     int mshown;                        /* state shown there: -1 unknown, 0 low, 1 high, 2 custom */
     int mgone;                         /* the page's box was deleted: our button (a child of the screen) goes too */
+    int h34;                           /* 1: our wrapper sits in the app's handler table for the Print mode page */
+    lvo ghead[PM_RROWS];               /* resin editor: the layer height labels */
+    int rdel_arm;                      /* layer row + 1 whose Remove was tapped once */
     lvo banner[2], gbar[4][2];         /* motion editor: stage banners, speed graph bars */
     lvo root, body, list, msgl, stl;   /* overlay, its content, scroll list, message / status lines */
     lvo vlab[PM_FMAX];
@@ -142,6 +150,7 @@ static void pm_forget(void)
     memset(pm.vlab, 0, sizeof pm.vlab);
     memset(pm.banner, 0, sizeof pm.banner);
     memset(pm.gbar, 0, sizeof pm.gbar);
+    memset(pm.ghead, 0, sizeof pm.ghead);
     pm.qh = pm.qt = 0;
 }
 
@@ -523,6 +532,82 @@ static void pm_status(void)
         lv_label_set_text_(pm.stl, t);
 }
 
+static void pm_umtext(int r, char *t, size_t len)
+{
+    snprintf(t, len, "%d.%03d MM LAYERS", pm.um[r] / 1000, pm.um[r] % 1000);
+}
+
+static int pm_umused(int um, int except)
+{
+    for (int r = 0; r < pm.nrow; r++)
+        if (r != except && pm.um[r] == um)
+            return 1;
+    return 0;
+}
+
+/* layer row r: height -/+ 5 um (10 - 300 um), skipping heights another row has */
+static void pm_umstep(int r, int dir)
+{
+    int v = pm.um[r];
+    char t[32];
+    if (r < 0 || r >= pm.nrow)
+        return;
+    do
+        v += 5 * dir;
+    while (v >= 10 && v <= 300 && pm_umused(v, r));
+    if (v < 10 || v > 300)
+        return;
+    pm.um[r] = v;
+    pm_umtext(r, t, sizeof t);
+    snprintf(pm.f[4 + 2 * r].grp, sizeof pm.f[0].grp, "%.23s", t);
+    snprintf(pm.f[5 + 2 * r].grp, sizeof pm.f[0].grp, "%.23s", t);
+    if (pm.ghead[r])
+        lv_label_set_text_(pm.ghead[r], t);
+    pm.dirty = 1;
+    pm_status();
+}
+
+/* a new layer height: the first common one not there yet, times of the nearest row */
+static int pm_radd(void)
+{
+    static const int cand[] = {50, 30, 20, 40, 25, 35, 45, 60, 70, 80, 100, 15, 10, 75, 90, 120, 150, 200, 250, 300};
+    int um = 0, near = 0, r = pm.nrow;
+    if (pm.nrow >= PM_RROWS)
+        return 0;
+    for (unsigned k = 0; k < sizeof cand / sizeof cand[0] && !um; k++)
+        if (!pm_umused(cand[k], -1))
+            um = cand[k];
+    if (!um)
+        return 0;
+    for (int k = 1; k < pm.nrow; k++)
+        if (abs(pm.um[k] - um) < abs(pm.um[near] - um))
+            near = k;
+    pm.um[r] = um;
+    pm.f[4 + 2 * r].v = pm.nrow ? pm.f[4 + 2 * near].v : 30000;
+    pm.f[5 + 2 * r].v = pm.nrow ? pm.f[5 + 2 * near].v : 2500;
+    pm.wb[r] = pm.wn[r] = 0;
+    pm.nrow++;
+    pm_resin_fields(pm.f[0].v, pm.f[1].v, pm.f[2].v, pm.f[3].v);
+    pm.dirty = 1;
+    return 1;
+}
+
+static void pm_rdel(int r)
+{
+    if (r < 0 || r >= pm.nrow || pm.nrow <= 1)
+        return;
+    for (int k = r; k < pm.nrow - 1; k++) {
+        pm.um[k] = pm.um[k + 1];
+        pm.wb[k] = pm.wb[k + 1];
+        pm.wn[k] = pm.wn[k + 1];
+        pm.f[4 + 2 * k].v = pm.f[6 + 2 * k].v;
+        pm.f[5 + 2 * k].v = pm.f[7 + 2 * k].v;
+    }
+    pm.nrow--;
+    pm_resin_fields(pm.f[0].v, pm.f[1].v, pm.f[2].v, pm.f[3].v);
+    pm.dirty = 1;
+}
+
 static void pm_step(int i, int dir)
 {
     struct pm_f *f = &pm.f[i];
@@ -577,9 +662,18 @@ static int pm_save(void)
             n += snprintf(t + n, sizeof t - (size_t)n, "preheat %d\n", pm.f[0].v);
         if (pm.f[1].v >= 20)
             n += snprintf(t + n, sizeof t - (size_t)n, "printtemp %d\n", pm.f[1].v);
-        for (int r = 0; r < pm.nrow && n < (int)sizeof t - 64; r++)
+        int ord[PM_RROWS];
+        for (int r = 0; r < pm.nrow; r++) {                       /* thinnest first */
+            int k = r;
+            for (; k > 0 && pm.um[ord[k - 1]] > pm.um[r]; k--)
+                ord[k] = ord[k - 1];
+            ord[k] = r;
+        }
+        for (int j = 0; j < pm.nrow && n < (int)sizeof t - 64; j++) {
+            int r = ord[j];
             n += snprintf(t + n, sizeof t - (size_t)n, "%d %d %d %d %d\n", pm.um[r], pm.f[4 + 2 * r].v, pm.f[5 + 2 * r].v,
                           pm.wb[r], pm.wn[r]);
+        }
     } else {
         int D[13];
         pm_mvals(D);
@@ -765,6 +859,18 @@ static void pm_edit_view(void)
         if (pm.tab == 1 && i > 0 && (i - 1) % 3 == 0) {         /* move header + graph */
             pm_move_head(pm.list, y, W, (i - 1) / 3);
             y += PM_GH + 34;
+        } else if (pm.tab == 0 && i >= 4 && (i - 4) % 2 == 0) { /* a layer height: - / + / Remove */
+            int r = (i - 4) / 2, xr = W - 108;
+            y += 12;
+            pm_umtext(r, t, sizeof t);
+            pm.ghead[r] = pm_text(pm.list, 0, y + 14, 0x16, C_SELLINE, t);
+            if (pm.nrow > 1)
+                pm_btn(pm.list, xr, y, 108, 48, 0, PM_RDEL + r, 0x16, pm.rdel_arm == r + 1 ? "Sure?" : "Remove");
+            else
+                xr = W + 8;
+            pm_btn(pm.list, xr - 8 - 52, y, 52, 48, 0, PM_UM + 2 * r + 1, 0x1c, "+");
+            pm_btn(pm.list, xr - 2 * (8 + 52), y, 52, 48, 0, PM_UM + 2 * r, 0x1c, "-");
+            y += 56;
         } else if (pm.f[i].grp[0] && (i == 0 || strcmp(pm.f[i].grp, pm.f[i - 1].grp) != 0)) {
             if (i)
                 y += 8;
@@ -782,6 +888,8 @@ static void pm_edit_view(void)
         pm_btn(pm.list, W - BW, y + 4, BW, 54, 0, PM_STEP + 2 * i + 1, 0x1c, "+");
         y += 62;
     }
+    if (pm.tab == 0 && pm.nrow < PM_RROWS)
+        pm_btn(pm.list, 0, y + 16, W, 56, 0, PM_RADD, 0x18, "+ Add layer height");
     pm.msgl = pm_text(pm.body, P, pm.h - 146, 0x12, C_ERR, pm.err);
     pm_btn(pm.body, P, pm.h - 124, b2, 54, 0, PM_SAVE, 0x18, "Save");
     pm_btn(pm.body, P + b2 + 12, pm.h - 124, b2, 54, pm.eact, PM_USE, 0x18, pm.eact ? "In use" : "Use this");
@@ -946,7 +1054,7 @@ static void pm_edit(const char *name)
         pm.eact = pm_tlive(L) && memcmp(D, L, sizeof D) == 0;
     }
     pm.view = 1;
-    pm.dirty = pm.del_arm = 0;
+    pm.dirty = pm.del_arm = pm.rdel_arm = 0;
     pm.err[0] = 0;
     pm_render();
 }
@@ -1133,6 +1241,25 @@ static void pm_mode(void)
     pm_mode_show();
 }
 
+/* the app's Print mode page handler, then ours: on the page's enter event (0x2e: the app sets its icon and name) we set the
+   Custom icon / name and add our button in the same UI tick, before LVGL draws the page */
+static void pm_h34(void *w, void *wd, void *e)
+{
+    ((void (*)(void *, void *, void *))(uintptr_t)PM_H34)(w, wd, e);
+    if (e && (HW((uintptr_t)e + 8) & 0xffu) == 0x2eu)
+        pm_mode();
+}
+
+static void pm_h34_install(void)
+{
+    uintptr_t tb = HW(PM_HTAB);
+    if (pm.h34 || !tb || (tb & 3) || (tb >= 0x10000u && tb < 0x2df000u))   /* not in the binary's read-only part */
+        return;
+    if (HW(tb + 4u * PM_MODEPAGE) == PM_H34)
+        HW(tb + 4u * PM_MODEPAGE) = (uint32_t)(uintptr_t)pm_h34;
+    pm.h34 = HW(tb + 4u * PM_MODEPAGE) == (uint32_t)(uintptr_t)pm_h34 ? 1 : -1;
+}
+
 /* a clear button over the header's back arrow while a menu of ours is open */
 static void pm_backcatch(void)
 {
@@ -1172,6 +1299,7 @@ static void pm_do(int u)
         if (pm.view)
             pm_render();
     }
+
     if (u == PM_CLOSE) {
         pm_close();
     } else if (u == PM_TAB0 || u == PM_TAB1) {
@@ -1259,6 +1387,21 @@ static void pm_do(int u)
             pm_use_resin("off");
         pm.view = 0;
         pm.err[0] = 0;
+        pm_render();
+    } else if (u >= PM_UM && u < PM_UM + 2 * PM_RROWS && pm.view && pm.tab == 0) {
+        pm_umstep((u - PM_UM) / 2, (u - PM_UM) & 1 ? 1 : -1);
+    } else if (u >= PM_RDEL && u < PM_RDEL + PM_RROWS && pm.view && pm.tab == 0) {
+        int r = u - PM_RDEL;
+        if (pm.rdel_arm != r + 1) {
+            pm.rdel_arm = r + 1;
+        } else {
+            pm.rdel_arm = 0;
+            pm_rdel(r);
+        }
+        pm_render();
+    } else if (u == PM_RADD && pm.view && pm.tab == 0) {
+        if (!pm_radd())
+            pm_msg("no more layer heights");
         pm_render();
     } else if (u == PM_HBACK && pm.root) {             /* the header's back arrow: one step back in our menu */
         if (pm.view) {
@@ -1508,6 +1651,8 @@ static void pm_tick(void)
         int u = pm.q[pm.qh++ & 15];
         pm_do(u);
     }
+    if (!pm.h34 && !(pm.cfg & CF_NOMODE) && PM_TILT_OK())
+        pm_h34_install();
     pm_mode();
     pm_backcatch();
     pm_dots();

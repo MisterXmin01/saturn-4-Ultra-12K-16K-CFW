@@ -450,6 +450,9 @@ static const struct { uint32_t a, w; } pk_sig_target[] = {   /* sgpick.c: the LV
     {0x45b7c, 0xe3405039}, {0x45b80, 0xe5d5375c}, {0x45b8c, 0xe5c5375c}, {0x45b90, 0xeb008b30},
     {0xbd680, 0xe2501000}, {0xbd684, 0x0a000027}, {0xbd688, 0xe92d4010}, {0xbd68c, 0xe3004618},
     {0x4cb84, 0xe92d47f0}, {0x4cb88, 0xe30c51d8}, {0x4cb8c, 0xe340502e}, {0x4cb90, 0xe1a04000},
+    /* the page handler table: ui_page_send_enter and the widget event callback call table[page] (we wrap page 34) */
+    {0xbf2d0, 0xe3023c20}, {0xbf2d4, 0xe3403030}, {0xbf2e0, 0xe5932008}, {0xbf2f0, 0xe7924100},
+    {0xbe150, 0xe3023c20}, {0xbe154, 0xe3403030}, {0xbe15c, 0xe5931008}, {0xbe160, 0xe791e102},
 };
 static const struct { uint32_t a, w; } gr_sig_target[] = {   /* sgsys.c gauge rate: movw r0, #10000; bl usleep@plt at each call site */
     {0x7ea60, 0xe3020710}, {0x7ea64, 0xebfe66cb},

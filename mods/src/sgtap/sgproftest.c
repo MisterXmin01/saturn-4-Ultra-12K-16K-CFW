@@ -41,6 +41,8 @@ static char cfgdir[160];
 #define PM_SAVEUI 0u
 #define PM_CFGDIR cfgdir
 #define PM_TILT_OK() 1
+#define PM_HTAB ((uintptr_t)&fake_zero[6])
+#define PM_H34 0x45aecu
 #define RP_ROWS 16
 #define RP_LAYMAX 200
 #define T_NMAX 999
@@ -276,6 +278,33 @@ int main(void)
     /* new resin */
     tap("+ New");
     CHECK(strcmp(pm.ename, "Resin") == 0 && pm_exists(0, "Resin"), "new resin %s", pm.ename);
+    /* layer heights: add one (50 there -> 30, times of the nearest), step it to 35, save (thinnest first), remove 50 */
+    tap("+ Add layer height");
+    CHECK(pm.nrow == 2 && pm.um[1] == 30 && pm.f[6].v == 30000 && pm.f[7].v == 2500 && pm.nf == 8, "added %d %d", pm.nrow, pm.um[1]);
+    {
+        lvo up = NULL;
+        for (int i = 0; i < nobj; i++)
+            if (objs[i].alive && objs[i].click == PM_UM + 3) up = &objs[i];
+        CHECK(up != NULL, "height +");
+        if (up) { ev_send(up, EV_CLICKED, PM_UM + 3, pm_ev); pm_tick(); }
+        CHECK(pm.um[1] == 35 && pm.ghead[1] && strcmp(((struct obj *)pm.ghead[1])->text, "0.035 MM LAYERS") == 0, "height %d", pm.um[1]);
+    }
+    tap("Save");
+    slurp("resins/Resin.txt", buf, sizeof buf);
+    CHECK(strcmp(buf, "35 30000 2500 0 0\n50 30000 2500 0 0\n") == 0, "two heights:\n%s", buf);
+    {
+        lvo rm = NULL;
+        for (int i = 0; i < nobj; i++)
+            if (objs[i].alive && objs[i].click == PM_RDEL + 0) rm = &objs[i];
+        CHECK(rm != NULL, "remove button");
+        if (rm) { ev_send(rm, EV_CLICKED, PM_RDEL, pm_ev); pm_tick(); }
+        CHECK(pm.nrow == 2 && find("Sure?"), "remove armed");
+        tap("Sure?");
+        CHECK(pm.nrow == 1 && pm.um[0] == 35 && !find("Remove"), "removed: %d rows, %d", pm.nrow, pm.um[0]);
+    }
+    tap("Save");
+    slurp("resins/Resin.txt", buf, sizeof buf);
+    CHECK(strcmp(buf, "35 30000 2500 0 0\n") == 0, "one height:\n%s", buf);
     tap("Back");
 
     /* motion tab: new from stock, step the slow release angle 0 -> 10 -> 20, speed after +4, use it */
@@ -382,6 +411,18 @@ int main(void)
         pm.mgone = 1;
         pm_tick();
         CHECK(pm.mpbtn == NULL && live() == before, "mode button removed, objects %d / %d", live(), before);
+    }
+
+    /* the Print mode page's entry in the app's handler table: swapped only when it is the app's own */
+    {
+        static uint32_t tbl[40];
+        fake_zero[6] = (uint32_t)(uintptr_t)tbl;
+        if ((uintptr_t)tbl == fake_zero[6]) {             /* 32-bit addresses only (the test may run 64-bit) */
+            tbl[34] = 0x12345u;
+            pm_h34_install();
+            CHECK(pm.h34 == -1 && tbl[34] == 0x12345u, "foreign entry kept");
+        }
+        fake_zero[6] = 0;
     }
 
     /* the overlay goes with its parent (popup closed) */
